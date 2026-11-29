@@ -339,3 +339,28 @@ Board 初始化不再提交 .agents，存量跟踪目录会递归移出索引并
 ### Status
 
 [OK] **Completed**
+
+
+## Session 93: 完成分支选择与本地任务自动归属
+<!-- trellis-session: v=2 fp=5138afbbabaf3896 -->
+
+**Date**: 2026-11-29
+**Task**: 完成分支选择与本地任务自动归属
+**Package**: server
+**Branch**: `main`
+
+### Summary
+
+Board 创建任务始终显示分支下拉并自动匹配当前 Git 分支；未关联分支要求手动选择。本地 Agent 空分支在安全条件下自动绑定。实机验证 v0.5.22 客户端与 Team 服务，修复 Rust 测试编译并通过 v0.5.22 发布构建。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `ffb8bb1d` | feat(board): add branch selection and local task ownership |
+| `beffcf31` | fix(desktop): make ownership fallback tests compile |
+| `7834e029` | chore(task): bind release fix for 11-29-task-branch-select-auto-ownership |
+
+### Status
+
+[OK] **Completed**

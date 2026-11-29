@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-2.md`
-- **Total Sessions**: 92
+- **Total Sessions**: 93
 - **Last Active**: 2026-11-29
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-2.md` | ~341 | Active |
+| `journal-2.md` | ~366 | Active |
 | `journal-1.md` | ~1963 | Archived |
 <!-- @@@/auto:active-documents -->
 
@@ -30,6 +30,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 93 | 2026-11-29 | 完成分支选择与本地任务自动归属 | `ffb8bb1d`, `beffcf31`, `7834e029` | `main` |
 | 92 | 2026-11-29 | .agents 改为本机忽略并完成实机验收 | `bdcc2708` | `main` |
 | 91 | 2026-11-29 | 修复 Python 启动器 env 透传 | `a6a8703a` | `codex/fix-python-launcher-env` |
 | 90 | 2026-11-26 | 修复初始化Git忽略规则兼容性 | `23360f22f4f133251bd12a50636ca40c7184da3d`, `f55c819f4c66a5d2eb86e739f9f559569e3b3886` | `main` |
