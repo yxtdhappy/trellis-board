@@ -169,6 +169,8 @@
   （`ENOENT` / `EACCES` / `EPERM` / `EFTYPE`）继续下一个候选，脚本退出码非 0 不重试。全部失败抛
   `PYTHON_UNAVAILABLE = 1011`；插件下发失败的逐项结果保留该 `code`，面板据此回到运行环境门。
   `packages/server/test/plugin-real-task.test.js` 有「坏解释器回退」用例，覆盖真实 task.py。
+- 解析器执行的所有子进程探测（包括 `py -3 -c` 反解）必须与最终 spawn 使用同一份注入 `env`；
+  只给最终 spawn 传 `env`、却让探测回落到 `process.env` 会破坏环境隔离，并可能误用宿主 Python。
 - 断言插件状态要等“终态”，不要只等 `status`（重启期间状态可能仍是 `running`）。
 
 ### 7.1 面板在 sandbox iframe 里

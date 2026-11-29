@@ -116,6 +116,7 @@ function resolvePyLauncher(env) {
   try {
     const output = execFileSync(command, ['-3', '-c', PY_LAUNCHER_PROBE], {
       encoding: 'utf8',
+      env,
       timeout: PY_LAUNCHER_TIMEOUT_MS,
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'ignore'],
