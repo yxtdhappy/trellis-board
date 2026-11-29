@@ -17,7 +17,7 @@
   "branch": "main",
   "base_branch": "team-board",
   "worktree_path": null,
-  "commit": null,
+  "commit": "ffb8bb1d6cd17a94b543af78bf72782b8e414b7a",
   "pr_url": null,
   "subtasks": [],
   "children": [],
@@ -27,6 +27,27 @@
   "meta": {
     "label_source": "user-explicit",
     "task_type_updated_at": "2026-11-29T18:59:48",
-    "task_type_updated_reason": "跨前端任务创建、桌面 Rust 同步归属和既有 ownership 安全门禁"
+    "task_type_updated_reason": "跨前端任务创建、桌面 Rust 同步归属和既有 ownership 安全门禁",
+    "check_binding": {
+      "commit": "ffb8bb1d6cd17a94b543af78bf72782b8e414b7a",
+      "base": "a612bc239f69acd9cf75aec5733d32dd7593b0e9",
+      "scope": [
+        ".trellis/spec/backend/task-ownership-and-conflict-idempotency.md",
+        ".trellis/spec/frontend/rendering-and-state.md",
+        "packages/desktop/src-tauri/src/agent/task_sync/ownership_inbox.rs",
+        "packages/desktop/src-tauri/src/agent/task_sync/tests/ownership_inbox.rs",
+        "packages/web/src/features/board/dialogs/CreateTaskDialog.tsx",
+        "packages/web/src/pages/board/BoardPage.tsx",
+        "packages/web/src/lib/create-task-branch.js",
+        "packages/web/src/lib/create-task-branch.d.ts",
+        "packages/web/test/create-task-branch.test.js"
+      ],
+      "diff": "sha256:709d687ec4cc67a0bb2dd9f7fe801c42df0a4d1f80f80667693f5b62c539a2ed",
+      "report_sha256": "f794f0936b6590673d4b93a8d010efb0d923dbe1e52662c80bc78098daf72b3f"
+    },
+    "commits": [
+      "ffb8bb1d6cd17a94b543af78bf72782b8e414b7a"
+    ],
+    "commit_set_at": "2026-11-29T20:13:32"
   }
 }

@@ -3,8 +3,8 @@ mode: independent
 agent: trellis-check
 session: 01a226e4-a1cd-7d60-9f0b-043289ce8918
 base: a612bc239f69acd9cf75aec5733d32dd7593b0e9
-scope: .trellis/tasks/11-29-task-branch-select-auto-ownership,.trellis/spec/backend/task-ownership-and-conflict-idempotency.md,.trellis/spec/frontend/rendering-and-state.md,packages/desktop/src-tauri/src/agent/task_sync/ownership_inbox.rs,packages/desktop/src-tauri/src/agent/task_sync/tests/ownership_inbox.rs,packages/web/src/features/board/dialogs/CreateTaskDialog.tsx,packages/web/src/pages/board/BoardPage.tsx,packages/web/src/lib/create-task-branch.js,packages/web/src/lib/create-task-branch.d.ts,packages/web/test/create-task-branch.test.js
-diff: sha256:8bd5ac809255e0edaf6e6323b161fd13ca2bde5cfb6fd712fd8ebc369f9cef01
+scope: .trellis/spec/backend/task-ownership-and-conflict-idempotency.md,.trellis/spec/frontend/rendering-and-state.md,packages/desktop/src-tauri/src/agent/task_sync/ownership_inbox.rs,packages/desktop/src-tauri/src/agent/task_sync/tests/ownership_inbox.rs,packages/web/src/features/board/dialogs/CreateTaskDialog.tsx,packages/web/src/pages/board/BoardPage.tsx,packages/web/src/lib/create-task-branch.js,packages/web/src/lib/create-task-branch.d.ts,packages/web/test/create-task-branch.test.js
+diff: sha256:709d687ec4cc67a0bb2dd9f7fe801c42df0a4d1f80f80667693f5b62c539a2ed
 ---
 # Check Report
 
