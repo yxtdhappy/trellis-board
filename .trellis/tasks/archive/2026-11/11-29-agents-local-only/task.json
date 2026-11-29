@@ -3,7 +3,7 @@
   "name": "agents-local-only",
   "title": "让 .agents 保持本机忽略且不参与初始化提交",
   "description": "调整 Board 项目初始化规则，使 .agents 目录仅保留在本机并默认被 Git 忽略，不进入初始化提交，同时更新相关测试、文案与规范。",
-  "status": "in_progress",
+  "status": "completed",
   "dev_type": null,
   "task_type": "simple",
   "work_type": "fullstack",
@@ -13,7 +13,7 @@
   "creator": "yhj",
   "assignee": "yhj",
   "createdAt": "2026-11-29",
-  "completedAt": null,
+  "completedAt": "2026-11-29",
   "branch": "main",
   "base_branch": "team-board",
   "worktree_path": null,
@@ -52,6 +52,14 @@
     "commits": [
       "bdcc27089ab4f99c4d93e155c4f676facba0f549"
     ],
-    "commit_set_at": "2026-11-29T20:17:14"
+    "commit_set_at": "2026-11-29T20:17:14",
+    "frontend_evidence": [
+      {
+        "type": "e2e",
+        "artifact": ".trellis/tasks/11-29-agents-local-only/e2e-report.md",
+        "at": "2026-11-29T21:08:58"
+      }
+    ],
+    "frontend_evidence_at": "2026-11-29T21:08:58"
   }
 }
