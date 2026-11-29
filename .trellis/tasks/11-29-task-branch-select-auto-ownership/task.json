@@ -1,0 +1,32 @@
+{
+  "id": "task-branch-select-auto-ownership",
+  "name": "task-branch-select-auto-ownership",
+  "title": "分支选择与本地任务自动归属",
+  "description": "Board 创建任务始终可选择分支，并让本地 Agent 创建的任务自动归属当前绑定分支",
+  "status": "in_progress",
+  "dev_type": null,
+  "task_type": "complex",
+  "work_type": "fullstack",
+  "scope": null,
+  "package": "server",
+  "priority": "P2",
+  "creator": "yhj",
+  "assignee": "yhj",
+  "createdAt": "2026-11-29",
+  "completedAt": null,
+  "branch": "main",
+  "base_branch": "team-board",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "label_source": "user-explicit",
+    "task_type_updated_at": "2026-11-29T18:59:48",
+    "task_type_updated_reason": "跨前端任务创建、桌面 Rust 同步归属和既有 ownership 安全门禁"
+  }
+}
