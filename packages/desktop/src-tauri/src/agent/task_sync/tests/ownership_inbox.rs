@@ -44,7 +44,7 @@ async fn mock_inbox_server_with_ownership(
                     }
                     request.extend_from_slice(&chunk[..read]);
                 };
-                let header = String::from_utf8_lossy(&request[..header_end]);
+                let header = String::from_utf8_lossy(&request[..header_end]).into_owned();
                 let mut request_line = header.lines().next().unwrap_or("").split_whitespace();
                 let method = request_line.next().unwrap_or("");
                 let path = request_line.next().unwrap_or("");
@@ -389,10 +389,10 @@ async fn current_branch_fallback_requires_real_binding_branch() {
     binding.branch_name = "dev".to_string();
     let groups = sync.local_groups(&binding, None).await.expect("local groups");
 
-    let error = sync
-        .resolve_task_ownership(&binding, &groups)
-        .await
-        .expect_err("real branch must match binding before fallback");
+    let error = match sync.resolve_task_ownership(&binding, &groups).await {
+        Ok(_) => panic!("real branch must match binding before fallback"),
+        Err(error) => error,
+    };
 
     assert_eq!(error.code, code::BRANCH_MISMATCH);
     let task: Value = serde_json::from_str(

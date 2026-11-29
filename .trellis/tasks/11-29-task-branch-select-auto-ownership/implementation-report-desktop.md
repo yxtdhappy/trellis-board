@@ -41,3 +41,10 @@
   environment, matching the production dependency.
 - The new fallback deliberately requires the server ownership response to expose more than one
   taskSpace. Missing or single-space server metadata retains the old inference behavior.
+
+## Release build follow-up
+
+- GitHub Actions run `46261975278` compiled the real Rust test target and found two test-only errors:
+  a borrow conflict in the HTTP mock header and an unnecessary `Debug` bound from `expect_err`.
+- Both were fixed without changing production behavior. The follow-up commit must be validated by
+  the next tag build because the local machine still has no Rust toolchain.
