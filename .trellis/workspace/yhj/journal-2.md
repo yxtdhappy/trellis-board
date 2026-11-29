@@ -293,3 +293,26 @@ Board 工件预览的 CSP 增加 img-src 'self' http://witops.weintdata.cn，历
 ### Status
 
 [OK] **Completed**
+
+
+## Session 91: 修复 Python 启动器 env 透传
+<!-- trellis-session: v=2 fp=77de2a3458e38409 -->
+
+**Date**: 2026-11-29
+**Task**: 修复 Python 启动器 env 透传
+**Package**: server
+**Branch**: `codex/fix-python-launcher-env`
+
+### Summary
+
+resolvePyLauncher 的 py -3 探测改为使用调用方注入 env；恢复 createTask 环境隔离，服务端测试与独立检查通过，并补充 Python runtime spec。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `a6a8703a` | fix(server): honor injected env in Python launcher probe |
+
+### Status
+
+[OK] **Completed**
