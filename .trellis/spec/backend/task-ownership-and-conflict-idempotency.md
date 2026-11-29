@@ -88,8 +88,12 @@ cursor 兼容字段：
 
 - `groupTaskSnapshotFiles()` 从 `task.json.id` 和 `task.json.branch` 生成 `taskId/taskBranch`；
   空、非法和非字符串 branch 都按未归属处理。
-- 本地明确 branch 与 binding 相同才可同步；明确为其他分支时暂停。空 branch 只有在服务端 claim
-  或项目唯一 taskSpace 能给出唯一分支时才自动 `task.py set-branch`，多个明确 claim 必须批量确认。
+- 本地明确 branch 与 binding 相同才可同步；明确为其他分支时暂停。空 branch 只有以下证据可自动
+  `task.py set-branch`：服务端 claim 或项目唯一 taskSpace 给出唯一分支；或多 taskSpace 项目中
+  任务 `status=in_progress`、服务端 claims 为空，且 `binding_head()` 复核真实检出分支与 binding
+  一致。多个明确 claim 必须批量确认。
+- `in_progress` 当前分支兜底不得直接使用 `binding.branch_name` 代替真实探测；`binding_head()` 失败、
+  detached HEAD、planning 空 branch 或存在任一服务端 claim 时都不得走该兜底。
 - 当前 binding 不是项目基线时，错分支任务继续按 `TASK_BRANCH_OTHER` 暂停；是基线时，Agent 读取一次
   当前完整 HEAD，仅当精确的 `<taskDir>/task.json` 存在于该 HEAD 时生成 `tracked-in-head` 证据。
   同分支任务不得读取 Git tree。
@@ -143,6 +147,8 @@ cursor 兼容字段：
 | 证据任务 ID、目录、路径、来源/基线分支或 HEAD SHA 不匹配 | `409 TASK_MERGE_EVIDENCE_INVALID` 或 `400 INVALID_INPUT` |
 | 来源 taskSpace 新增、修改、移动或删除已由基线接管的稳定任务 ID | `409 TASK_OWNED_BY_BASELINE` |
 | 任务 branch 为空且服务端/项目主张唯一 | 自动写 `task.json.branch` 后继续判定 |
+| 多 taskSpace、无 claim、`in_progress` 且空 branch，真实分支等于 binding | 自动写当前分支后继续判定 |
+| planning 空 branch，或 `in_progress` 空 branch 存在 claim | 不走当前分支兜底；按既有规则确认/暂停 |
 | 多个 taskSpace 给出多个非空 task branch | 单次 `task_ownership_review`，cursor 记 fingerprint |
 | 同一 fingerprint 再次被 watcher/重启发现 | 不再自动提示，不上传 |
 | 服务端收到空 task branch | `409 TASK_OWNERSHIP_REQUIRED`，整批不写 |
@@ -164,6 +170,8 @@ cursor 兼容字段：
 - Good：dev1 taskSpace 保留已合入任务旧快照，但默认列表只显示 dev 基线副本，卡片显示
   “分支 dev · 来源 dev1”。
 - Good：空 branch 的任务只在服务端一个 claim 指向 feature-a 时自动补齐；main 下暂停，切到 feature worktree 后恢复。
+- Good：多 taskSpace 项目中，本地 Agent 已 `start` 但 branch 仍为空的任务，在真实 Git 分支与 binding
+  一致且服务端无 claim 时自动补齐当前分支，不需要用户再次确认归属。
 - Good：同一 Agent 连续十次 CAS 冲突只更新一条 pending，conflict ID 稳定，列表只返回一条。
 - Base：全部任务 branch 与 binding 相同且无 pending，正常按任务目录 CAS 上传。
 - Base：旧 cursor 没有 `ownershipPending/conflictBlocked`，按空对象读取。
@@ -184,6 +192,8 @@ cursor 兼容字段：
   全部经过归属门禁；唯一归属自动补齐；歧义只提示一次；其他分支任务不调用上传；pending 字节不变；
   conflictBlocked 在重启后保持、解决后清除；HEAD 未变不重扫、pending 证据原样重放、
   `TASK_OWNED_BY_BASELINE` 后本进程停止主动上传。
+- `task_sync/tests/ownership_inbox.rs`：`in_progress` 空 branch 在多 taskSpace、无 claim 时自动写真实
+  当前分支；planning 不自动；已有其他分支 claim 优先；真实 Git 分支与 binding 不一致时不写入。
 - `task-space-duplicate-cleanup.test.js`：默认 dry-run 零写入、VACUUM INTO 备份、只墓碑重复目录、
   每组只保留最新 pending、显式 disabled、状态/revision 漂移拒绝，以及“旧 taskSpace 已 disabled
   且没有重复文件时仍可幂等清理 conflict”。

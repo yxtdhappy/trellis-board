@@ -1,0 +1,4 @@
+{"file":".trellis/tasks/11-29-task-branch-select-auto-ownership/research/branch-selection-and-ownership-digest.md","reason":"检查 UI 分支选择、当前分支探测和安全自动归属的证据链"}
+{"file":".trellis/spec/backend/task-ownership-and-conflict-idempotency.md","reason":"检查 in_progress 空分支兜底未绕过 claims、Git 分支和任务归属边界"}
+{"file":".trellis/spec/frontend/quality-guidelines.md","reason":"检查前端构建、单元测试、响应式与真实浏览器验收"}
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"检查格式、Node/Rust 测试与桌面端验收结果"}
