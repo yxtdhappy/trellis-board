@@ -316,3 +316,26 @@ resolvePyLauncher 的 py -3 探测改为使用调用方注入 env；恢复 creat
 ### Status
 
 [OK] **Completed**
+
+
+## Session 92: .agents 改为本机忽略并完成实机验收
+<!-- trellis-session: v=2 fp=c3a7197070b17cb8 -->
+
+**Date**: 2026-11-29
+**Task**: .agents 改为本机忽略并完成实机验收
+**Package**: server
+**Branch**: `main`
+
+### Summary
+
+Board 初始化不再提交 .agents，存量跟踪目录会递归移出索引并保留本机文件；无关暂存改动会失败关闭。已用 0.5.22 客户端完成成功、阻断和幂等实机验收。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `bdcc2708` | fix(desktop): keep .agents local-only |
+
+### Status
+
+[OK] **Completed**
