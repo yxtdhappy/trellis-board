@@ -225,7 +225,7 @@ SQLite 使用 WAL 模式。Team 快照提交、索引投影和命令状态
 
 1. 选择 Git 仓库根目录，校验 origin、当前分支和 `.trellis/tasks`。
 2. 缺少 Trellis 时选择本机编码 Agent，由安装包内固定 runtime 初始化；初始化会把所选 Agent 的本地配置路径写入项目根 `.gitignore`，不会自动 commit/push。
-3. 可点击“一键提交并推送”，由客户端只提交初始化生成的 `.trellis`、`.gitignore`、`AGENTS.md`、`.gitattributes`、`.agents/`（存在时；提交信息固定为 `初始化trellis`）并推送当前分支；也可以手动提交并推送。随后客户端比较本地 HEAD 与远端分支，确认首次推送成功。
+3. 可点击“一键提交并推送”，由客户端只提交初始化生成的 `.trellis`、`.gitignore`、`AGENTS.md`、`.gitattributes`（后三者存在时；提交信息固定为 `初始化trellis`）并推送当前分支；`.agents/` 只保留在本机并由根 `.gitignore` 忽略，不提交目录内容，存量已跟踪目录仅在同一提交中记录索引删除。暂存区若有其他路径，客户端会先中止并提示处理。也可以手动提交并推送。随后客户端比较本地 HEAD 与远端分支，确认首次推送成功。
 4. 选择 owner team 和 Trellis developer ID（默认优先读取 `.trellis/.developer` 的 `name`）；同一仓库已有其他分支时确认替换，再建立 Agent binding。
 
 Team 同步只覆盖 `.trellis/tasks/**`：

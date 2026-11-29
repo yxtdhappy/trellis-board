@@ -710,10 +710,17 @@ export function ProjectOnboardingDialog({
                     请先检查生成的初始化文件，然后提交并推送到 <code>{inspection.branchName}</code>
                     。客户端不会自动提交；点击“一键提交并推送”只提交初始化生成的{' '}
                     <code>.trellis</code>、<code>.gitignore</code>、<code>AGENTS.md</code>、
-                    <code>.gitattributes</code>、<code>.agents/</code>，也可以手动执行：
+                    <code>.gitattributes</code>。<code>.agents/</code> 只保留在本机并已由{' '}
+                    <code>.gitignore</code> 忽略，不提交目录内容；旧项目已跟踪该目录时会从 Git
+                    索引递归移除，并在本次提交中记录删除。确认暂存区只包含上述初始化路径（以及存量{' '}
+                    <code>.agents/</code> 删除记录）后，也可以手动执行：
                   </p>
-                  <code className="rounded bg-muted px-2 py-1 text-xs">
-                    git add .trellis && git commit && git push
+                  <code className="whitespace-pre-wrap rounded bg-muted px-2 py-1 text-xs">
+                    {`git diff --cached --name-only
+git rm -r --cached --ignore-unmatch -- .agents
+git add -A -- .trellis .gitignore AGENTS.md .gitattributes
+git commit -m 初始化trellis
+git push`}
                   </code>
                   <div className="flex flex-wrap gap-2">
                     <Button type="button" disabled={busy} onClick={() => void commitAndPush()}>

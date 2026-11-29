@@ -33,13 +33,12 @@ pub enum GitOperation {
     RmCached,
     DiffCachedQuiet,
     CommitIndex,
-    CommitPaths,
     PushBranch,
 }
 
 #[allow(dead_code)]
 impl GitOperation {
-    pub const ALL: [GitOperation; 25] = [
+    pub const ALL: [GitOperation; 24] = [
         GitOperation::CheckRef,
         GitOperation::ConfigSparse,
         GitOperation::ShowToplevel,
@@ -63,7 +62,6 @@ impl GitOperation {
         GitOperation::RmCached,
         GitOperation::DiffCachedQuiet,
         GitOperation::CommitIndex,
-        GitOperation::CommitPaths,
         GitOperation::PushBranch,
     ];
 
@@ -93,12 +91,10 @@ impl GitOperation {
             GitOperation::RmCached => "rm-cached",
             GitOperation::DiffCachedQuiet => "diff-cached-quiet",
             GitOperation::CommitIndex => "commit-index",
-            GitOperation::CommitPaths => "commit-paths",
             GitOperation::PushBranch => "push-branch",
         }
     }
 }
-
 
 /// 单次 git 调用的可变参数（分支/标记/版本/路径）。
 #[derive(Debug, Clone, Default)]
@@ -109,7 +105,6 @@ pub struct GitParams<'a> {
     pub message: Option<&'a str>,
     pub paths: &'a [String],
 }
-
 
 /// 构造 `-C <repo> -c ...` 固定前缀 + 操作参数，顺序与 JS 完全一致。
 pub fn git_args(
@@ -275,6 +270,7 @@ pub fn git_args(
             args.extend([
                 "diff".to_string(),
                 "--cached".to_string(),
+                "--no-renames".to_string(),
                 "--name-only".to_string(),
                 "-z".to_string(),
                 "--".to_string(),
@@ -330,6 +326,7 @@ pub fn git_args(
             require_paths(params)?;
             args.extend([
                 "rm".to_string(),
+                "-r".to_string(),
                 "--cached".to_string(),
                 "--quiet".to_string(),
                 "--".to_string(),
@@ -352,19 +349,6 @@ pub fn git_args(
                 .ok_or_else(|| AgentError::new(code::GIT_FAILED, "提交信息缺失"))?;
             args.extend(["commit".to_string(), "-m".to_string(), message.to_string()]);
         }
-        GitOperation::CommitPaths => {
-            require_paths(params)?;
-            let message = params
-                .message
-                .ok_or_else(|| AgentError::new(code::GIT_FAILED, "提交信息缺失"))?;
-            args.extend([
-                "commit".to_string(),
-                "-m".to_string(),
-                message.to_string(),
-                "--".to_string(),
-            ]);
-            args.extend(params.paths.iter().cloned());
-        }
         GitOperation::PushBranch => {
             let branch = params
                 .branch
@@ -380,14 +364,13 @@ pub fn git_args(
     Ok(args)
 }
 
-/// 写操作必须带显式 pathspec，避免空参数被 Git 解释成“全部路径”。
+/// 带路径的写操作必须显式传 pathspec，避免空参数被 Git 解释成“全部路径”。
 fn require_paths(params: &GitParams<'_>) -> AgentResult<()> {
     if params.paths.is_empty() {
         return Err(AgentError::new(code::GIT_FAILED, "Git 路径参数缺失"));
     }
     Ok(())
 }
-
 
 /// 对齐 JS 的 path.resolve：相对 hooks 目录按当前工作目录补全。
 fn absolute_path(path: &Path) -> PathBuf {

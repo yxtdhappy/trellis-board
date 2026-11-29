@@ -1,0 +1,31 @@
+{
+  "id": "agents-local-only",
+  "name": "agents-local-only",
+  "title": "让 .agents 保持本机忽略且不参与初始化提交",
+  "description": "调整 Board 项目初始化规则，使 .agents 目录仅保留在本机并默认被 Git 忽略，不进入初始化提交，同时更新相关测试、文案与规范。",
+  "status": "in_progress",
+  "dev_type": null,
+  "task_type": "simple",
+  "work_type": "fullstack",
+  "scope": null,
+  "package": "server",
+  "priority": "P2",
+  "creator": "yhj",
+  "assignee": "yhj",
+  "createdAt": "2026-11-29",
+  "completedAt": null,
+  "branch": "main",
+  "base_branch": "team-board",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "label_source": "user-explicit",
+    "task_type_updated_at": "2026-11-29T19:11:13"
+  }
+}

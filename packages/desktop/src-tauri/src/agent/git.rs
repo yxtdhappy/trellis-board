@@ -18,20 +18,18 @@ mod query;
 mod write;
 
 pub use args::{git_args, GitOperation, GitParams};
+pub(crate) use diagnose::parse_diff_tree_paths;
 pub use diagnose::{
     classify_commit_failure, classify_fetch_failure, classify_merge_failure, classify_push_failure,
     common_dir, detect_git_state, parse_status,
 };
-pub(crate) use diagnose::parse_diff_tree_paths;
 pub use query::{
     assert_repository_branch, branch_list, check_ref, config_sparse, current_branch, diff_tree,
     ensure_hooks_dir, fetch, head_commit, is_tracked, ls_remote, ls_tree, merge_ff_only,
     remote_url, rev_list, show_toplevel, staged_paths, status, status_paths, worktree_list,
     GitWorktree,
 };
-pub use write::{
-    add_paths, commit_index, commit_paths, has_staged_changes, push_branch, untrack_path,
-};
+pub use write::{add_paths, commit_index, has_staged_changes, push_branch, untrack_path};
 
 /// 与 JS 一致：按 PATH 解析 git（Rust 的 Command 会用父进程 PATH 查找裸命令名）。
 pub const GIT_BINARY: &str = "git";
@@ -51,7 +49,6 @@ const NETWORK_TIMEOUT: Duration = Duration::from_secs(180);
 const MAX_OUTPUT_BYTES: usize = 1_048_576;
 const ERROR_TAIL_CHARS: usize = 1024;
 
-
 /// 单条 porcelain v1 状态。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GitStatusEntry {
@@ -69,7 +66,6 @@ impl GitStatusEntry {
         format!("{} {}", self.status, self.path)
     }
 }
-
 
 async fn run_git(
     operation: GitOperation,

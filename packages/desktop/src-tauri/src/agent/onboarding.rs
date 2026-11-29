@@ -38,21 +38,17 @@ const INITIAL_SYNC_MODES: [&str; 3] = ["bootstrap", "safe", "review"];
 const INITIAL_COMMIT_MESSAGE: &str = "初始化trellis";
 const GITIGNORE_TITLE: &str = "# Trellis local agent configs (local only)";
 const SHARED_GITIGNORE_TITLE: &str = "# Trellis shared initialization files (tracked by Board)";
+const LEGACY_SHARED_AGENT_RULES: [&str; 2] = ["!/.agents/", "!/.agents/**"];
 /// `trellis init` 写入的模板基线：只描述本机磁盘状态，不随仓库共享
 /// （见 `.trellis/spec/backend/desktop-agent-runtime.md` 第 6 节）。
 const TEMPLATE_HASHES_PATH: &str = ".trellis/.template-hashes.json";
 const TEMPLATE_HASHES_RULE: &str = "/.trellis/.template-hashes.json";
+const AGENTS_DIR_RULE: &str = "/.agents/";
 const LOCAL_STATE_TITLE: &str = "# Trellis local state (local only)";
 const MAX_DEVELOPER_NAME_CHARS: usize = 120;
 
 /// 一键初始化提交包含的固定路径；`.trellis` 必需，其余存在时才提交。
-const INITIAL_COMMIT_PATHS: [&str; 5] = [
-    ".trellis",
-    ".gitignore",
-    "AGENTS.md",
-    ".gitattributes",
-    ".agents",
-];
+const INITIAL_COMMIT_PATHS: [&str; 4] = [".trellis", ".gitignore", "AGENTS.md", ".gitattributes"];
 
 /// 暂存路径是否属于本次初始化提交范围（顶层目录下的文件或固定的根文件）。
 fn is_initial_commit_path(path: &str) -> bool {
@@ -355,7 +351,7 @@ async fn read_developer_name(repo_path: &Path) -> Option<String> {
     None
 }
 
-/// 把所选 Agent 工具的本机配置路径、共享初始化文件与本机模板基线写入项目根 `.gitignore`。
+/// 把所选 Agent 工具的本机配置路径、共享初始化文件、`.agents` 与模板基线写入项目根 `.gitignore`。
 /// 保留原内容与换行风格；等价规则（忽略首尾 `/` 与空白）不重复添加；无新增时不写文件。
 async fn ensure_agent_gitignore(repo_path: &Path, agent_tools: &[String]) -> AgentResult<()> {
     let rules = trellis_cli::agent_gitignore_paths(agent_tools);
@@ -363,12 +359,15 @@ async fn ensure_agent_gitignore(repo_path: &Path, agent_tools: &[String]) -> Age
         append_gitignore_rules(repo_path, GITIGNORE_TITLE, &rules).await?;
     }
     ensure_shared_gitignore_rules(repo_path).await?;
-    ensure_template_hashes_ignored(repo_path).await
+    ensure_local_state_ignored(repo_path).await
 }
 
-/// `.template-hashes.json` 只描述本机磁盘状态，忽略后不再随仓库共享。
-async fn ensure_template_hashes_ignored(repo_path: &Path) -> AgentResult<()> {
-    let rules = [TEMPLATE_HASHES_RULE.to_string()];
+/// `.agents` 与模板基线只描述本机状态，忽略后不再随仓库共享。
+async fn ensure_local_state_ignored(repo_path: &Path) -> AgentResult<()> {
+    let rules = [
+        AGENTS_DIR_RULE.to_string(),
+        TEMPLATE_HASHES_RULE.to_string(),
+    ];
     append_gitignore_rules_at_end(repo_path, LOCAL_STATE_TITLE, &rules, true).await
 }
 
@@ -376,7 +375,7 @@ async fn ensure_template_hashes_ignored(repo_path: &Path) -> AgentResult<()> {
 fn shared_gitignore_rules() -> Vec<String> {
     let mut rules = Vec::with_capacity(INITIAL_COMMIT_PATHS.len() + 2);
     for path in INITIAL_COMMIT_PATHS {
-        if path == ".trellis" || path == ".agents" {
+        if path == ".trellis" {
             rules.push(format!("!/{path}/"));
             rules.push(format!("!/{path}/**"));
         } else {
@@ -415,10 +414,18 @@ async fn append_gitignore_rules_at_end(
             "项目 .gitignore 不是 UTF-8 编码，无法安全追加忽略规则",
         )
     })?;
-    let normalized_rules = rules
+    let mut normalized_rules = rules
         .iter()
         .map(|rule| normalize_gitignore_rule(rule))
         .collect::<HashSet<_>>();
+    if title == SHARED_GITIGNORE_TITLE {
+        // 旧版本把 .agents 放在受控共享小节，升级时只从该小节清理旧规则。
+        normalized_rules.extend(
+            LEGACY_SHARED_AGENT_RULES
+                .iter()
+                .map(|rule| normalize_gitignore_rule(rule)),
+        );
+    }
     let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
     let kept = if replace_equivalents {
         text.lines()
@@ -888,7 +895,7 @@ pub async fn check_initial_push_with(
 }
 
 /// 一次点击完成初始化提交与推送：只暂存并提交初始化生成的固定路径
-/// （`.trellis`、`.gitignore`、`AGENTS.md`、`.gitattributes`、`.agents`），
+/// （`.trellis`、`.gitignore`、`AGENTS.md`、`.gitattributes`），
 /// commit message 固定，push 当前分支到 origin 同名分支，最后复用推送状态检查。
 pub async fn commit_and_push_initial(
     repo_path: &Path,
@@ -897,31 +904,39 @@ pub async fn commit_and_push_initial(
 ) -> AgentResult<InitialPushState> {
     let snapshot = inspect_git_project(repo_path, hooks_dir, allow_file_remote, None).await?;
     let root = snapshot.root;
-    // pathspec 提交按工作区重建这些路径，已跟踪但仍在工作区的 manifest 会被写回提交；
-    // 只有索引里没有其它暂存改动时才改走索引提交，让脱管的删除真正落进提交；
-    // 读不到索引状态时退回 pathspec 提交，宁可本次不脱管也不卷进未知改动。
-    let index_is_scoped = match git::staged_paths(&root, hooks_dir).await {
-        Ok(staged) => staged.iter().all(|path| is_initial_commit_path(path)),
-        Err(_) => false,
-    };
-    // 先放行共享初始化文件并重新忽略本机 manifest，再把已跟踪的旧文件从索引移除，
+    let trellis_exists = root.join(".trellis").is_dir();
+    let agents_tracked = trellis_exists && git::is_tracked(&root, hooks_dir, ".agents").await?;
+    // 初始化使用索引提交，必须保证索引只包含本次初始化路径，避免卷走用户暂存改动。
+    let staged = git::staged_paths(&root, hooks_dir).await?;
+    if let Some(unrelated) = staged.iter().find(|path| !is_initial_commit_path(path)) {
+        return err(
+            code::GIT_FAILED,
+            format!(
+                "暂存区存在初始化路径以外的改动（{unrelated}），已中止 .agents 脱管和初始化提交；请先提交或取消无关暂存改动后重试"
+            ),
+        );
+    }
+    // 先放行共享初始化文件并重新忽略本机状态，再把已跟踪的旧路径从索引移除，
     // 避免本次提交把它带上远端；重试时各步都幂等。没有 .trellis 时不产生副作用。
-    if root.join(".trellis").is_dir() {
+    if trellis_exists {
         ensure_shared_gitignore_rules(&root).await?;
-        ensure_template_hashes_ignored(&root).await?;
-        if index_is_scoped && git::is_tracked(&root, hooks_dir, TEMPLATE_HASHES_PATH).await? {
+        ensure_local_state_ignored(&root).await?;
+        if agents_tracked {
+            git::untrack_path(&root, hooks_dir, ".agents").await?;
+        }
+        if git::is_tracked(&root, hooks_dir, TEMPLATE_HASHES_PATH).await? {
             git::untrack_path(&root, hooks_dir, TEMPLATE_HASHES_PATH).await?;
         }
     }
     // 规则修复可能新建 .gitignore，因此路径清单必须在修复完成后再生成。
     let paths = initial_commit_paths(&root);
     git::add_paths(&root, hooks_dir, &paths).await?;
-    if git::has_staged_changes(&root, hooks_dir, &paths).await? {
-        if index_is_scoped {
-            git::commit_index(&root, hooks_dir, INITIAL_COMMIT_MESSAGE).await?;
-        } else {
-            git::commit_paths(&root, hooks_dir, INITIAL_COMMIT_MESSAGE, &paths).await?;
-        }
+    let mut commit_scope = paths.clone();
+    if agents_tracked {
+        commit_scope.push(".agents".to_string());
+    }
+    if git::has_staged_changes(&root, hooks_dir, &commit_scope).await? {
+        git::commit_index(&root, hooks_dir, INITIAL_COMMIT_MESSAGE).await?;
     } else {
         // 无暂存差异时仍可推送；但 HEAD 里从未出现过 .trellis 说明初始化文件没被纳入 Git。
         let committed = git::ls_tree(&root, hooks_dir, None)
@@ -944,7 +959,7 @@ pub async fn commit_and_push_initial(
     .await
 }
 
-/// `.trellis` 必需；其余初始化文件只在存在时加入，避免 Git pathspec 报错。
+/// `.trellis` 必需；其余初始化文件只在存在时加入，避免 Git `add` 因路径不存在报错。
 fn initial_commit_paths(repo_path: &Path) -> Vec<String> {
     let mut paths = Vec::new();
     for path in INITIAL_COMMIT_PATHS {

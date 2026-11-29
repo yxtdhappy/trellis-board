@@ -280,13 +280,16 @@
   所选平台缺失的模板路径（不探测 Python，失败静默降级）；补齐并重试成功后，`hash` 只把「快照缺失、
   现已存在且 UTF-8 内容与模板一致」的路径并入 `.template-hashes.json`，初始化前已存在的用户文件不得登记。
   哈希补偿在 `finish_init()` 之前执行，失败不影响已成功的初始化结果。
-- `.template-hashes.json` 只描述本机磁盘状态，不得随仓库共享：完整 init 与 Agent-only 完成后都要在项目根
-  `.gitignore` 追加 `/.trellis/.template-hashes.json`（独立小节，等价规则去重、幂等）；首次确认推送在
-  `commit_and_push_initial` 里先补规则，再对已跟踪的该文件执行 `git rm --cached`（保留工作区、只影响索引），
-  脱管失败即中止提交。索引里已有其它暂存改动时退回 pathspec 提交并跳过脱管，避免把用户改动卷进初始化提交。
-  项目根 `.gitignore` 若已忽略共享初始化路径，必须先追加受控反忽略小节（`.trellis`、`.agents` 的目录与子树，
-  `.gitignore`、`AGENTS.md`、`.gitattributes` 文件），再把本机模板基线规则重新追加到末尾；只移动带固定标题的
-  受控小节，保留用户其它规则和手写等价规则，不得改用 `git add -f`。
+- `.agents/` 与 `.template-hashes.json` 只描述本机状态，不得随仓库共享：完整 init 与 Agent-only 完成后都要在
+  项目根 `.gitignore` 的共享反忽略小节之后追加受控本机状态小节，包含 `/.agents/` 与
+  `/.trellis/.template-hashes.json`（等价规则去重、幂等）。首次确认推送在 `commit_and_push_initial` 里先补规则；
+  已跟踪的 `.agents/` 必须通过 `git rm -r --cached` 递归移出索引并保留工作区文件，删除记录必须进入同一次
+  `初始化trellis` 提交。索引中存在初始化路径以外的暂存改动时，必须在改索引前中止并提示；索引预检对
+  全部暂存路径 fail closed，初始化一律使用索引提交。已跟踪的模板基线同样从索引移除。
+  项目根 `.gitignore` 若已忽略共享初始化路径，必须先追加受控反忽略小节（`.trellis` 的目录与子树，
+  `.gitignore`、`AGENTS.md`、`.gitattributes` 文件），再追加本机状态小节；只移动带固定标题的受控小节，
+  清理旧版本生成的 `.agents` 反忽略规则，不删除用户其它共享反忽略规则；本机状态规则按等价去重后统一
+  追加到末节。不得改用 `git add -f`。
   不得改写 `.trellis/.gitignore`——它会被 `trellis update` 整份重写。
 
 ## 7. 本地前端（环境门、登录页）与看板内同步确认弹窗

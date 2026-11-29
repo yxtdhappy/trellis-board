@@ -394,7 +394,7 @@ async fn creates_gitignore_with_selected_agent_rules() {
     .expect("ensure gitignore");
     assert_eq!(
         std::fs::read_to_string(repo.root.join(".gitignore")).expect("read gitignore"),
-        "# Trellis local agent configs (local only)\n/.claude/\n/.codex/\n# Trellis shared initialization files (tracked by Board)\n!/.trellis/\n!/.trellis/**\n!/.gitignore\n!/AGENTS.md\n!/.gitattributes\n!/.agents/\n!/.agents/**\n# Trellis local state (local only)\n/.trellis/.template-hashes.json\n"
+        "# Trellis local agent configs (local only)\n/.claude/\n/.codex/\n# Trellis shared initialization files (tracked by Board)\n!/.trellis/\n!/.trellis/**\n!/.gitignore\n!/AGENTS.md\n!/.gitattributes\n# Trellis local state (local only)\n/.agents/\n/.trellis/.template-hashes.json\n"
     );
 }
 
@@ -410,7 +410,7 @@ async fn appends_gitignore_rules_and_preserves_content_and_newlines() {
         .expect("ensure gitignore");
     assert_eq!(
         std::fs::read_to_string(&path).expect("read gitignore"),
-        "/node_modules\n# Trellis local agent configs (local only)\n/.codex/\n# Trellis shared initialization files (tracked by Board)\n!/.trellis/\n!/.trellis/**\n!/.gitignore\n!/AGENTS.md\n!/.gitattributes\n!/.agents/\n!/.agents/**\n# Trellis local state (local only)\n/.trellis/.template-hashes.json\n"
+        "/node_modules\n# Trellis local agent configs (local only)\n/.codex/\n# Trellis shared initialization files (tracked by Board)\n!/.trellis/\n!/.trellis/**\n!/.gitignore\n!/AGENTS.md\n!/.gitattributes\n# Trellis local state (local only)\n/.agents/\n/.trellis/.template-hashes.json\n"
     );
 
     std::fs::write(
@@ -423,7 +423,7 @@ async fn appends_gitignore_rules_and_preserves_content_and_newlines() {
         .expect("ensure gitignore crlf");
     assert_eq!(
         std::fs::read_to_string(&path).expect("read gitignore"),
-        "dist/\r\n# Trellis local agent configs (local only)\r\n/.claude/\r\n# Trellis shared initialization files (tracked by Board)\r\n!/.trellis/\r\n!/.trellis/**\r\n!/.gitignore\r\n!/AGENTS.md\r\n!/.gitattributes\r\n!/.agents/\r\n!/.agents/**\r\n# Trellis local state (local only)\r\n/.trellis/.template-hashes.json\r\n"
+        "dist/\r\n# Trellis local agent configs (local only)\r\n/.claude/\r\n# Trellis shared initialization files (tracked by Board)\r\n!/.trellis/\r\n!/.trellis/**\r\n!/.gitignore\r\n!/AGENTS.md\r\n!/.gitattributes\r\n# Trellis local state (local only)\r\n/.agents/\r\n/.trellis/.template-hashes.json\r\n"
     );
 }
 
@@ -440,7 +440,7 @@ async fn dedupes_equivalent_gitignore_rules_and_is_idempotent() {
     let first = std::fs::read_to_string(&path).expect("read gitignore");
     assert_eq!(
         first,
-        "codex\n/.codex/\n# Trellis shared initialization files (tracked by Board)\n!/.trellis/\n!/.trellis/**\n!/.gitignore\n!/AGENTS.md\n!/.gitattributes\n!/.agents/\n!/.agents/**\n# Trellis local state (local only)\n/.trellis/.template-hashes.json\n"
+        "codex\n/.codex/\n# Trellis shared initialization files (tracked by Board)\n!/.trellis/\n!/.trellis/**\n!/.gitignore\n!/AGENTS.md\n!/.gitattributes\n# Trellis local state (local only)\n/.agents/\n/.trellis/.template-hashes.json\n"
     );
 
     ensure_agent_gitignore(&repo.root, &["codex".to_string()])
@@ -453,7 +453,7 @@ async fn dedupes_equivalent_gitignore_rules_and_is_idempotent() {
 }
 
 #[tokio::test]
-async fn writes_manifest_rule_even_without_selected_agent_tools() {
+async fn writes_local_state_rules_even_without_selected_agent_tools() {
     let repo = TempRepo::new("gitignore-no-tools");
     std::fs::create_dir_all(&repo.root).expect("create repo dir");
     ensure_agent_gitignore(&repo.root, &[])
@@ -461,7 +461,7 @@ async fn writes_manifest_rule_even_without_selected_agent_tools() {
         .expect("ensure gitignore");
     assert_eq!(
         std::fs::read_to_string(repo.root.join(".gitignore")).expect("read gitignore"),
-        "# Trellis shared initialization files (tracked by Board)\n!/.trellis/\n!/.trellis/**\n!/.gitignore\n!/AGENTS.md\n!/.gitattributes\n!/.agents/\n!/.agents/**\n# Trellis local state (local only)\n/.trellis/.template-hashes.json\n"
+        "# Trellis shared initialization files (tracked by Board)\n!/.trellis/\n!/.trellis/**\n!/.gitignore\n!/AGENTS.md\n!/.gitattributes\n# Trellis local state (local only)\n/.agents/\n/.trellis/.template-hashes.json\n"
     );
 }
 
@@ -477,7 +477,7 @@ async fn dedupes_manifest_rule_without_leading_slash() {
         .expect("ensure gitignore");
     assert_eq!(
         std::fs::read_to_string(&path).expect("read gitignore"),
-        "# Trellis shared initialization files (tracked by Board)\n!/.trellis/\n!/.trellis/**\n!/.gitignore\n!/AGENTS.md\n!/.gitattributes\n!/.agents/\n!/.agents/**\n# Trellis local state (local only)\n/.trellis/.template-hashes.json\n"
+        "# Trellis shared initialization files (tracked by Board)\n!/.trellis/\n!/.trellis/**\n!/.gitignore\n!/AGENTS.md\n!/.gitattributes\n# Trellis local state (local only)\n/.agents/\n/.trellis/.template-hashes.json\n"
     );
     let gitignore = std::fs::read_to_string(&path).expect("read gitignore");
     assert_eq!(
@@ -490,7 +490,9 @@ async fn dedupes_manifest_rule_without_leading_slash() {
         1
     );
     assert!(
-        gitignore.rfind(TEMPLATE_HASHES_RULE).expect("template rule")
+        gitignore
+            .rfind(TEMPLATE_HASHES_RULE)
+            .expect("template rule")
             > gitignore.rfind("!/.trellis/**").expect("shared rule")
     );
 }
@@ -503,14 +505,14 @@ async fn unignores_shared_paths_while_keeping_local_state_ignored() {
     let repo = init_repo("gitignore-strict", None);
     std::fs::create_dir_all(repo.root.join(".trellis")).expect("create trellis");
     std::fs::create_dir_all(repo.root.join(".agents").join("skills")).expect("create agents");
-    std::fs::write(repo.root.join(".trellis").join("workflow.md"), "# workflow\n")
-        .expect("write workflow");
+    std::fs::write(
+        repo.root.join(".trellis").join("workflow.md"),
+        "# workflow\n",
+    )
+    .expect("write workflow");
     std::fs::write(repo.root.join(TEMPLATE_HASHES_PATH), "{}\n").expect("write hashes");
     std::fs::write(
-        repo.root
-            .join(".agents")
-            .join("skills")
-            .join("trellis.md"),
+        repo.root.join(".agents").join("skills").join("trellis.md"),
         "# skill\n",
     )
     .expect("write skill");
@@ -537,9 +539,7 @@ async fn unignores_shared_paths_while_keeping_local_state_ignored() {
             ".gitignore",
             "AGENTS.md",
             ".gitattributes",
-            ".agents",
             ".trellis/workflow.md",
-            ".agents/skills/trellis.md",
         ],
     );
     assert_eq!(
@@ -550,28 +550,51 @@ async fn unignores_shared_paths_while_keeping_local_state_ignored() {
     );
     let local_state = git_output(
         &repo.root,
-        &["check-ignore", "--no-index", "--", TEMPLATE_HASHES_PATH],
+        &[
+            "check-ignore",
+            "--no-index",
+            "--",
+            ".agents",
+            ".agents/skills/trellis.md",
+            TEMPLATE_HASHES_PATH,
+        ],
     );
     assert!(
         local_state.status.success(),
-        "template hashes should remain ignored"
+        ".agents and template hashes should remain ignored"
     );
 
     let gitignore = std::fs::read_to_string(&path).expect("read gitignore");
     assert_eq!(gitignore.matches(SHARED_GITIGNORE_TITLE).count(), 1);
     assert_eq!(gitignore.matches(LOCAL_STATE_TITLE).count(), 1);
+    assert_eq!(gitignore.matches(AGENTS_DIR_RULE).count(), 1);
     assert_eq!(gitignore.matches(TEMPLATE_HASHES_RULE).count(), 1);
+    assert!(!gitignore.lines().any(|line| {
+        LEGACY_SHARED_AGENT_RULES
+            .iter()
+            .any(|rule| line.trim() == *rule)
+    }));
     assert!(
         gitignore.lines().any(|line| line == "!.trellis"),
         "user-authored equivalent rule must remain"
     );
     assert!(
-        gitignore.find(SHARED_GITIGNORE_TITLE).expect("shared title")
+        gitignore
+            .find(SHARED_GITIGNORE_TITLE)
+            .expect("shared title")
             > gitignore.find("keep.log").expect("late user rule")
     );
     assert!(
-        gitignore.rfind(TEMPLATE_HASHES_RULE).expect("template rule")
-            > gitignore.rfind("!/.trellis/**").expect("shared rule")
+        gitignore.find(AGENTS_DIR_RULE).expect("agents rule")
+            > gitignore
+                .find(SHARED_GITIGNORE_TITLE)
+                .expect("shared title")
+    );
+    assert!(
+        gitignore
+            .rfind(TEMPLATE_HASHES_RULE)
+            .expect("template rule")
+            > gitignore.rfind(AGENTS_DIR_RULE).expect("agents rule")
     );
     ensure_agent_gitignore(&repo.root, &[])
         .await
@@ -623,8 +646,7 @@ async fn untracks_manifest_before_initial_commit() {
     assert!(!status
         .lines()
         .any(|line| line.contains(".template-hashes.json")));
-    let gitignore =
-        std::fs::read_to_string(repo.root.join(".gitignore")).expect("read gitignore");
+    let gitignore = std::fs::read_to_string(repo.root.join(".gitignore")).expect("read gitignore");
     assert!(gitignore.contains(TEMPLATE_HASHES_RULE));
     assert!(
         repo.root.join(TEMPLATE_HASHES_PATH).exists(),
@@ -639,11 +661,16 @@ fn recognizes_initial_commit_paths() {
         ".gitattributes",
         "AGENTS.md",
         ".trellis/workflow.md",
-        ".agents/skills/trellis.md",
     ] {
         assert!(is_initial_commit_path(path), "{path}");
     }
-    for path in [".trellisx/a", "src/main.rs", ".gitignore.bak", "docs/AGENTS.md"] {
+    for path in [
+        ".trellisx/a",
+        "src/main.rs",
+        ".gitignore.bak",
+        "docs/AGENTS.md",
+        ".agents/skills/trellis.md",
+    ] {
         assert!(!is_initial_commit_path(path), "{path}");
     }
 }
@@ -677,12 +704,11 @@ fn selects_existing_initial_commit_paths() {
             ".gitignore".to_string(),
             "AGENTS.md".to_string(),
             ".gitattributes".to_string(),
-            ".agents".to_string(),
         ]
     );
 
     std::fs::write(repo.root.join("unrelated.txt"), "").expect("write unrelated");
-    assert_eq!(initial_commit_paths(&repo.root).len(), 5);
+    assert_eq!(initial_commit_paths(&repo.root).len(), 4);
 }
 
 #[tokio::test]
@@ -723,8 +749,6 @@ async fn commits_and_pushes_only_initialization_paths() {
     )
     .expect("write skill");
     std::fs::write(repo.root.join("other.txt"), "other").expect("write other");
-    // 用户已有的暂存改动不能被卷入初始化提交。
-    git(&repo.root, &["add", "other.txt"]);
 
     let state = commit_and_push_initial(&repo.root, &repo.hooks, true)
         .await
@@ -744,8 +768,8 @@ async fn commits_and_pushes_only_initialization_paths() {
     assert!(committed.contains(&".gitignore"));
     assert!(committed.contains(&"AGENTS.md"));
     assert!(committed.contains(&".gitattributes"));
-    assert!(committed.contains(&".agents/skills/trellis/SKILL.md"));
     assert!(committed.iter().any(|path| path.starts_with(".trellis/")));
+    assert!(!committed.iter().any(|path| path.starts_with(".agents/")));
     assert!(!committed.contains(&TEMPLATE_HASHES_PATH));
     assert!(!committed.contains(&"other.txt"));
     assert!(
@@ -755,8 +779,10 @@ async fn commits_and_pushes_only_initialization_paths() {
     let committed_gitignore = git(&repo.root, &["show", "HEAD:.gitignore"]);
     assert!(committed_gitignore.contains(SHARED_GITIGNORE_TITLE));
     assert!(committed_gitignore.contains("!/.trellis/**"));
+    assert!(committed_gitignore.contains(AGENTS_DIR_RULE));
     let staged = git(&repo.root, &["diff", "--cached", "--name-only"]);
-    assert!(staged.lines().any(|line| line.trim() == "other.txt"));
+    assert!(!staged.lines().any(|line| line.trim() == "other.txt"));
+    assert!(repo.root.join("other.txt").exists());
 
     // 未出生分支完成 root commit 后，第二次点击只推送，不产生空提交。
     let head_before = git(&repo.root, &["rev-parse", "HEAD"]);
@@ -771,4 +797,171 @@ async fn commits_and_pushes_only_initialization_paths() {
     );
     let remote_head = git(&bare.root, &["rev-parse", "refs/heads/main"]);
     assert_eq!(again.local_head.as_deref(), Some(remote_head.trim()));
+}
+
+#[tokio::test]
+async fn untracks_tracked_agents_and_commits_deletions_without_losing_files() {
+    if !git_available() {
+        return;
+    }
+    let bare = TempRepo::new("untrack-agents-bare");
+    std::fs::create_dir_all(&bare.root).expect("create bare dir");
+    git(&bare.root, &["init", "--bare"]);
+    let origin = bare.root.to_string_lossy().replace('\\', "/");
+    let repo = init_repo("untrack-agents", Some(origin.as_str()));
+    git(&repo.root, &["config", "user.name", "Trellis Test"]);
+    git(&repo.root, &["config", "user.email", "test@example.com"]);
+    std::fs::create_dir_all(repo.root.join(".trellis")).expect("create trellis");
+    std::fs::write(repo.root.join(".trellis").join("workflow.md"), "# 流程\n")
+        .expect("write workflow");
+    std::fs::create_dir_all(repo.root.join(".agents").join("skills")).expect("create agents");
+    let skill = repo.root.join(".agents").join("skills").join("skill.md");
+    std::fs::write(&skill, "# skill\n").expect("write skill");
+    commit_all(&repo.root);
+    std::fs::write(&skill, "# local skill\n").expect("edit skill");
+
+    let state = commit_and_push_initial(&repo.root, &repo.hooks, true)
+        .await
+        .expect("commit and push");
+    assert!(state.is_ready(), "{}", state.message);
+    let tracked = git(&repo.root, &["ls-files"]);
+    assert!(!tracked.lines().any(|line| line.starts_with(".agents/")));
+    assert!(
+        skill.exists(),
+        ".agents working tree files must be preserved"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&skill).expect("read local skill"),
+        "# local skill\n"
+    );
+    let committed = git(&repo.root, &["show", "--name-only", "--format="]);
+    assert!(committed
+        .lines()
+        .any(|line| line.trim() == ".agents/skills/skill.md"));
+    let gitignore = std::fs::read_to_string(repo.root.join(".gitignore")).expect("read gitignore");
+    assert!(gitignore.contains(AGENTS_DIR_RULE));
+
+    let head_before = git(&repo.root, &["rev-parse", "HEAD"]);
+    let again = commit_and_push_initial(&repo.root, &repo.hooks, true)
+        .await
+        .expect("second commit and push");
+    assert!(again.is_ready(), "{}", again.message);
+    assert_eq!(git(&repo.root, &["rev-parse", "HEAD"]), head_before);
+}
+
+#[tokio::test]
+async fn refuses_to_untrack_agents_with_unrelated_staged_changes() {
+    if !git_available() {
+        return;
+    }
+    let repo = init_repo(
+        "untrack-agents-staged",
+        Some("https://example.com/team/repo.git"),
+    );
+    git(&repo.root, &["config", "user.name", "Trellis Test"]);
+    git(&repo.root, &["config", "user.email", "test@example.com"]);
+    std::fs::create_dir_all(repo.root.join(".trellis")).expect("create trellis");
+    std::fs::write(repo.root.join(".trellis").join("workflow.md"), "# 流程\n")
+        .expect("write workflow");
+    std::fs::create_dir_all(repo.root.join(".agents")).expect("create agents");
+    std::fs::write(repo.root.join(".agents").join("skill.md"), "# skill\n").expect("write skill");
+    std::fs::write(repo.root.join("other.txt"), "other\n").expect("write unrelated");
+    git(&repo.root, &["add", ".trellis", ".agents", "other.txt"]);
+    git(&repo.root, &["commit", "-m", "seed"]);
+    std::fs::write(repo.root.join("other.txt"), "changed\n").expect("change unrelated");
+    git(&repo.root, &["add", "other.txt"]);
+    let tracked_before = git(&repo.root, &["ls-files", "--", ".agents"]);
+    let status_before = git(&repo.root, &["status", "--porcelain"]);
+    let head_before = git(&repo.root, &["rev-parse", "HEAD"]);
+
+    let error = commit_and_push_initial(&repo.root, &repo.hooks, true)
+        .await
+        .expect_err("unrelated staged changes must block .agents untracking");
+    assert_eq!(error.code, code::GIT_FAILED);
+    assert!(
+        error.message.contains("暂存区存在初始化路径以外的改动"),
+        "{}",
+        error.message
+    );
+    assert_eq!(
+        git(&repo.root, &["ls-files", "--", ".agents"]),
+        tracked_before
+    );
+    assert_eq!(git(&repo.root, &["status", "--porcelain"]), status_before);
+    assert_eq!(git(&repo.root, &["rev-parse", "HEAD"]), head_before);
+    assert!(!repo.root.join(".gitignore").exists());
+}
+
+#[tokio::test]
+async fn refuses_unrelated_staged_changes_before_initial_commit() {
+    if !git_available() {
+        return;
+    }
+    let repo = init_repo(
+        "initial-commit-staged",
+        Some("https://example.com/team/repo.git"),
+    );
+    git(&repo.root, &["config", "user.name", "Trellis Test"]);
+    git(&repo.root, &["config", "user.email", "test@example.com"]);
+    std::fs::create_dir_all(repo.root.join(".trellis")).expect("create trellis");
+    std::fs::write(repo.root.join(".trellis").join("workflow.md"), "# 流程\n")
+        .expect("write workflow");
+    git(&repo.root, &["add", ".trellis"]);
+    git(&repo.root, &["commit", "-m", "seed"]);
+    std::fs::write(repo.root.join("other.txt"), "other\n").expect("write unrelated");
+    git(&repo.root, &["add", "other.txt"]);
+    let status_before = git(&repo.root, &["status", "--porcelain"]);
+    let head_before = git(&repo.root, &["rev-parse", "HEAD"]);
+
+    let error = commit_and_push_initial(&repo.root, &repo.hooks, true)
+        .await
+        .expect_err("unrelated staged changes must block the initialization commit");
+    assert_eq!(error.code, code::GIT_FAILED);
+    assert!(
+        error
+            .message
+            .contains("暂存区存在初始化路径以外的改动（other.txt）"),
+        "{}",
+        error.message
+    );
+    assert_eq!(git(&repo.root, &["status", "--porcelain"]), status_before);
+    assert_eq!(git(&repo.root, &["rev-parse", "HEAD"]), head_before);
+    assert!(!repo.root.join(".gitignore").exists());
+}
+
+#[tokio::test]
+async fn refuses_staged_rename_from_unrelated_path_into_initialization_scope() {
+    if !git_available() {
+        return;
+    }
+    let repo = init_repo(
+        "initial-commit-staged-rename",
+        Some("https://example.com/team/repo.git"),
+    );
+    git(&repo.root, &["config", "user.name", "Trellis Test"]);
+    git(&repo.root, &["config", "user.email", "test@example.com"]);
+    std::fs::create_dir_all(repo.root.join(".trellis")).expect("create trellis");
+    std::fs::write(repo.root.join(".trellis").join("workflow.md"), "# 流程\n")
+        .expect("write workflow");
+    std::fs::write(repo.root.join("other.txt"), "other\n").expect("write unrelated");
+    git(&repo.root, &["add", ".trellis", "other.txt"]);
+    git(&repo.root, &["commit", "-m", "seed"]);
+    git(&repo.root, &["mv", "other.txt", ".trellis/moved.txt"]);
+    let status_before = git(&repo.root, &["status", "--porcelain"]);
+    let head_before = git(&repo.root, &["rev-parse", "HEAD"]);
+
+    let error = commit_and_push_initial(&repo.root, &repo.hooks, true)
+        .await
+        .expect_err("staged rename source outside initialization paths must block");
+    assert_eq!(error.code, code::GIT_FAILED);
+    assert!(
+        error
+            .message
+            .contains("暂存区存在初始化路径以外的改动（other.txt）"),
+        "{}",
+        error.message
+    );
+    assert_eq!(git(&repo.root, &["status", "--porcelain"]), status_before);
+    assert_eq!(git(&repo.root, &["rev-parse", "HEAD"]), head_before);
+    assert!(!repo.root.join(".gitignore").exists());
 }

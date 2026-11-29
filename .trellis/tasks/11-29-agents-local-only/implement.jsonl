@@ -1,0 +1,3 @@
+{"file":".trellis/spec/desktop/tauri-commands/index.md","reason":"定义项目初始化、.gitignore 受控小节、初始化提交路径和 Git 写操作的既有契约。"}
+{"file":".trellis/spec/backend/desktop-agent-runtime.md","reason":"说明完整 init、Agent-only 初始化、本机状态忽略与初始化提交的运行时约束。"}
+{"file":".trellis/spec/guides/cross-layer-thinking-guide.md","reason":"本改动同时涉及 Rust 桌面端、Web 文案、Git 索引和规范文档，需要遵守跨层数据与契约同步要求。"}
