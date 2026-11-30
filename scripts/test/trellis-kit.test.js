@@ -157,13 +157,13 @@ test('skill source and overlay scripts stay byte-identical and dead claude skill
     assert.equal(
       fs
         .readFileSync(path.join(tmp, '.claude/skills/trellis-task-state/SKILL.md'))
-        .equals(fs.readFileSync(repoSkill)),
+        .equals(fs.readFileSync(overlaySkill)),
       true,
     )
     assert.equal(
       fs
         .readFileSync(path.join(tmp, '.agents/skills/trellis-task-state/SKILL.md'))
-        .equals(fs.readFileSync(repoSkill)),
+        .equals(fs.readFileSync(overlaySkill)),
       true,
     )
   })
