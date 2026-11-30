@@ -97,3 +97,26 @@
 ### Status
 
 [OK] **Completed**
+
+
+## Session 68: 修复 pull 同步期间 ownership 校验失效竞态报错
+<!-- trellis-session: v=2 fp=e74ac8b6906c5e2c -->
+
+**Date**: 2026-11-30
+**Task**: 修复 pull 同步期间 ownership 校验失效竞态报错
+**Package**: server
+**Branch**: `feature/rusalka`
+
+### Summary
+
+在 ownership.rs 区分 EpochStale 与绑定失效，在 pull.rs local_metadata_groups 实现有界重试（最多 4 次）与绑定活性/身份校验，收口 watch.rs 任务文件变更的 invalidate_ownership_projection 临界区，补充 4 项确定性单测并更新 desktop-agent-runtime spec。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `132f0a1` | fix(desktop): retry pull metadata scan on concurrent projection epoch change |
+
+### Status
+
+[OK] **Completed**
