@@ -2,8 +2,10 @@
 mode: independent
 agent: trellis-check
 session: 01a22b7f-4fa6-7bf2-a074-d81b6b517511
+base: d2b45ade8869f6958204b64fa820f72d689aec07
+scope: .trellis/spec,packages,plugins
+diff: sha256:94d3a7d1bcca8847ef7a9807ac884cf52efa380768a62c7a3c0d335c7790a9d9
 ---
-
 # WitOps 创建 API 独立检查报告
 
 ## Findings (fixed)
