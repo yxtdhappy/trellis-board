@@ -7,8 +7,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use base64::Engine;
-
 use serde::Serialize;
 use serde_json::{json, Value};
 use tauri::menu::MenuItem;
@@ -389,7 +387,16 @@ impl AgentService {
         if !self.window_hidden_or_minimized() {
             return;
         }
-        show_windows_toast(&self.app.config().identifier, title, &body);
+        if let Err(error) = self
+            .app
+            .notification()
+            .builder()
+            .title(title)
+            .body(body)
+            .show()
+        {
+            crate::logging::warn(&format!("发送任务认领系统通知失败：{error}"));
+        }
     }
 
     /// 自动事件只发系统通知，绝不抢焦点；档位由「偏好设置 → 同步通知」决定。
@@ -580,78 +587,6 @@ fn handoff_reason_label(reason: Option<&str>) -> &'static str {
         Some("lease_active") => "任务仍有其他客户端持有写租约，暂未清理",
         Some(_) => "本地副本状态需要人工确认",
         None => "",
-    }
-}
-
-fn xml_escape(value: &str) -> String {
-    value
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&apos;")
-}
-
-/// 便携版应用的 AUMID 没有 Start Menu 注册，Windows 会静默丢弃插件默认的
-/// ToastGeneric 通知；传统 ToastText02 模板可以正常显示。这里用
-/// PowerShell WinRT 直接发 ToastText02，避免依赖插件模板。
-fn show_windows_toast(app_id: &str, title: &str, body: &str) {
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::process::CommandExt;
-
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let xml = format!(
-            "<toast><visual><binding template=\"ToastText02\"><text id=\"1\">{}</text><text id=\"2\">{}</text></binding></visual></toast>",
-            xml_escape(title),
-            xml_escape(body),
-        );
-        let xml_base64 = base64::engine::general_purpose::STANDARD.encode(xml.as_bytes());
-        let app_id = app_id.replace('\'', "''");
-        let script = format!(
-            "$null = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]\n\
-             $null = [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom, ContentType = WindowsRuntime]\n\
-             $xmlText = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{xml_base64}'))\n\
-             $xml = New-Object Windows.Data.Xml.Dom.XmlDocument\n\
-             $xml.LoadXml($xmlText)\n\
-             $toast = New-Object Windows.UI.Notifications.ToastNotification $xml\n\
-             [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{app_id}').Show($toast)\n"
-        );
-        let encoded = base64::engine::general_purpose::STANDARD.encode(
-            script
-                .encode_utf16()
-                .flat_map(u16::to_le_bytes)
-                .collect::<Vec<u8>>(),
-        );
-        match std::process::Command::new("powershell.exe")
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-EncodedCommand",
-                encoded.as_str(),
-            ])
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn()
-        {
-            Ok(mut child) => {
-                std::thread::spawn(move || match child.wait() {
-                    Ok(status) if status.success() => {}
-                    Ok(status) => crate::logging::warn(&format!(
-                        "发送任务认领系统通知失败：PowerShell 退出码 {status}"
-                    )),
-                    Err(error) => {
-                        crate::logging::warn(&format!("等待任务认领系统通知进程失败：{error}"))
-                    }
-                });
-            }
-            Err(error) => crate::logging::warn(&format!("启动任务认领系统通知失败：{error}")),
-        }
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = (app_id, title, body);
     }
 }
 
@@ -1146,10 +1081,8 @@ pub async fn initialize_project(
     let kit_root = trellis_kit_root(app);
     let company_spec = kit_root.as_deref().and_then(|kit_root| {
         let feature = company_spec::load_feature(Some(kit_root))?;
-        let (choice, warning) = company_spec::parse_choice(
-            company_spec_selection,
-            feature.enabled_by_default,
-        );
+        let (choice, warning) =
+            company_spec::parse_choice(company_spec_selection, feature.enabled_by_default);
         Some(CompanySpecRequest {
             config: company_spec::config(&feature),
             choice,
@@ -1181,8 +1114,8 @@ fn lifecycle_error(error: CompanySpecError) -> String {
 }
 
 async fn approved_repo_path(app: &AppHandle, repo_path: &str) -> Result<PathBuf, String> {
-    let path = std::fs::canonicalize(repo_path)
-        .map_err(|_| "项目目录不存在或不可访问".to_string())?;
+    let path =
+        std::fs::canonicalize(repo_path).map_err(|_| "项目目录不存在或不可访问".to_string())?;
     if !path.is_dir() {
         return Err("项目路径不是目录".to_string());
     }
@@ -1200,10 +1133,7 @@ async fn approved_repo_path(app: &AppHandle, repo_path: &str) -> Result<PathBuf,
     }
 }
 
-pub async fn inspect_company_spec(
-    app: &AppHandle,
-    repo_path: &str,
-) -> Result<Value, String> {
+pub async fn inspect_company_spec(app: &AppHandle, repo_path: &str) -> Result<Value, String> {
     let repo = approved_repo_path(app, repo_path).await?;
     let kit_root = trellis_kit_root(app).ok_or_else(|| "找不到 trellis-kit".to_string())?;
     let status = lifecycle::status(Some(&kit_root), &repo);
@@ -1220,9 +1150,16 @@ pub async fn plan_company_spec(
     let kit_root = trellis_kit_root(app).ok_or_else(|| "找不到 trellis-kit".to_string())?;
     let feature = company_spec::load_feature(Some(&kit_root))
         .ok_or_else(|| "当前客户端未启用公司规范能力".to_string())?;
-    let plan = lifecycle::plan(&runtime, &kit_root, &repo, &feature, selection, "keep-local")
-        .await
-        .map_err(lifecycle_error)?;
+    let plan = lifecycle::plan(
+        &runtime,
+        &kit_root,
+        &repo,
+        &feature,
+        selection,
+        "keep-local",
+    )
+    .await
+    .map_err(lifecycle_error)?;
     Ok(json!({ "ok": true, "plan": plan }))
 }
 

@@ -529,6 +529,7 @@ git push origin refs/heads/<branch>:refs/heads/<branch>
 - `update_apply` 只在正式构建可用；替换 EXE 前先备份为 `.old`，失败必须回滚。重启必须延迟启动，
   避免与 single-instance 插件抢跑；成功后退出当前进程。
 - 通知去重记录在 `data/update-state.json` 的 `lastNotifiedVersion`，不得写入 `client.json`。
+- Windows 绿色便携版无安装器开始菜单快捷方式，客户端启动时通过 `windows_toast::register_aumid`（原生 Win32 Registry API，先读后写、值一致跳过）在 `HKCU\Software\Classes\AppUserModelId\<identifier>` 注册 `DisplayName` 与 `IconUri`；全客户端三处系统通知（更新通知、同步冲突/差异通知、任务认领/移交终态通知）统一走 `tauri-plugin-notification`，避免被系统静默丢弃并支持点击通知回调。
 - 同一版本只通知一次；点击通知只负责聚焦窗口并发 `update-open-dialog`，不直接开始下载。
 - 顶栏客户端版本号是更新入口；普通浏览器没有该入口，只展示服务端版本。
 

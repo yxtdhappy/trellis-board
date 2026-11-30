@@ -1,0 +1,31 @@
+{
+  "id": "fix-portable-windows-notifications",
+  "name": "fix-portable-windows-notifications",
+  "title": "修复 Windows 绿色便携版系统通知被静默丢弃问题",
+  "description": "排查并修复 Windows 绿色免安装版客户端中 tauri-plugin-notification 发出的自动更新通知与同步冲突通知被系统静默丢弃的问题。",
+  "status": "in_progress",
+  "dev_type": null,
+  "task_type": "simple",
+  "work_type": "backend",
+  "scope": null,
+  "package": "server",
+  "priority": "P2",
+  "creator": "flyfly6",
+  "assignee": "flyfly6",
+  "createdAt": "2026-11-30",
+  "completedAt": null,
+  "branch": "main",
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "label_source": "user-explicit",
+    "task_type_updated_at": "2026-11-30T17:13:57"
+  }
+}

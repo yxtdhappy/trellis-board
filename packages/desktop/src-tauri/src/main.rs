@@ -17,6 +17,7 @@ mod share_link;
 mod tray;
 mod update;
 mod url_path;
+mod windows_toast;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, RwLock};
@@ -1312,6 +1313,7 @@ fn main() {
             logging::init(&config::logs_dir());
             agent_service::register(&handle);
             plugin_host::register(&handle);
+            windows_toast::register_aumid(&handle);
             register_notification_tap(&handle);
             let auth = DesktopAuthState::default();
             app.manage(auth.clone());
