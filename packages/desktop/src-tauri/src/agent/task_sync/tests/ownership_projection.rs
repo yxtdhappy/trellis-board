@@ -407,7 +407,6 @@ async fn ownership_index_reports_invalid_utf8_path() {
     let _ = tokio::fs::remove_dir_all(root).await;
 }
 
-
 #[tokio::test]
 async fn persistent_ownership_index_reuses_tasks_without_git() {
     let (root, store, sync, mut binding) =
@@ -940,5 +939,235 @@ async fn head_diff_only_scans_changed_active_task_directories() {
         .await
         .expect("archive diff");
     assert_eq!(archived, HashSet::from([".trellis/tasks/live".to_string()]));
+    let _ = tokio::fs::remove_dir_all(root).await;
+}
+
+#[tokio::test]
+async fn pull_retries_when_local_projection_epoch_invalidates_during_scan() {
+    let (root, store, _sync, mut binding) =
+        test_task_sync_fixture("trellis-pull-local-epoch-retry").await;
+    let repo = Path::new(&binding.repo_path);
+    init_git_repo(repo);
+    write_task_json(repo, ".trellis/tasks/live-task", "live-task", "main").await;
+    run_git(repo, &["add", ".trellis/tasks"]);
+    run_git(repo, &["commit", "--no-verify", "-m", "initial task"]);
+
+    binding.initial_sync_completed = true;
+    store
+        .save_config(test_config(binding.clone()))
+        .await
+        .expect("config");
+    let task_hash = snapshot_sha256("{\"id\":\"live-task\",\"branch\":\"main\"}\n");
+    store
+        .write_json(
+            &store.paths.task_cursors_file,
+            &json!({
+                "version": CURSOR_VERSION,
+                "taskSpaces": {
+                    "space-1": {
+                        "revision": 1,
+                        "revisionGuardVersion": REVISION_GUARD_VERSION,
+                        "sequence": 1,
+                        "baselines": {
+                            ".trellis/tasks/live-task/task.json": task_hash
+                        }
+                    }
+                }
+            }),
+        )
+        .await
+        .expect("cursor");
+
+    let (server_url, _changes, _requests, server_task) = mock_api_server(json!({
+        "revision": 2,
+        "files": []
+    }))
+    .await;
+    let events = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let captured_events = events.clone();
+    let api = Arc::new(ApiClient::new(&server_url, None, None).expect("api client"));
+    let sync = Arc::new(TaskSync::new(
+        store.clone(),
+        api,
+        Arc::new(move |event| {
+            captured_events.lock().expect("events").push(event);
+        }),
+    ));
+    sync.set_bindings(vec![binding.clone()]).await;
+
+    let hook_sync = Arc::downgrade(&sync);
+    let task_space_id = binding.task_space_id.clone();
+    *sync.ownership_refresh_hook.lock().await = Some(Arc::new(move |attempt| {
+        let hook_sync = hook_sync.clone();
+        let task_space_id = task_space_id.clone();
+        Box::pin(async move {
+            if attempt == 0 {
+                if let Some(sync) = hook_sync.upgrade() {
+                    sync.invalidate_ownership_projection(&task_space_id).await;
+                }
+            }
+        })
+    }));
+
+    sync.pull_and_report(&binding.task_space_id).await;
+
+    assert_eq!(
+        sync.ownership_refresh_attempts
+            .load(std::sync::atomic::Ordering::SeqCst),
+        2
+    );
+    assert!(events
+        .lock()
+        .expect("events")
+        .iter()
+        .all(|event| event.get("type").and_then(Value::as_str) != Some("task_sync_error")));
+    assert_eq!(sync.read_cursor(&binding.task_space_id).await.revision, 2);
+
+    server_task.abort();
+    let _ = tokio::fs::remove_dir_all(root).await;
+}
+
+#[tokio::test]
+async fn local_metadata_groups_retries_when_global_projection_epoch_advances_during_scan() {
+    let (root, store, sync, binding) =
+        test_task_sync_fixture("trellis-pull-global-epoch-retry").await;
+    let sync = Arc::new(sync);
+    let repo = Path::new(&binding.repo_path);
+    init_git_repo(repo);
+    write_task_json(repo, ".trellis/tasks/live-task", "live-task", "main").await;
+    run_git(repo, &["add", ".trellis/tasks"]);
+    run_git(repo, &["commit", "--no-verify", "-m", "initial task"]);
+
+    let other_binding = test_binding("space-2");
+    store
+        .save_config(test_config(binding.clone()))
+        .await
+        .expect("config");
+    sync.set_bindings(vec![binding.clone()]).await;
+
+    let hook_sync = Arc::downgrade(&sync);
+    let binding_for_hook = binding.clone();
+    let other_for_hook = other_binding.clone();
+    *sync.ownership_refresh_hook.lock().await = Some(Arc::new(move |attempt| {
+        let hook_sync = hook_sync.clone();
+        let binding_for_hook = binding_for_hook.clone();
+        let other_for_hook = other_for_hook.clone();
+        Box::pin(async move {
+            if attempt == 0 {
+                if let Some(sync) = hook_sync.upgrade() {
+                    sync.set_bindings(vec![binding_for_hook, other_for_hook])
+                        .await;
+                }
+            }
+        })
+    }));
+
+    let groups = sync
+        .local_metadata_groups(&binding)
+        .await
+        .expect("retry succeeds after unrelated global epoch advance");
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0].task_dir, ".trellis/tasks/live-task");
+    assert_eq!(
+        sync.ownership_refresh_attempts
+            .load(std::sync::atomic::Ordering::SeqCst),
+        2
+    );
+
+    let _ = tokio::fs::remove_dir_all(root).await;
+}
+
+#[tokio::test]
+async fn local_metadata_groups_fails_closed_without_retry_when_binding_deactivated() {
+    let (root, store, sync, binding) =
+        test_task_sync_fixture("trellis-pull-binding-deactivated").await;
+    let sync = Arc::new(sync);
+    let repo = Path::new(&binding.repo_path);
+    init_git_repo(repo);
+    write_task_json(repo, ".trellis/tasks/live-task", "live-task", "main").await;
+    run_git(repo, &["add", ".trellis/tasks"]);
+    run_git(repo, &["commit", "--no-verify", "-m", "initial task"]);
+
+    store
+        .save_config(test_config(binding.clone()))
+        .await
+        .expect("config");
+    sync.set_bindings(vec![binding.clone()]).await;
+
+    let hook_sync = Arc::downgrade(&sync);
+    let hook_store = store.clone();
+    let mut deactivated = binding.clone();
+    deactivated.sync_status = "disabled".to_string();
+    *sync.ownership_refresh_hook.lock().await = Some(Arc::new(move |attempt| {
+        let hook_sync = hook_sync.clone();
+        let hook_store = hook_store.clone();
+        let deactivated = deactivated.clone();
+        Box::pin(async move {
+            if attempt == 0 {
+                hook_store
+                    .save_config(test_config(deactivated.clone()))
+                    .await
+                    .expect("deactivate binding");
+                if let Some(sync) = hook_sync.upgrade() {
+                    sync.set_bindings(vec![]).await;
+                }
+            }
+        })
+    }));
+
+    let error = sync
+        .local_metadata_groups(&binding)
+        .await
+        .expect_err("deactivated binding must fail closed");
+    assert_eq!(error.code, code::BINDING_UNKNOWN);
+    assert_eq!(
+        sync.ownership_refresh_attempts
+            .load(std::sync::atomic::Ordering::SeqCst),
+        1
+    );
+
+    let _ = tokio::fs::remove_dir_all(root).await;
+}
+
+#[tokio::test]
+async fn local_metadata_groups_exits_bounded_when_epoch_keeps_invalidating() {
+    let (root, store, sync, binding) =
+        test_task_sync_fixture("trellis-pull-epoch-bounded-exit").await;
+    let sync = Arc::new(sync);
+    let repo = Path::new(&binding.repo_path);
+    init_git_repo(repo);
+    write_task_json(repo, ".trellis/tasks/live-task", "live-task", "main").await;
+    run_git(repo, &["add", ".trellis/tasks"]);
+    run_git(repo, &["commit", "--no-verify", "-m", "initial task"]);
+
+    store
+        .save_config(test_config(binding.clone()))
+        .await
+        .expect("config");
+    sync.set_bindings(vec![binding.clone()]).await;
+
+    let hook_sync = Arc::downgrade(&sync);
+    let task_space_id = binding.task_space_id.clone();
+    *sync.ownership_refresh_hook.lock().await = Some(Arc::new(move |_attempt| {
+        let hook_sync = hook_sync.clone();
+        let task_space_id = task_space_id.clone();
+        Box::pin(async move {
+            if let Some(sync) = hook_sync.upgrade() {
+                sync.invalidate_ownership_projection(&task_space_id).await;
+            }
+        })
+    }));
+
+    let error = sync
+        .local_metadata_groups(&binding)
+        .await
+        .expect_err("persistent invalidation must exit bounded");
+    assert_eq!(error.code, code::BINDING_UNKNOWN);
+    assert_eq!(
+        sync.ownership_refresh_attempts
+            .load(std::sync::atomic::Ordering::SeqCst),
+        4
+    );
+
     let _ = tokio::fs::remove_dir_all(root).await;
 }

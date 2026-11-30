@@ -463,6 +463,11 @@ impl TaskSync {
         Ok((tasks, files, local_dirs, hashed, parsed))
     }
 }
+pub(super) enum OwnershipRefreshOutcome {
+    Updated((Arc<HashSet<String>>, Arc<HashSet<String>>)),
+    EpochStale,
+}
+
 impl TaskSync {
     pub(super) async fn refresh_ownership_index_binding(
         &self,
@@ -480,6 +485,23 @@ impl TaskSync {
         projection_epoch: ProjectionEpoch,
         force_file_scan: bool,
     ) -> AgentResult<(Arc<HashSet<String>>, Arc<HashSet<String>>)> {
+        match self
+            .refresh_ownership_index_binding_for_epoch(binding, projection_epoch, force_file_scan)
+            .await?
+        {
+            OwnershipRefreshOutcome::Updated(result) => Ok(result),
+            OwnershipRefreshOutcome::EpochStale => {
+                protocol::err(code::BINDING_UNKNOWN, "ownership 校验已失效")
+            }
+        }
+    }
+
+    pub(super) async fn refresh_ownership_index_binding_for_epoch(
+        &self,
+        binding: &AgentBinding,
+        projection_epoch: ProjectionEpoch,
+        force_file_scan: bool,
+    ) -> AgentResult<OwnershipRefreshOutcome> {
         let started = Instant::now();
         let _refresh = self.ownership_refresh_lock.lock().await;
         self.ensure_ownership_index_loaded().await;
@@ -515,7 +537,7 @@ impl TaskSync {
                     .projection_epoch_matches(&binding.task_space_id, projection_epoch)
                     .await
                 {
-                    return Ok((paused, local_dirs));
+                    return Ok(OwnershipRefreshOutcome::Updated((paused, local_dirs)));
                 }
             }
         }
@@ -689,11 +711,21 @@ impl TaskSync {
         tracked_paths.sort();
         let mut paused: Vec<String> = paused.into_iter().collect();
         paused.sort();
+        #[cfg(test)]
+        {
+            let attempt = self
+                .ownership_refresh_attempts
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let hook = self.ownership_refresh_hook.lock().await.clone();
+            if let Some(hook) = hook {
+                hook(attempt).await;
+            }
+        }
         if !self
             .projection_epoch_matches(&binding.task_space_id, projection_epoch)
             .await
         {
-            return protocol::err(code::BINDING_UNKNOWN, "ownership 校验已失效");
+            return Ok(OwnershipRefreshOutcome::EpochStale);
         }
         let task_json_reused = tasks.len().saturating_sub(parsed);
         let head_fingerprint = current_head_fingerprint.clone().unwrap_or_default();
@@ -772,7 +804,7 @@ impl TaskSync {
             },
         )
         .await;
-        Ok((paused, local_dirs))
+        Ok(OwnershipRefreshOutcome::Updated((paused, local_dirs)))
     }
 }
 impl TaskSync {

@@ -250,41 +250,114 @@ impl TaskSync {
         ))
     }
 }
+const LOCAL_METADATA_EPOCH_MAX_ATTEMPTS: usize = 4;
+
+fn binding_identity_matches(current: &AgentBinding, expected: &AgentBinding) -> bool {
+    current.local_id == expected.local_id
+        && current.task_space_id == expected.task_space_id
+        && current.repo_path == expected.repo_path
+        && current.branch_name == expected.branch_name
+        && current.baseline_branch == expected.baseline_branch
+        && !current.detach_pending
+}
+
 impl TaskSync {
+    async fn assert_pull_binding_unchanged(
+        &self,
+        binding: &AgentBinding,
+        had_in_memory_binding: bool,
+    ) -> AgentResult<()> {
+        self.assert_binding_active(binding).await?;
+        let config =
+            self.store.read_config(false).await?.ok_or_else(|| {
+                AgentError::new(code::CONFIG_MISSING, "Agent 配置缺失，请重新登录")
+            })?;
+        let config_matches = config
+            .bindings
+            .iter()
+            .find(|item| item.local_id == binding.local_id)
+            .is_some_and(|item| {
+                item.sync_status == "approved" && binding_identity_matches(item, binding)
+            });
+        if !config_matches {
+            return protocol::err(code::BINDING_UNKNOWN, "本地任务空间关联已变更或停用");
+        }
+        if had_in_memory_binding {
+            let memory_matches = self
+                .bindings
+                .lock()
+                .await
+                .get(&binding.task_space_id)
+                .is_some_and(|current| binding_identity_matches(current, binding));
+            if !memory_matches {
+                return protocol::err(code::BINDING_UNKNOWN, "本地任务空间关联已变更或停用");
+            }
+        }
+        Ok(())
+    }
+
     pub(super) async fn local_metadata_groups(
         &self,
         binding: &AgentBinding,
     ) -> AgentResult<Vec<SnapshotGroup>> {
-        let projection_epoch = self.projection_epoch(&binding.task_space_id).await;
-        self.refresh_ownership_index_binding_with_scan(binding, projection_epoch, true)
-            .await?;
-        let epoch_ok = self
-            .projection_epoch_matches(&binding.task_space_id, projection_epoch)
-            .await;
-        if !epoch_ok {
-            return protocol::err(code::BINDING_UNKNOWN, "本地任务文件索引已失效");
-        }
-        self.ensure_ownership_index_loaded().await;
-        let groups = {
-            let index = self.ownership_index.lock().await;
-            let entry = index
-                .bindings
-                .get(&binding.local_id)
-                .filter(|entry| {
-                    entry.task_space_id == binding.task_space_id
-                        && entry.repo_path == binding.repo_path
-                        && entry.branch_name == binding.branch_name
-                        && entry.baseline_branch == binding.baseline_branch
-                })
-                .ok_or_else(|| {
-                    AgentError::new(code::INVALID_RESPONSE, "本地任务文件索引缺少当前绑定")
-                })?;
-            if !entry.files_complete {
-                return protocol::err(code::INVALID_RESPONSE, "本地任务文件索引尚未完整");
+        let had_in_memory_binding = self
+            .bindings
+            .lock()
+            .await
+            .contains_key(&binding.task_space_id);
+        for attempt in 1..=LOCAL_METADATA_EPOCH_MAX_ATTEMPTS {
+            let projection_epoch = self.projection_epoch(&binding.task_space_id).await;
+            let refreshed = self
+                .refresh_ownership_index_binding_for_epoch(binding, projection_epoch, true)
+                .await?;
+            let stale_message = match refreshed {
+                OwnershipRefreshOutcome::EpochStale => Some("ownership 校验已失效"),
+                OwnershipRefreshOutcome::Updated(_) => {
+                    let epoch_ok = self
+                        .projection_epoch_matches(&binding.task_space_id, projection_epoch)
+                        .await;
+                    if !epoch_ok {
+                        Some("本地任务文件索引已失效")
+                    } else {
+                        None
+                    }
+                }
+            };
+            if let Some(message) = stale_message {
+                self.assert_pull_binding_unchanged(binding, had_in_memory_binding)
+                    .await?;
+                if attempt < LOCAL_METADATA_EPOCH_MAX_ATTEMPTS {
+                    crate::logging::warn(&format!(
+                        "pull 扫描本地任务索引期间发生并发 epoch 变更，准备重试：taskSpaceId={} attempt={}/{} reason={message}",
+                        binding.task_space_id, attempt, LOCAL_METADATA_EPOCH_MAX_ATTEMPTS
+                    ));
+                    continue;
+                }
+                return protocol::err(code::BINDING_UNKNOWN, message);
             }
-            indexed_local_groups(entry)?
-        };
-        Ok(self.retain_owned_groups(binding, groups).await)
+            self.ensure_ownership_index_loaded().await;
+            let groups = {
+                let index = self.ownership_index.lock().await;
+                let entry = index
+                    .bindings
+                    .get(&binding.local_id)
+                    .filter(|entry| {
+                        entry.task_space_id == binding.task_space_id
+                            && entry.repo_path == binding.repo_path
+                            && entry.branch_name == binding.branch_name
+                            && entry.baseline_branch == binding.baseline_branch
+                    })
+                    .ok_or_else(|| {
+                        AgentError::new(code::INVALID_RESPONSE, "本地任务文件索引缺少当前绑定")
+                    })?;
+                if !entry.files_complete {
+                    return protocol::err(code::INVALID_RESPONSE, "本地任务文件索引尚未完整");
+                }
+                indexed_local_groups(entry)?
+            };
+            return Ok(self.retain_owned_groups(binding, groups).await);
+        }
+        protocol::err(code::BINDING_UNKNOWN, "ownership 校验已失效")
     }
 }
 impl TaskSync {

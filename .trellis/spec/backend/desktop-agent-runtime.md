@@ -102,6 +102,17 @@
   taskSpace 的 local epoch；`set_bindings` / `update_bindings` 的绑定全集变化才推进 global epoch。
   `cache_ownership_projection` 回写前必须同时校验 global/local epoch 和 binding 身份，防止无关仓库
   的失效阻断当前仓库缓存。回归点：`unrelated_projection_invalidation_does_not_block_cache_write`。
+- pull 路径 `local_metadata_groups` 遇到 `projection_epoch` 乐观锁失效（`OwnershipRefreshOutcome::EpochStale`
+  或读取 `ownership_index` 前二次 `projection_epoch_matches` 不匹配）时，不得直接当作同步失败上报
+  `task_sync_error`：必须先通过 `assert_binding_active`、磁盘配置与运行中 `self.bindings` 核实当前
+  binding 身份（`local_id`/`task_space_id`/`repo_path`/`branch_name`/`baseline_branch`/`!detach_pending`）
+  仍有效，再在有界上限（`LOCAL_METADATA_EPOCH_MAX_ATTEMPTS = 4`）内重新读取 `projection_epoch` 重试；
+  若 binding 已停用、移除或被替换则立即以 `BINDING_UNKNOWN` 失败关闭且不重试。`watch.rs` 处理任务文件
+  变更时须在持有 `task_space_sync_lock` 的临界区内调用 `invalidate_ownership_projection`，Git watcher
+  保持非阻塞不拿该锁。回归点：`pull_retries_when_local_projection_epoch_invalidates_during_scan`、
+  `local_metadata_groups_retries_when_global_projection_epoch_advances_during_scan`、
+  `local_metadata_groups_fails_closed_without_retry_when_binding_deactivated`、
+  `local_metadata_groups_exits_bounded_when_epoch_keeps_invalidating`。
 - ownership 派生索引持久化到 `<agent data>/ownership-index.json`，schema 版本固定为 `3`。运行中的
   Agent `TaskSync` 是唯一写者；登录、接入、命令等临时 `TaskSync` 只能读取，不得回写。索引只保存
   binding 身份、HEAD/ref 与 Git index 指纹、HEAD tracked paths，以及 `task.json` 的 size/mtime/摘要/

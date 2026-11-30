@@ -80,6 +80,11 @@ const BRANCH_GUARD_CODES: [&str; 7] = [
     code::REPO_PATH_INVALID,
 ];
 
+#[cfg(test)]
+type OwnershipRefreshHook = Arc<
+    dyn Fn(usize) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> + Send + Sync,
+>;
+
 pub struct TaskSync {
     store: Arc<ConfigStore>,
     api: Arc<ApiClient>,
@@ -122,6 +127,10 @@ pub struct TaskSync {
     task_file_reads: std::sync::atomic::AtomicUsize,
     #[cfg(test)]
     task_entries_examined: std::sync::atomic::AtomicUsize,
+    #[cfg(test)]
+    ownership_refresh_hook: Mutex<Option<OwnershipRefreshHook>>,
+    #[cfg(test)]
+    ownership_refresh_attempts: std::sync::atomic::AtomicUsize,
     baseline_owned: Mutex<HashSet<String>>,
     watch: std::sync::Mutex<WatchState>,
     watch_shutdown: tokio::sync::watch::Sender<bool>,
@@ -172,6 +181,10 @@ impl TaskSync {
             task_file_reads: std::sync::atomic::AtomicUsize::new(0),
             #[cfg(test)]
             task_entries_examined: std::sync::atomic::AtomicUsize::new(0),
+            #[cfg(test)]
+            ownership_refresh_hook: Mutex::new(None),
+            #[cfg(test)]
+            ownership_refresh_attempts: std::sync::atomic::AtomicUsize::new(0),
             baseline_owned: Mutex::new(HashSet::new()),
             watch: std::sync::Mutex::new(WatchState::default()),
             watch_shutdown,
@@ -263,6 +276,8 @@ use local_files::{
     archived_task_copies, copy_directory, resolve_task_directory, task_directory_digest,
     task_directory_file_paths, write_task_directory,
 };
+#[allow(unused_imports)]
+use ownership::OwnershipRefreshOutcome;
 #[allow(unused_imports)]
 pub(crate) use ownership_filter::group_owned_by_developer;
 #[allow(unused_imports)]

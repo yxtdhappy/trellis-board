@@ -261,8 +261,10 @@ impl TaskSync {
                     if let Err(error) = sync.upload_dirty(&task_space_id, &paths).await {
                         sync.report_error(&task_space_id, &error).await;
                     }
+                    sync.invalidate_ownership_projection(&task_space_id).await;
+                } else {
+                    sync.invalidate_ownership_projection(&task_space_id).await;
                 }
-                sync.invalidate_ownership_projection(&task_space_id).await;
                 sync.ensure_ownership_validation_worker();
                 sync.enqueue_ownership_validation(&task_space_id).await;
                 sync.notify_state_changed();
