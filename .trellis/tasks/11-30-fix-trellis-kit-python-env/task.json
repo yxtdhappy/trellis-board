@@ -17,7 +17,7 @@
   "branch": "main",
   "base_branch": "team-board",
   "worktree_path": null,
-  "commit": null,
+  "commit": "3f3d124dac43041b754842c6248cc664de0340db",
   "pr_url": null,
   "subtasks": [],
   "children": [],
@@ -25,6 +25,20 @@
   "relatedFiles": [],
   "notes": "",
   "meta": {
-    "label_source": "user-explicit"
+    "label_source": "user-explicit",
+    "check_binding": {
+      "commit": "3f3d124dac43041b754842c6248cc664de0340db",
+      "base": "c65ca9e52ba0b6b8c4edf0870c5bd8419d32c520",
+      "scope": [
+        "packages/desktop/src-tauri/src/agent/onboarding.rs",
+        "packages/desktop/src-tauri/src/agent/onboarding/tests.rs"
+      ],
+      "diff": "sha256:4248a8f2604dbd2d3765354369abb81ef3f375e67112c69ac841206e5eaf9245",
+      "report_sha256": "8ada02714a4352ee80e72635f8a21c1fbca902b153fb4485459bb9a57521eda0"
+    },
+    "commits": [
+      "3f3d124dac43041b754842c6248cc664de0340db"
+    ],
+    "commit_set_at": "2026-11-30T12:05:13"
   }
 }
