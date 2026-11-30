@@ -1,0 +1,2 @@
+{"actor": "yhj", "at": "2026-11-30T03:47:42+00:00", "event": "status_transition", "from": "planning", "reason": "task.py start", "schemaVersion": 1, "to": "in_progress"}
+{"actor": "yhj", "at": "2026-11-30T04:02:08+00:00", "base": "c65ca9e52ba0b6b8c4edf0870c5bd8419d32c520", "diff": "sha256:4248a8f2604dbd2d3765354369abb81ef3f375e67112c69ac841206e5eaf9245", "event": "check_stamped", "from": "in_progress", "schemaVersion": 1, "scope": ["packages/desktop/src-tauri/src/agent/onboarding.rs", "packages/desktop/src-tauri/src/agent/onboarding/tests.rs"], "to": "in_progress"}

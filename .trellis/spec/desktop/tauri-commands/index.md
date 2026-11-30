@@ -301,6 +301,66 @@ fn client_identity(app: AppHandle, window: WebviewWindow) -> Result<ClientIdenti
 - 无效清单返回清理错误且原字节不变。
 - 成功包装路径吞掉清理错误；失败包装路径不执行清理。
 
+## Scenario: 启动 trellis-kit Python 子进程
+
+### 1. Scope / Trigger
+
+- 修改 `apply_kit_overlay`、`ProcessOptions.env` 或任何由桌面客户端启动 Python/Node/外部工具的环境构造时适用。
+- `run_process` 收到 `env: Some(...)` 后会执行 `env_clear()`；该 map 是完整子进程环境，不是增量覆盖。
+
+### 2. Signatures
+
+- `build_environment(extra: Option<&BTreeMap<String, String>>) -> BTreeMap<String, String>`
+- `kit_python_environment() -> BTreeMap<String, String>`
+- `ProcessOptions { env: Some(kit_python_environment()), .. }`
+
+### 3. Contracts
+
+- 子进程环境必须由 `build_environment` 基于 `ENV_ALLOWLIST` 构造；不得只传业务增量变量。
+- `trellis-kit apply` 必须注入 `PYTHONUTF8=1`，同时保留 `SystemRoot`、`PATH`、`PATHEXT`、`TEMP` 等白名单系统变量。
+- 不得放宽 `ENV_ALLOWLIST`，也不得通过无条件继承完整父进程环境绕过既有安全边界。
+
+### 4. Validation & Error Matrix
+
+| 条件 | 行为 |
+| --- | --- |
+| `env: Some` map 只含 `PYTHONUTF8` | Windows Python 3.9 初始化可能失败：`_Py_HashRandomization_Init` |
+| 使用 `build_environment(Some(&extra))` | 白名单系统变量保留，增量变量覆盖同名项 |
+| 非 Windows 启动 | 同一构造仍可工作，平台差异由 `ENV_ALLOWLIST` 中实际存在的变量决定 |
+| kit 脚本返回非零 | 保持 `KIT_APPLY_FAILED` 与原始 stderr 尾部，不回退为上游 workflow |
+
+### 5. Good/Base/Bad Cases
+
+- Good：Windows 上 `SystemRoot=C:\Windows` 与 `PYTHONUTF8=1` 同时进入 Python 子进程，`apply.py` 正常启动。
+- Base：父进程没有某个可选白名单变量时跳过该项，其余变量和增量项仍生效。
+- Bad：`env: Some(BTreeMap::from([("PYTHONUTF8", "1")]))` 导致 `env_clear()` 后丢失 `SystemRoot`。
+
+### 6. Tests Required
+
+- Windows 单测调用 `kit_python_environment()`，断言 `SystemRoot` 与宿主值一致且 `PYTHONUTF8=1`。
+- 检查 `apply_kit_overlay` 的真实调用点使用 `build_environment`，不要只测试 helper 而保留错误调用点。
+
+### 7. Wrong vs Correct
+
+#### Wrong
+
+```rust
+let mut env = BTreeMap::new();
+env.insert("PYTHONUTF8".into(), "1".into());
+ProcessOptions { env: Some(env), ..Default::default() }
+```
+
+#### Correct
+
+```rust
+let mut extra = BTreeMap::new();
+extra.insert("PYTHONUTF8".into(), "1".into());
+ProcessOptions {
+    env: Some(build_environment(Some(&extra))),
+    ..Default::default()
+}
+```
+
 ## Scenario: 接入初始化的一键提交推送与 Agent 忽略规则
 
 ### 1. Scope / Trigger

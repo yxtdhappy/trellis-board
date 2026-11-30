@@ -78,6 +78,19 @@ fn commit_all(repo: &Path) {
     );
 }
 
+#[cfg(windows)]
+#[test]
+fn kit_python_environment_keeps_system_root_and_utf8() {
+    let environment = kit_python_environment();
+    let system_root = std::env::var("SystemRoot").expect("SystemRoot must be set on Windows");
+
+    assert_eq!(environment.get("SystemRoot"), Some(&system_root));
+    assert_eq!(
+        environment.get("PYTHONUTF8").map(String::as_str),
+        Some("1")
+    );
+}
+
 #[tokio::test]
 async fn rejects_non_git_directory() {
     let repo = TempRepo::new("non-git");

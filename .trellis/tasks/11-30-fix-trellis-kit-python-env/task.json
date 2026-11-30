@@ -1,0 +1,30 @@
+{
+  "id": "fix-trellis-kit-python-env",
+  "name": "fix-trellis-kit-python-env",
+  "title": "修复 trellis-kit apply Python 启动失败",
+  "description": "保留 Windows Python 子进程所需系统环境，修复远程客户端 Agent 初始化失败",
+  "status": "in_progress",
+  "dev_type": null,
+  "task_type": "simple",
+  "work_type": "backend",
+  "scope": "desktop",
+  "package": "desktop",
+  "priority": "P2",
+  "creator": "yhj",
+  "assignee": "yhj",
+  "createdAt": "2026-11-30",
+  "completedAt": null,
+  "branch": "main",
+  "base_branch": "team-board",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "label_source": "user-explicit"
+  }
+}

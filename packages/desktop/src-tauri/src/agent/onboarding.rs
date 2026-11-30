@@ -20,7 +20,7 @@ use crate::agent::company_spec::{
 };
 use crate::agent::git::{self, GitStatusEntry};
 use crate::agent::http::ApiClient;
-use crate::agent::process::{run_process, ProcessOptions};
+use crate::agent::process::{build_environment, run_process, ProcessOptions};
 use crate::agent::protocol::{code, err, now_iso8601, safe_error_message, AgentError, AgentResult};
 use crate::agent::store::{AgentBinding, AgentConfig, ConfigStore};
 use crate::agent::task_command::recorded_python;
@@ -543,6 +543,12 @@ fn normalize_gitignore_rule(line: &str) -> String {
         .to_string()
 }
 
+fn kit_python_environment() -> BTreeMap<String, String> {
+    let mut extra = BTreeMap::new();
+    extra.insert("PYTHONUTF8".to_string(), "1".to_string());
+    build_environment(Some(&extra))
+}
+
 /// Apply the bundled Trellis Board workflow after `trellis init`/agent-only init.
 /// Missing kit is a hard error: a project initialized by the board must not
 /// silently fall back to the upstream workflow.
@@ -593,14 +599,12 @@ async fn apply_kit_overlay(
     }
     let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
 
-    let mut env = BTreeMap::new();
-    env.insert("PYTHONUTF8".to_string(), "1".to_string());
     let output = run_process(
         Path::new(&python),
         &arg_refs,
         &ProcessOptions {
             cwd: Some(repo_path.to_path_buf()),
-            env: Some(env),
+            env: Some(kit_python_environment()),
             timeout: Some(Duration::from_secs(120)),
             max_output_bytes: 256 * 1024,
             ..Default::default()
