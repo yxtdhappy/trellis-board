@@ -1,0 +1,12 @@
+{
+  "kind": "task",
+  "requirementCode": "R37097",
+  "taskKey": "repo::11-30-witops-agent-e2e-product",
+  "fields": {
+    "name": "[Trellis Agent E2E] 产品模式任务",
+    "categoryDicConfigCode": "1",
+    "assignedToUserId": 161,
+    "dateRange": ["2026-11-30", "2026-12-19"],
+    "description": "<p>Trellis Board Agent API E2E 产品模式任务。</p>"
+  }
+}

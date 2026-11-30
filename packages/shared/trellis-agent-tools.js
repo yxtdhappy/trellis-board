@@ -73,6 +73,47 @@ export const TRELLIS_VISIBLE_AGENT_TOOLS = Object.freeze(
   }),
 )
 
+// 产品支持的 Agent 共用的工作区技能根。共享根只写一次，避免多个托管者
+// 向 `.agents/skills` 写入相同内容时互相覆盖。
+export const TRELLIS_AGENT_SKILL_TARGETS = Object.freeze([
+  {
+    id: 'claude-code',
+    root: '.claude/skills',
+    agents: ['claude-code'],
+    presencePaths: ['.claude'],
+  },
+  {
+    id: 'opencode',
+    root: '.opencode/skills',
+    agents: ['opencode'],
+    presencePaths: ['.opencode'],
+  },
+  {
+    id: 'agents-shared',
+    root: '.agents/skills',
+    agents: ['codex', 'pi', 'dsh'],
+    presencePaths: ['.agents', '.codex', '.pi', '.dsh'],
+  },
+  {
+    id: 'omp',
+    root: '.omp/skills',
+    agents: ['omp'],
+    presencePaths: ['.omp'],
+  },
+  {
+    id: 'antigravity',
+    root: '.agent/skills',
+    agents: ['antigravity'],
+    presencePaths: ['.agent'],
+  },
+  {
+    id: 'dsh',
+    root: '.dsh/skills',
+    agents: ['dsh'],
+    presencePaths: ['.dsh'],
+  },
+])
+
 const TOOL_BY_ID = new Map(TRELLIS_AGENT_TOOLS.map((tool) => [tool.id, tool]))
 
 function normalizeTreePath(value) {

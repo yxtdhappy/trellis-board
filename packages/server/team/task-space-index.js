@@ -515,6 +515,7 @@ export function createTaskSpaceIndex({
   async function materializeUntilCurrent(taskSpaceId, options) {
     for (;;) {
       const result = await materializeOnce(deps, taskSpaceId, options)
+      if (stopped) return result
       const latest = taskSpaceRow(taskSpaceId)
       if (
         !latest ||
@@ -555,6 +556,7 @@ export function createTaskSpaceIndex({
       running: true,
       attempts: 0,
       timer: null,
+      wake: null,
       promise: null,
       queuedAt: Date.now(),
       sources: new Set([source]),
@@ -590,6 +592,7 @@ export function createTaskSpaceIndex({
             }
           }
         } catch (error) {
+          if (stopped) break
           const message = error instanceof Error ? error.message : String(error)
           logger.warn('任务空间投影失败', { taskSpaceId: id, error: message })
           const latest = taskSpaceRow(id)
@@ -607,7 +610,12 @@ export function createTaskSpaceIndex({
           const delay = RETRY_DELAYS[Math.min(entry.attempts, RETRY_DELAYS.length - 1)]
           entry.attempts += 1
           await new Promise((resolve) => {
-            entry.timer = setTimeout(resolve, delay)
+            entry.wake = resolve
+            entry.timer = setTimeout(() => {
+              entry.timer = null
+              entry.wake = null
+              resolve()
+            }, delay)
             entry.timer.unref?.()
           })
           if (!stopped) entry.requested = true
@@ -699,16 +707,24 @@ export function createTaskSpaceIndex({
 
   async function close() {
     stopped = true
+    const pendingRuns = new Set()
     for (const entry of queues.values()) {
       if (entry.timer) clearTimeout(entry.timer)
+      entry.timer = null
+      entry.wake?.()
+      entry.wake = null
+      if (entry.promise) pendingRuns.add(entry.promise)
     }
+    for (const promise of inflight.values()) pendingRuns.add(promise)
+    if (worker) {
+      const current = worker
+      worker = null
+      await current.terminate()
+    }
+    await Promise.allSettled([...pendingRuns])
     queues.clear()
     inflight.clear()
     materialized.clear()
-    if (!worker) return
-    const current = worker
-    worker = null
-    await current.terminate()
   }
 
   const deps = {

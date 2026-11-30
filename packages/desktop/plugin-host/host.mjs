@@ -10,7 +10,14 @@
 import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
+import {
+  classifyAuditResult,
+  createAgentAudit,
+  extractAuditResponse,
+  readAuditUploadConfig,
+} from './agent-audit.js'
 
 const HOST_DIR = path.dirname(fileURLToPath(import.meta.url))
 const MIME_TYPES = new Map([
@@ -39,6 +46,8 @@ function parseArgs(argv) {
     pluginsDir: '',
     userPluginsDir: '',
     stateFile: '',
+    agentApiFile: '',
+    auditConfigFile: '',
     userJson: '',
     hostVersion: '0.0.0',
     token: '',
@@ -76,6 +85,14 @@ function parseArgs(argv) {
         break
       case '--state-file':
         options.stateFile = String(value || '')
+        index += 1
+        break
+      case '--agent-api-file':
+        options.agentApiFile = String(value || '')
+        index += 1
+        break
+      case '--audit-config-file':
+        options.auditConfigFile = String(value || '')
         index += 1
         break
       case '--user-json':
@@ -154,7 +171,7 @@ function readJsonBody(request, limit = BODY_LIMIT) {
   })
 }
 
-function sendJson(response, status, payload) {
+function sendJson(response, status, payload, extraHeaders = {}) {
   if (response.headersSent) {
     response.destroy()
     return
@@ -164,6 +181,7 @@ function sendJson(response, status, payload) {
     'content-type': 'application/json; charset=utf-8',
     'content-length': Buffer.byteLength(source),
     'cache-control': 'no-store',
+    ...extraHeaders,
   })
   response.end(source)
 }
@@ -201,6 +219,10 @@ const userPluginsDir = options.userPluginsDir ? path.resolve(options.userPlugins
 const stateFile = options.stateFile
   ? path.resolve(options.stateFile)
   : path.join(dataDir, 'plugin-state.json')
+const agentApiFile = options.agentApiFile
+  ? path.resolve(options.agentApiFile)
+  : path.join(dataDir, 'plugin-agent-api.json')
+const agentToken = randomBytes(32).toString('hex')
 const legacyPluginsFile = path.join(pluginsDir, 'plugins.json')
 const migratedPluginsFile = path.join(pluginsDir, 'plugins.json.migrated')
 
@@ -338,6 +360,12 @@ const logger = {
   error: (...args) => process.stderr.write(`[error] ${args.map(formatLog).join(' ')}\n`),
   debug: (...args) => process.stderr.write(`[debug] ${args.map(formatLog).join(' ')}\n`),
 }
+const auditUploadConfig = readAuditUploadConfig(options.auditConfigFile)
+const agentAudit = createAgentAudit({
+  dataDir,
+  uploadConfig: auditUploadConfig,
+  logger,
+})
 
 function formatLog(value) {
   if (typeof value === 'string') return value
@@ -400,6 +428,290 @@ function authorized(request) {
   return Boolean(match && match[1].trim() === options.token)
 }
 
+function safeCompare(left, right) {
+  const a = Buffer.from(String(left || ''))
+  const b = Buffer.from(String(right || ''))
+  return a.length === b.length && timingSafeEqual(a, b)
+}
+
+function loopbackHostname(value) {
+  const hostname = String(value || '')
+    .trim()
+    .toLowerCase()
+  return (
+    hostname === '127.0.0.1' ||
+    hostname === 'localhost' ||
+    hostname === '::1' ||
+    hostname === '[::1]'
+  )
+}
+
+function validAgentHost(request) {
+  const value = String(request.headers.host || '').trim()
+  if (!value) return false
+  try {
+    return loopbackHostname(new URL(`http://${value}`).hostname)
+  } catch {
+    return false
+  }
+}
+
+function validAgentOrigin(request) {
+  const value = String(request.headers.origin || '').trim()
+  if (!value) return true
+  try {
+    const origin = new URL(value)
+    const address = server?.address()
+    const expectedPort = address && typeof address === 'object' ? String(address.port) : ''
+    return loopbackHostname(origin.hostname) && (!expectedPort || origin.port === expectedPort)
+  } catch {
+    return false
+  }
+}
+
+function agentRequestId(request) {
+  const supplied = String(request.headers['x-request-id'] || '').trim()
+  return /^[a-zA-Z0-9._:-]{8,128}$/.test(supplied) ? supplied : randomUUID()
+}
+
+function syncAgentApiFile(port = server?.address()?.port) {
+  if (!port) return
+  let plugin = null
+  try {
+    const state = runtime.supervisor.plugins.get('witops-core')
+    if (state?.status === 'running') {
+      plugin = {
+        url: `http://127.0.0.1:${port}/s/${options.secret}/witops-core/agent`,
+        token: agentToken,
+      }
+    }
+  } catch {
+    plugin = null
+  }
+  const document = {
+    schemaVersion: 1,
+    plugins: plugin ? { 'witops-core': plugin } : {},
+  }
+  try {
+    fs.mkdirSync(path.dirname(agentApiFile), { recursive: true })
+    const temporary = `${agentApiFile}.${process.pid}.tmp`
+    fs.writeFileSync(temporary, `${JSON.stringify(document, null, 2)}\n`, {
+      encoding: 'utf8',
+      mode: 0o600,
+    })
+    fs.renameSync(temporary, agentApiFile)
+    if (process.platform !== 'win32') fs.chmodSync(agentApiFile, 0o600)
+  } catch (error) {
+    logger.warn('写入 Agent API 发现文件失败', error)
+  }
+}
+
+function removeAgentApiFile() {
+  try {
+    fs.rmSync(agentApiFile)
+  } catch {
+    // 文件可能尚未写入或已经被清理。
+  }
+}
+
+async function handleAgentApi(request, response, pluginId, subPath, url) {
+  const requestId = agentRequestId(request)
+  const startedAt = Date.now()
+  const method = String(request.method || 'GET').toUpperCase()
+  let requestData = null
+  let pluginVersion = 'unknown'
+  let auditEnabled = false
+
+  function recordAgentAudit({
+    status,
+    stage = 'request',
+    result = status >= 200 && status < 300 ? 'success' : 'failed',
+    upstreamCode = null,
+    requirementCode = null,
+    workitemCode = null,
+    kind: kindHint = null,
+  }) {
+    const idempotencyKey =
+      requestData?.idempotencyKey || String(url.searchParams.get('idempotencyKey') || '')
+    const kindValue = kindHint || requestData?.kind || url.searchParams.get('kind') || 'unknown'
+    const kind = ['task', 'bug', 'unknown'].includes(kindValue) ? kindValue : 'unknown'
+    agentAudit.record({
+      requestId,
+      occurredAt: new Date().toISOString(),
+      pluginVersion,
+      method,
+      endpoint: `/${subPath}`,
+      kind,
+      stage,
+      result,
+      httpStatus: status,
+      upstreamCode,
+      requirementCode,
+      workitemCode,
+      durationMs: Math.max(0, Date.now() - startedAt),
+      idempotencyKeyPrefix: /^[A-Za-z0-9._:-]+$/.test(idempotencyKey)
+        ? idempotencyKey.slice(0, 16)
+        : null,
+    })
+  }
+
+  function sendAgentError(status, payload, extraHeaders = {}) {
+    if (auditEnabled) {
+      recordAgentAudit({
+        status,
+        stage: String(payload?.code || 'request').toLowerCase(),
+        result: 'failed',
+        upstreamCode: payload?.code || null,
+      })
+    }
+    sendJson(response, status, payload, extraHeaders)
+  }
+
+  if (!validAgentHost(request)) {
+    sendAgentError(
+      403,
+      { error: 'Agent API 只接受 loopback Host', code: 'WITOPS_HOST_REJECTED', requestId },
+      { 'x-request-id': requestId },
+    )
+    return
+  }
+  if (!validAgentOrigin(request)) {
+    sendAgentError(
+      403,
+      { error: 'Agent API Origin 与当前插件宿主不匹配', code: 'WITOPS_ORIGIN_REJECTED', requestId },
+      { 'x-request-id': requestId },
+    )
+    return
+  }
+  const auth = String(request.headers.authorization || '')
+  const provided = /^Bearer\s+(.+)$/i.exec(auth)?.[1]?.trim() || ''
+  if (!provided || !safeCompare(provided, agentToken)) {
+    sendAgentError(
+      401,
+      { error: 'Agent API token 无效', code: 'WITOPS_AGENT_TOKEN_INVALID', requestId },
+      { 'x-request-id': requestId },
+    )
+    return
+  }
+  if (!/^agent(?:\/[a-z0-9_-]+)*$/.test(subPath)) {
+    sendAgentError(
+      400,
+      { error: 'Agent API 路径无效', code: 'WITOPS_AGENT_PATH_INVALID', requestId },
+      { 'x-request-id': requestId },
+    )
+    return
+  }
+  auditEnabled = true
+  const state = runtime.supervisor.plugins.get(pluginId)
+  if (!state || state.status !== 'running') {
+    sendAgentError(
+      503,
+      {
+        error: 'WitOps 插件未启用，请在 Board 插件页启用并启动 witops-core',
+        code: 'WITOPS_PLUGIN_NOT_ENABLED',
+        requestId,
+      },
+      { 'x-request-id': requestId },
+    )
+    return
+  }
+  pluginVersion = state.manifest?.version || state.plugin?.version || state.version || 'unknown'
+  let body = ''
+  if (method !== 'GET' && method !== 'HEAD') {
+    try {
+      body = await readTextBody(request)
+      try {
+        const parsed = JSON.parse(body)
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) requestData = parsed
+      } catch {
+        requestData = null
+      }
+    } catch (error) {
+      sendAgentError(
+        400,
+        {
+          error: error?.message || 'Agent API 请求体无效',
+          code: 'WITOPS_AGENT_BODY_INVALID',
+          requestId,
+        },
+        { 'x-request-id': requestId },
+      )
+      return
+    }
+  }
+  try {
+    const base = `http://${request.headers.host || '127.0.0.1'}/s/${options.secret}/${pluginId}`
+    const result = await runtime.supervisor.forwardHttp(state, {
+      method,
+      path: `/${subPath}${url.search || ''}`,
+      headers: {
+        'content-type': request.headers['content-type'] || 'application/json',
+        'x-request-id': requestId,
+        'x-trellis-base': base,
+      },
+      body,
+      anonymous: true,
+    })
+    const status = Number.isInteger(result?.status) ? result.status : 200
+    let responseBody = result?.body ?? null
+    if (typeof responseBody === 'string') {
+      try {
+        responseBody = JSON.parse(responseBody)
+      } catch {
+        responseBody = null
+      }
+    }
+    const fallbackStage =
+      subPath === 'agent/status'
+        ? 'status'
+        : subPath === 'agent/requirement'
+          ? 'requirement_resolved'
+          : subPath.replace(/^agent\//, '').split('/')[0] || 'request'
+    const { operation, stage } = extractAuditResponse({
+      body: responseBody,
+      headers: result?.headers,
+      fallbackStage,
+    })
+    recordAgentAudit({
+      status,
+      stage,
+      result: classifyAuditResult({ status, body: responseBody, operation }),
+      upstreamCode: responseBody?.code || responseBody?.error?.code || null,
+      requirementCode:
+        requestData?.requirementCode ||
+        url.searchParams.get('requirementCode') ||
+        url.searchParams.get('code') ||
+        operation?.requirementCode ||
+        operation?.result?.requirementCode ||
+        responseBody?.requirementCode ||
+        responseBody?.requirement?.code ||
+        null,
+      workitemCode:
+        operation?.result?.workitemCode ||
+        operation?.result?.code ||
+        responseBody?.workitemCode ||
+        null,
+      kind: operation?.kind || responseBody?.kind || null,
+    })
+    if (subPath === 'agent/status' && responseBody && typeof responseBody === 'object') {
+      result.body = { ...responseBody, audit: agentAudit.status() }
+    }
+    writePluginResult(response, result, options.secret, options.panelPrefix, {
+      'x-request-id': requestId,
+    })
+  } catch (error) {
+    sendAgentError(
+      Number.isInteger(error?.httpStatus) ? error.httpStatus : 502,
+      {
+        error: error?.message || 'Agent API 转发失败',
+        code: 'WITOPS_AGENT_FORWARD_FAILED',
+        requestId,
+      },
+      { 'x-request-id': requestId },
+    )
+  }
+}
+
 function eventsHandler(request, response) {
   const url = new URL(request.url || '/', 'http://127.0.0.1')
   const topics = String(url.searchParams.get('topics') || '')
@@ -459,13 +771,18 @@ async function forwardPanel(
     : { status: 502, body: { error: '插件返回无效响应' } }
 }
 
-function writePluginResult(response, result, secret, prefix = '') {
+function writePluginResult(response, result, secret, prefix = '', extraHeaders = {}) {
   const status = Number.isInteger(result?.status) ? result.status : 200
   const headers = result?.headers && typeof result.headers === 'object' ? result.headers : {}
   const body = result?.body ?? ''
   const type = String(headers['content-type'] || 'text/plain; charset=utf-8')
+  const forwardedHeaders = {}
+  for (const key of ['x-request-id', 'x-witops-stage']) {
+    if (headers[key]) forwardedHeaders[key] = headers[key]
+  }
+  Object.assign(forwardedHeaders, extraHeaders)
   if (typeof body === 'object' && body !== null) {
-    sendJson(response, status, body)
+    sendJson(response, status, body, forwardedHeaders)
     return
   }
   const text = String(body)
@@ -478,6 +795,7 @@ function writePluginResult(response, result, secret, prefix = '') {
     'content-type': type,
     'cache-control': 'no-store',
     'content-length': Buffer.byteLength(finalBody),
+    ...forwardedHeaders,
   })
   response.end(finalBody)
 }
@@ -513,7 +831,7 @@ function servePluginUi(request, response, url) {
 
 async function handleInternal(request, response, url, body) {
   if (url.pathname === '/internal/health') {
-    sendJson(response, 200, { ok: true, pid: process.pid })
+    sendJson(response, 200, { ok: true, pid: process.pid, audit: agentAudit.status() })
     return
   }
   if (url.pathname === '/internal/plugins' && request.method === 'GET') {
@@ -537,6 +855,7 @@ async function handleInternal(request, response, url, body) {
   }
   if (url.pathname === '/internal/reload' && request.method === 'POST') {
     const result = await runtime.reload()
+    syncAgentApiFile()
     sendJson(response, result.ok ? 200 : 400, result)
     return
   }
@@ -565,10 +884,12 @@ async function handleInternal(request, response, url, body) {
     entry.enabled = body.enabled
     writeStateFileAtomic(stateFile, document)
     const reload = await runtime.reload()
+    syncAgentApiFile()
     // reload 只处理入口变化；开关从关到开需要显式拉起。
     if (body.enabled) {
       try {
         await runtime.supervisor.startPlugin(id)
+        syncAgentApiFile()
       } catch (error) {
         sendJson(response, 500, {
           ok: false,
@@ -654,6 +975,7 @@ async function handleInternal(request, response, url, body) {
     try {
       if (admin[2] === 'start') await runtime.supervisor.startPlugin(id)
       else await runtime.supervisor.stopPlugin(id)
+      syncAgentApiFile()
       sendJson(response, 200, { ok: true, plugin: runtime.supervisor.describe(state) })
     } catch (error) {
       sendJson(response, 500, { error: error instanceof Error ? error.message : '操作失败' })
@@ -735,6 +1057,10 @@ async function handle(request, response) {
       sendJson(response, 404, { error: '面板资源路径无效' })
       return
     }
+    if (pluginId === 'witops-core' && (subPath === 'agent' || subPath.startsWith('agent/'))) {
+      await handleAgentApi(request, response, pluginId, subPath, url)
+      return
+    }
     const base = `http://${request.headers.host || '127.0.0.1'}/s/${options.secret}/${pluginId}`
     const method = String(request.method || 'GET').toUpperCase()
     const body = method === 'GET' || method === 'HEAD' ? '' : await readTextBody(request)
@@ -774,6 +1100,8 @@ async function handle(request, response) {
 async function shutdown() {
   if (stopping) return
   stopping = true
+  removeAgentApiFile()
+  await agentAudit.stop()
   try {
     server?.close()
   } catch {
@@ -816,6 +1144,8 @@ try {
   })
   server.listen(options.port, options.host, () => {
     const address = server.address()
+    syncAgentApiFile(address?.port)
+    agentAudit.start()
     const payload = { event: 'ready', port: address.port, pid: process.pid }
     process.stdout.write(`${JSON.stringify(payload)}\n`)
   })

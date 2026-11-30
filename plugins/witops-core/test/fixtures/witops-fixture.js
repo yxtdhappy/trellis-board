@@ -65,6 +65,36 @@ export const SAMPLE_REQUIREMENT = {
   description: '<p>需求整体目标</p>',
 }
 
+export const SAMPLE_PRODUCT_REQUIREMENT = {
+  ...SAMPLE_REQUIREMENT,
+  businessId: '3001',
+  productId: 1285,
+  projectId: null,
+  flag: 2,
+  projectModuleId: 4365,
+  projectModuleName: '需求管理',
+  priorityDicConfigCode: 2,
+  priorityName: 'P1',
+  assignedToUserId: 900,
+  assignedToUserName: 'alice',
+  expectTestStart: '2026-12-04',
+  expectOnline: '2026-12-11',
+}
+
+export const SAMPLE_PROJECT_REQUIREMENT = {
+  ...SAMPLE_PRODUCT_REQUIREMENT,
+  businessId: '3009',
+  code: 'R3009',
+  name: '项目模式需求',
+  productId: null,
+  projectId: 77,
+  flag: 1,
+  projectModuleId: 4401,
+  projectModuleName: '项目模块',
+  assignedToUserId: 901,
+  assignedToUserName: 'bob',
+}
+
 export const SAMPLE_BUG = {
   businessId: '40001',
   code: 'B40001',
@@ -178,10 +208,32 @@ const PROJECT_TASKS = [
 export async function createWitopsFixture({
   tasks = [SAMPLE_DETAIL, SAMPLE_REQUIREMENT, SAMPLE_BUG, SAMPLE_WORK_ORDER, SAMPLE_CHILD],
   projectTasks = PROJECT_TASKS,
+  requirements = [SAMPLE_PRODUCT_REQUIREMENT, SAMPLE_PROJECT_REQUIREMENT],
+  flowDefinitions = [
+    { id: 901, key: 'process_frvvi6zu', name: '任务流程' },
+    { id: 902, key: 'process_sa4syvws', name: '缺陷流程' },
+  ],
+  moduleTree = [
+    {
+      id: 4365,
+      name: '需求管理',
+      children: [{ id: 4402, name: '需求列表' }],
+    },
+  ],
   accounts = [{ account: 'alice', password: 'secret' }],
   token = 'fixture-token',
   failuresRemaining = 0,
   projectListFails = false,
+  saveUnknownRemaining = 0,
+  saveBusinessFailuresRemaining = 0,
+  flowUnknownRemaining = 0,
+  flowBusinessFailuresRemaining = 0,
+  detailMissingRemaining = 0,
+  detailOverrides = {},
+  saveResponseWithoutBusinessId = false,
+  expireAuthAfterSave = false,
+  expireAuthAfterFlow = false,
+  requirementOverrides = {},
 } = {}) {
   const state = {
     requests: [],
@@ -190,9 +242,25 @@ export async function createWitopsFixture({
     failuresRemaining,
     logins: 0,
     detailCalls: 0,
+    saveCalls: 0,
+    taskSaveCalls: 0,
+    bugSaveCalls: 0,
+    flowDefinitionCalls: 0,
+    flowStartCalls: 0,
+    saveUnknownRemaining,
+    saveBusinessFailuresRemaining,
+    flowUnknownRemaining,
+    flowBusinessFailuresRemaining,
+    detailMissingRemaining,
   }
   const byKey = new Map(tasks.map((task) => [`${task.type}:${task.businessId}`, task]))
+  const requirementsByCode = new Map(
+    requirements
+      .filter((item) => item?.code)
+      .map((item) => [String(item.code).toUpperCase(), item]),
+  )
   let tokenSequence = 0
+  let savedSequence = 0
 
   const server = http.createServer(async (request, response) => {
     const chunks = []
@@ -222,12 +290,18 @@ export async function createWitopsFixture({
     const nodeDetailPath = `${gateway}${taskService}/nodeTask/detail`
     const childPath = `${gateway}${taskService}/task/childTask`
     const storyPath = `${gateway}${taskService}/story/detail`
+    const taskSavePath = `${gateway}${taskService}/task/save`
+    const bugSavePath = `${gateway}${taskService}/bug/save`
     const storyPagePath = `${gateway}${taskService}/story/page`
     const projectPagePath = `${gateway}${taskService}/task/task/page`
     const projectListPath = `${gateway}${taskService}/project/list`
+    const projectModulePath = `${gateway}${taskService}/projectModule/listModule`
     const userPagePath = `${gateway}${adminService}/api/sysUser/page`
     const iterationPath = `${gateway}${taskService}/iteration/list`
     const dictPath = `${gateway}${adminService}/api/sysDicConfig/getListByKey`
+    const systemConfigPath = `${gateway}${taskService}/systemConfig/query`
+    const flowDefinitionsPath = `${gateway}/common-flow-service/openapi/flowDef/findProcessDefinitions`
+    const startFlowPath = `${gateway}/common-flow-service/api/flowDef/startProcessInstanceById`
 
     if (pathname === loginPath) {
       state.logins += 1
@@ -319,8 +393,16 @@ export async function createWitopsFixture({
 
     if (pathname === nodeDetailPath) {
       state.detailCalls += 1
+      if (state.detailMissingRemaining > 0) {
+        state.detailMissingRemaining -= 1
+        json(response, 200, { code: 20000, data: null })
+        return
+      }
       const task = byKey.get(`${body.type}:${body.id}`)
-      json(response, 200, { code: 20000, data: task ?? null })
+      json(response, 200, {
+        code: 20000,
+        data: task ? { ...task, ...detailOverrides } : null,
+      })
       return
     }
 
@@ -349,7 +431,101 @@ export async function createWitopsFixture({
     }
 
     if (pathname === storyPath) {
-      json(response, 200, { code: 20000, data: { description: '<p>需求描述</p>' } })
+      const requestedCode = String(body.code || '')
+        .trim()
+        .toUpperCase()
+      const requirement = requestedCode
+        ? requirementsByCode.get(requestedCode)
+        : [...requirementsByCode.values()].find(
+            (item) => String(item.businessId ?? item.id) === String(body.id),
+          ) || byKey.get(`3:${body.id}`)
+      if (requirement) {
+        json(response, 200, {
+          code: 20000,
+          data: requestedCode
+            ? { ...requirement, ...requirementOverrides }
+            : {
+                ...requirement,
+                description: '<p>需求描述</p>',
+                ...requirementOverrides,
+              },
+        })
+        return
+      }
+      json(response, 200, {
+        code: 20000,
+        data: requestedCode ? null : { description: '<p>需求描述</p>' },
+      })
+      return
+    }
+
+    if (pathname === taskSavePath || pathname === bugSavePath) {
+      state.saveCalls += 1
+      const isTask = pathname === taskSavePath
+      if (isTask) state.taskSaveCalls += 1
+      else state.bugSaveCalls += 1
+      if (state.saveUnknownRemaining > 0) {
+        state.saveUnknownRemaining -= 1
+        json(response, 500, { message: 'save result unknown' })
+        return
+      }
+      if (state.saveBusinessFailuresRemaining > 0) {
+        state.saveBusinessFailuresRemaining -= 1
+        json(response, 200, { code: 40001, message: 'save rejected' })
+        return
+      }
+      savedSequence += 1
+      const type = isTask ? 4 : 2
+      const prefix = isTask ? 'T' : 'B'
+      const sequence = (isTask ? 170000 : 714000) + savedSequence
+      const detail = {
+        ...body,
+        id: 900000 + savedSequence,
+        businessId: String(sequence),
+        code: `${prefix}${sequence}`,
+        type,
+        typeName: isTask ? '任务' : '缺陷',
+        sourceStatusName: '待处理',
+        storyId: body.storyId,
+        parentId: body.storyId,
+        parentType: 'STORY',
+      }
+      byKey.set(`${type}:${detail.businessId}`, detail)
+      byKey.set(`${type}:${detail.id}`, detail)
+      if (expireAuthAfterSave) state.validTokens.clear()
+      json(response, 200, {
+        code: 20000,
+        data: {
+          id: detail.id,
+          ...(saveResponseWithoutBusinessId
+            ? {}
+            : { businessId: detail.businessId, code: detail.code }),
+          name: detail.name,
+        },
+      })
+      return
+    }
+
+    if (pathname === flowDefinitionsPath) {
+      state.flowDefinitionCalls += 1
+      json(response, 200, { code: 20000, data: flowDefinitions })
+      return
+    }
+
+    if (pathname === startFlowPath) {
+      state.flowStartCalls += 1
+      if (state.flowUnknownRemaining > 0) {
+        state.flowUnknownRemaining -= 1
+        json(response, 500, { message: 'flow result unknown' })
+        return
+      }
+      if (state.flowBusinessFailuresRemaining > 0) {
+        state.flowBusinessFailuresRemaining -= 1
+        json(response, 200, { code: 40002, message: 'flow rejected' })
+        return
+      }
+      if (expireAuthAfterFlow) state.validTokens.clear()
+      json(response, 200, { code: 20000, data: { processInstanceId: `flow-${savedSequence}` } })
       return
     }
 
@@ -430,6 +606,11 @@ export async function createWitopsFixture({
       return
     }
 
+    if (pathname === projectModulePath) {
+      json(response, 200, { code: 20000, data: moduleTree })
+      return
+    }
+
     if (pathname === userPagePath) {
       json(response, 200, {
         code: 20000,
@@ -482,6 +663,20 @@ export async function createWitopsFixture({
         ],
       }
       json(response, 200, { code: 20000, data: dicts[body.type] ?? [] })
+      return
+    }
+
+    if (pathname === systemConfigPath) {
+      json(response, 200, {
+        code: 20000,
+        data: [
+          {
+            configCode: '0',
+            configValue: '功能缺陷',
+            childs: [{ configCode: '001', configValue: '代码逻辑错误', childs: [] }],
+          },
+        ],
+      })
       return
     }
 

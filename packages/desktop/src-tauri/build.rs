@@ -74,6 +74,15 @@ fn main() {
         println!("cargo:rerun-if-changed={}", host.display());
         assets.push(("host.mjs".to_string(), host));
     }
+    let agent_audit = repo_root
+        .join("packages")
+        .join("desktop")
+        .join("plugin-host")
+        .join("agent-audit.js");
+    if agent_audit.is_file() {
+        println!("cargo:rerun-if-changed={}", agent_audit.display());
+        assets.push(("agent-audit.js".to_string(), agent_audit));
+    }
 
     assets.sort_by(|left, right| left.0.cmp(&right.0));
     assets.dedup_by(|left, right| left.0 == right.0);
@@ -213,12 +222,12 @@ fn walk(directory: &Path, repo_root: &Path, assets: &mut Vec<(String, PathBuf)>)
             walk(&path, repo_root, assets);
             continue;
         }
-        if !is_embeddable(&name) {
-            continue;
-        }
         let Ok(relative) = path.strip_prefix(repo_root) else {
             continue;
         };
+        if !is_embeddable(&name, relative) {
+            continue;
+        }
         let Some(destination) = destination_for(relative) else {
             continue;
         };
@@ -226,9 +235,15 @@ fn walk(directory: &Path, repo_root: &Path, assets: &mut Vec<(String, PathBuf)>)
     }
 }
 
-fn is_embeddable(name: &str) -> bool {
+fn is_embeddable(name: &str, relative: &Path) -> bool {
     if name.ends_with(".test.js") || name.ends_with(".test.mjs") {
         return false;
+    }
+    if name.ends_with(".md") {
+        return relative
+            .to_string_lossy()
+            .replace('\\', "/")
+            .starts_with("plugins/witops-core/agent-skill/");
     }
     matches!(
         Path::new(name).extension().and_then(|value| value.to_str()),

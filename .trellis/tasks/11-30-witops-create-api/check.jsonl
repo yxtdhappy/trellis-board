@@ -1,0 +1,7 @@
+{"file":".trellis/tasks/11-30-witops-create-api/prd.md","reason":"逐项核对创建类型、预检、幂等、关联和 API 安全验收"}
+{"file":".trellis/tasks/11-30-witops-create-api/design.md","reason":"核对状态机、API 契约、发现文件和 Trellis 写回实现"}
+{"file":".trellis/spec/backend/plugin-testing.md","reason":"检查真实入口、外部失败、重启恢复、清理和脱敏测试"}
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"检查输入校验先于写入、路径白名单和 task.json 原子写"}
+{"file":".agents/skills/trellis-api-e2e/references/report-template.md","reason":"真实本机 API E2E 报告必须包含请求、日志、响应和持久化证据"}
+{"file":"C:/Users/yuhaojie/.agents/skills/wit-witops/references/receive-and-start.md","reason":"核对需求派生任务字段和 storyId 持久化"}
+{"file":"C:/Users/yuhaojie/.agents/skills/wit-witops/references/bug-create.md","reason":"核对产品/项目模式缺陷字段、storyId 关联、系统配置来源和正文核验"}

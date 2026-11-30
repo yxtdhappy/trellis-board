@@ -10,11 +10,13 @@ import {
   createWitopsFixture,
   pluginConfig,
   SAMPLE_DETAIL,
+  SAMPLE_PRODUCT_REQUIREMENT,
+  SAMPLE_PROJECT_REQUIREMENT,
 } from './fixtures/witops-fixture.js'
 import { htmlToMarkdown, safeHtmlToMarkdown, validateMarkdown } from '../html-to-markdown.js'
 import { buildTaskDraft, resolveAssignee, workTypeFromCategory } from '../mapper.js'
 import { describeTaskError, failureResult } from '../dispatch.js'
-import { createWitopsClient } from '../witops-client.js'
+import { createWitopsClient, resolvePaths } from '../witops-client.js'
 
 const PLUGIN_ID = 'witops-core'
 const PLUGIN_MODULE = fileURLToPath(new URL('../index.js', import.meta.url))
@@ -76,6 +78,32 @@ async function call(http, pathname, options = {}) {
 function dispatch(context, body) {
   const payload = body ? { taskType: body.taskType || 'simple', ...body } : body
   return call(context.http, `/api/plugins/${PLUGIN_ID}/dispatch`, { method: 'POST', body: payload })
+}
+
+function agentCall(context, pathname, body) {
+  return call(context.http, `/api/plugins/${PLUGIN_ID}/agent${pathname}`, {
+    method: body === undefined ? 'GET' : 'POST',
+    body,
+  })
+}
+
+function writeAgentLinkTask(repoRoot, taskId = 'agent-api-link') {
+  const dir = path.join(repoRoot, '.trellis', 'tasks', `11-30-${taskId}`)
+  fs.mkdirSync(dir, { recursive: true })
+  fs.writeFileSync(
+    path.join(dir, 'task.json'),
+    JSON.stringify(
+      {
+        id: taskId,
+        title: 'Agent API 关联任务',
+        status: 'planning',
+        meta: {},
+      },
+      null,
+      2,
+    ),
+  )
+  return `repo::11-30-${taskId}`
 }
 
 function findTaskDirectory(repoRoot) {
@@ -178,6 +206,19 @@ test('负责人解析：developerMap[assignedToUserId] 优先，其次默认 ass
   assert.equal(resolveAssignee(900, { assignee: 'bob' }), 'bob')
   assert.equal(resolveAssignee(null, { assignee: 'carol' }), 'carol')
   assert.equal(resolveAssignee(null, {}), '')
+})
+
+test('WitOps 客户端允许覆盖流程定义与流程启动路径', () => {
+  const paths = resolvePaths({
+    gatewayPrefix: '/gateway',
+    commonFlowServicePrefix: '/flow',
+    paths: {
+      flowDefinitions: '/custom/definitions',
+      startFlow: '/custom/start',
+    },
+  })
+  assert.equal(paths.flowDefinitions, '/gateway/flow/custom/definitions')
+  assert.equal(paths.startFlow, '/gateway/flow/custom/start')
 })
 
 test('buildTaskDraft 生成标题、PRD、meta 与 HTML 原文', () => {
@@ -729,6 +770,27 @@ test('客户端鉴权头与路径前缀正确', async () => {
   }
 })
 
+test('按需求号读取详情时转换为平台 id/type 契约', async () => {
+  const fixture = await createWitopsFixture()
+  try {
+    const client = createWitopsClient({
+      baseUrl: fixture.baseUrl,
+      gatewayPrefix: '/gateway',
+      taskServicePrefix: '/task-service',
+      adminServicePrefix: '/admin-service',
+      requestIntervalMs: 0,
+      retries: 0,
+    })
+    const detail = await client.storyByCode('R3001', { token: 'fixture-token' })
+    assert.equal(detail.code, 'R3001')
+    const request = fixture.state.requests.at(-1)
+    assert.equal(request.url, '/gateway/task-service/story/detail')
+    assert.deepEqual(request.body, { id: 3001, type: 3 })
+  } finally {
+    await fixture.close()
+  }
+})
+
 test('未配置密码时提示登录，面板登录后可以下发', async () => {
   const context = await setup({
     config: { credentials: { mode: 'password', account: 'alice' } },
@@ -1048,5 +1110,738 @@ test('缺少负责人返回结构化诊断，并支持弹窗手动选择与记�
     assert.equal(putBind.json.bindings['162'], 'bob')
   } finally {
     await context.cleanup()
+  }
+})
+
+test('Agent API：状态、需求上下文与无写入预检', async () => {
+  const context = await setup()
+  try {
+    const status = await agentCall(context, '/status')
+    assert.equal(status.status, 200)
+    assert.equal(status.json.ready, true)
+    assert.equal(status.json.authenticated, true)
+    assert.equal(status.json.capabilities.requirementCreate, false)
+
+    const requirement = await agentCall(context, '/requirement?code=r3001')
+    assert.equal(requirement.status, 200)
+    assert.equal(requirement.json.mode, 'product')
+    assert.equal(requirement.json.storyId, '3001')
+    assert.equal(requirement.json.productId, 1285)
+
+    const projects = await agentCall(context, '/catalog/projects?kind=product')
+    assert.equal(projects.status, 200)
+    assert.ok(projects.json.items.some((item) => item.kind === 'product'))
+    const modules = await agentCall(context, '/catalog/modules?productId=1285')
+    assert.equal(modules.status, 200)
+    assert.ok(modules.json.items.some((item) => item.id === 4402))
+    const users = await agentCall(context, '/catalog/users?query=alice')
+    assert.equal(users.status, 200)
+    assert.ok(users.json.items.some((item) => item.id === 900))
+    const dictionaries = await agentCall(context, '/catalog/dictionaries?kind=task')
+    assert.equal(dictionaries.status, 200)
+    assert.ok(dictionaries.json.dictionaries.taskCategory.length > 0)
+    const bugDictionaries = await agentCall(context, '/catalog/dictionaries?kind=bug')
+    assert.equal(bugDictionaries.status, 200)
+    assert.ok(
+      bugDictionaries.json.dictionaries.bugReason.some(
+        (item) => item.code === '001' && item.name === '代码逻辑错误',
+      ),
+    )
+    const flows = await agentCall(context, '/flows?kind=task')
+    assert.equal(flows.status, 200)
+    assert.equal(flows.json.items[0].key, 'process_frvvi6zu')
+
+    const preview = await agentCall(context, '/preview', {
+      kind: 'task',
+      requirementCode: 'R3001',
+      fields: {
+        name: 'Agent 预览任务',
+        categoryDicConfigCode: '1',
+        assignedToUserId: 900,
+        dateRange: ['2026-12-01', '2026-12-04'],
+      },
+    })
+    assert.equal(preview.status, 200)
+    assert.equal(preview.json.mode, 'product')
+    assert.equal(preview.json.payload.flag, 2)
+    assert.equal(preview.json.payload.productId, 1285)
+    assert.equal(preview.json.payload.storyId, 3001)
+    assert.equal(preview.json.missing.length, 0)
+    assert.equal(context.fixture.state.saveCalls, 0)
+    assert.equal(context.fixture.state.flowStartCalls, 0)
+
+    const incomplete = await agentCall(context, '/preview', {
+      kind: 'bug',
+      requirementCode: 'R3001',
+      fields: { name: '缺字段缺陷' },
+    })
+    assert.equal(incomplete.status, 200)
+    assert.ok(incomplete.json.missing.includes('envDicConfigCode'))
+    assert.ok(incomplete.json.missing.includes('description'))
+
+    const unconfirmed = await agentCall(context, '/create', {
+      kind: 'task',
+      requirementCode: 'R3001',
+      fields: {
+        name: 'Agent 预览任务',
+        categoryDicConfigCode: '1',
+        assignedToUserId: 900,
+        dateRange: ['2026-12-01', '2026-12-04'],
+      },
+      idempotencyKey: preview.json.idempotencyKey,
+      payloadHash: preview.json.payloadHash,
+    })
+    assert.equal(unconfirmed.status, 400)
+    assert.equal(unconfirmed.json.code, 'CONFIRMATION_REQUIRED')
+    assert.equal(context.fixture.state.saveCalls, 0)
+
+    const credentialLeak = await agentCall(context, '/preview', {
+      kind: 'task',
+      requirementCode: 'R3001',
+      password: 'must-not-be-accepted',
+    })
+    assert.equal(credentialLeak.status, 400)
+    assert.equal(credentialLeak.json.code, 'INVALID_FIELDS')
+    assert.equal(context.fixture.state.saveCalls, 0)
+  } finally {
+    await context.cleanup()
+  }
+})
+
+test('Agent API：需求详情缺少平台编号时拒绝关联', async () => {
+  const context = await setup({
+    fixtureOptions: { requirementOverrides: { code: '', businessCode: '' } },
+  })
+  try {
+    const response = await agentCall(context, '/requirement?code=R3001')
+    assert.equal(response.status, 409)
+    assert.equal(response.json.code, 'REQUIREMENT_CODE_MISSING')
+    assert.equal(context.fixture.state.saveCalls, 0)
+    assert.equal(context.fixture.state.flowStartCalls, 0)
+  } finally {
+    await context.cleanup()
+  }
+})
+
+test('Agent API：task/save 未返回业务编号时用内部 id 继续核验', async () => {
+  const context = await setup({
+    fixtureOptions: { saveResponseWithoutBusinessId: true },
+  })
+  try {
+    const request = {
+      kind: 'task',
+      requirementCode: 'R3001',
+      fields: {
+        name: '内部 ID 核验任务',
+        categoryDicConfigCode: '1',
+        assignedToUserId: 900,
+        dateRange: ['2026-12-01', '2026-12-04'],
+      },
+    }
+    const preview = await agentCall(context, '/preview', request)
+    const created = await agentCall(context, '/create', {
+      ...request,
+      confirm: true,
+      idempotencyKey: preview.json.idempotencyKey,
+      payloadHash: preview.json.payloadHash,
+    })
+    assert.equal(created.status, 200, created.text)
+    assert.equal(created.json.operation.stage, 'completed')
+    assert.match(created.json.result.code, /^T\d+$/)
+  } finally {
+    await context.cleanup()
+  }
+})
+
+test('Agent API：未登录时状态可读，业务接口返回明确登录提示', async () => {
+  const context = await setup({
+    config: { credentials: { mode: 'password', account: 'alice' } },
+  })
+  try {
+    const status = await agentCall(context, '/status')
+    assert.equal(status.status, 200)
+    assert.equal(status.json.ready, false)
+    assert.equal(status.json.auth.status, 'anonymous')
+    assert.match(status.json.hint, /登录/)
+
+    const requirement = await agentCall(context, '/requirement?code=R3001')
+    assert.equal(requirement.status, 401)
+    assert.equal(requirement.json.code, 'WITOPS_NOT_LOGGED_IN')
+    assert.match(requirement.json.error, /面板登录/)
+  } finally {
+    await context.cleanup()
+  }
+})
+
+test('Agent API：插件重启后从持久化会话恢复登录状态', async () => {
+  const context = await setup({
+    config: { credentials: { mode: 'password', account: 'alice' } },
+  })
+  try {
+    const login = await call(context.http, `/api/plugins/${PLUGIN_ID}/session`, {
+      method: 'POST',
+      body: { account: 'alice', password: 'secret' },
+    })
+    assert.equal(login.status, 200)
+
+    await context.harness.supervisor.stopPlugin(PLUGIN_ID)
+    await context.harness.supervisor.startPlugin(PLUGIN_ID)
+
+    const status = await agentCall(context, '/status')
+    assert.equal(status.status, 200)
+    assert.equal(status.json.ready, true)
+    assert.equal(status.json.auth.source, 'stored')
+    assert.equal(status.json.auth.hasStoredSession, true)
+    assert.equal(context.fixture.state.logins, 1)
+  } finally {
+    await context.cleanup()
+  }
+})
+
+test('Agent API：产品任务创建、幂等和 meta.witops 写回', async () => {
+  const context = await setup()
+  try {
+    const taskKey = writeAgentLinkTask(context.repo.repositoryPath)
+    const request = {
+      kind: 'task',
+      requirementCode: 'R3001',
+      fields: {
+        name: 'Agent 创建任务',
+        categoryDicConfigCode: '1',
+        assignedToUserId: 900,
+        dateRange: ['2026-12-01', '2026-12-04'],
+      },
+      taskKey,
+    }
+    const preview = await agentCall(context, '/preview', request)
+    assert.equal(preview.status, 200)
+    const createBody = {
+      ...request,
+      confirm: true,
+      idempotencyKey: preview.json.idempotencyKey,
+      payloadHash: preview.json.payloadHash,
+    }
+    const created = await agentCall(context, '/create', createBody)
+    assert.equal(created.status, 200, created.text)
+    assert.equal(created.json.operation.stage, 'completed')
+    assert.match(created.json.operation.result.code, /^T\d+$/)
+    assert.equal(created.json.operation.link.syncStatus, 'linked')
+    assert.equal(context.fixture.state.saveCalls, 1)
+    assert.equal(context.fixture.state.flowStartCalls, 1)
+
+    const taskJson = readTaskJson(
+      path.join(context.repo.repositoryPath, '.trellis', 'tasks', '11-30-agent-api-link'),
+    )
+    assert.equal(taskJson.meta.witops.businessId, created.json.operation.result.businessId)
+    assert.equal(taskJson.meta.witops.storyCode, 'R3001')
+    assert.equal(taskJson.meta.witops.source, 'agent-api')
+
+    const repeated = await agentCall(context, '/create', createBody)
+    assert.equal(repeated.status, 200)
+    assert.equal(repeated.json.resumed, true)
+    assert.equal(context.fixture.state.saveCalls, 1)
+    assert.equal(context.fixture.state.flowStartCalls, 1)
+
+    const operation = await agentCall(
+      context,
+      `/operation?idempotencyKey=${encodeURIComponent(createBody.idempotencyKey)}`,
+    )
+    assert.equal(operation.status, 200)
+    assert.equal(operation.json.operation.stage, 'completed')
+  } finally {
+    await context.cleanup()
+  }
+})
+
+test('Agent API：项目任务、产品 Bug 和项目 Bug 使用需求模式字段', async () => {
+  const context = await setup()
+  try {
+    const projectTaskPreview = await agentCall(context, '/preview', {
+      kind: 'task',
+      requirementCode: 'R3009',
+      fields: {
+        name: '项目任务',
+        categoryDicConfigCode: '1',
+        assignedToUserId: 901,
+        dateRange: ['2026-12-01', '2026-12-04'],
+      },
+    })
+    assert.equal(projectTaskPreview.status, 200)
+    assert.equal(projectTaskPreview.json.payload.flag, 1)
+    assert.equal(projectTaskPreview.json.payload.projectId, 77)
+    assert.equal(projectTaskPreview.json.payload.productId, null)
+    const projectTaskCreated = await agentCall(context, '/create', {
+      kind: 'task',
+      requirementCode: 'R3009',
+      fields: {
+        name: '项目任务',
+        categoryDicConfigCode: '1',
+        assignedToUserId: 901,
+        dateRange: ['2026-12-01', '2026-12-04'],
+      },
+      confirm: true,
+      idempotencyKey: projectTaskPreview.json.idempotencyKey,
+      payloadHash: projectTaskPreview.json.payloadHash,
+    })
+    assert.equal(projectTaskCreated.status, 200, projectTaskCreated.text)
+    assert.match(projectTaskCreated.json.operation.result.code, /^T\d+$/)
+
+    const productBugPreview = await agentCall(context, '/preview', {
+      kind: 'bug',
+      requirementCode: 'R3001',
+      fields: {
+        name: '产品缺陷',
+        categoryDicConfigCode: '1',
+        envDicConfigCode: '1',
+        assignedToUserId: 900,
+        description: '<p>复现步骤</p>',
+      },
+    })
+    assert.equal(productBugPreview.status, 200)
+    assert.equal(productBugPreview.json.payload.flag, 2)
+    assert.equal(productBugPreview.json.payload.sourceType, 1)
+    assert.equal(productBugPreview.json.payload.projectId, null)
+    const productBugCreated = await agentCall(context, '/create', {
+      kind: 'bug',
+      requirementCode: 'R3001',
+      fields: {
+        name: '产品缺陷',
+        categoryDicConfigCode: '1',
+        envDicConfigCode: '1',
+        assignedToUserId: 900,
+        description: '<p>复现步骤</p>',
+      },
+      confirm: true,
+      idempotencyKey: productBugPreview.json.idempotencyKey,
+      payloadHash: productBugPreview.json.payloadHash,
+    })
+    assert.equal(productBugCreated.status, 200, productBugCreated.text)
+    assert.match(productBugCreated.json.operation.result.code, /^B\d+$/)
+
+    const projectBugPreview = await agentCall(context, '/preview', {
+      kind: 'bug',
+      requirementCode: 'R3009',
+      fields: {
+        name: '项目缺陷',
+        categoryDicConfigCode: '1',
+        envDicConfigCode: '1',
+        assignedToUserId: 901,
+        description: '<p>项目复现步骤</p>',
+      },
+    })
+    assert.equal(projectBugPreview.status, 200)
+    assert.equal(projectBugPreview.json.payload.flag, 1)
+    assert.equal(projectBugPreview.json.payload.projectId, 77)
+    assert.equal(projectBugPreview.json.payload.storyId, 3009)
+    assert.deepEqual(projectBugPreview.json.warnings, [])
+
+    const projectBugCreated = await agentCall(context, '/create', {
+      kind: 'bug',
+      requirementCode: 'R3009',
+      fields: {
+        name: '项目缺陷',
+        categoryDicConfigCode: '1',
+        envDicConfigCode: '1',
+        assignedToUserId: 901,
+        description: '<p>项目复现步骤</p>',
+      },
+      confirm: true,
+      idempotencyKey: projectBugPreview.json.idempotencyKey,
+      payloadHash: projectBugPreview.json.payloadHash,
+    })
+    assert.equal(projectBugCreated.status, 200, projectBugCreated.text)
+    assert.match(projectBugCreated.json.operation.result.code, /^B\d+$/)
+    assert.equal(context.fixture.state.saveCalls, 3)
+    assert.equal(context.fixture.state.taskSaveCalls, 1)
+    assert.equal(context.fixture.state.bugSaveCalls, 2)
+  } finally {
+    await context.cleanup()
+  }
+})
+
+test('Agent API：saveUnknown 和 flowStartFailed 可恢复且不重复保存', async () => {
+  const context = await setup({
+    fixtureOptions: {
+      saveUnknownRemaining: 1,
+      flowBusinessFailuresRemaining: 1,
+    },
+  })
+  try {
+    const request = {
+      kind: 'task',
+      requirementCode: 'R3001',
+      fields: {
+        name: '恢复测试任务',
+        categoryDicConfigCode: '1',
+        assignedToUserId: 900,
+        dateRange: ['2026-12-01', '2026-12-04'],
+      },
+    }
+    const preview = await agentCall(context, '/preview', request)
+    const createBody = {
+      ...request,
+      confirm: true,
+      idempotencyKey: preview.json.idempotencyKey,
+      payloadHash: preview.json.payloadHash,
+    }
+    const unknown = await agentCall(context, '/create', createBody)
+    assert.equal(unknown.status, 502)
+    assert.equal(unknown.json.code, 'SAVE_UNKNOWN')
+    assert.equal(unknown.json.stage, 'saveUnknown')
+    assert.equal(context.fixture.state.saveCalls, 1)
+
+    const blocked = await agentCall(context, '/create', createBody)
+    assert.equal(blocked.status, 409)
+    assert.equal(blocked.json.code, 'SAVE_UNKNOWN')
+    assert.equal(context.fixture.state.saveCalls, 1)
+
+    // 显式 retrySave 允许在人工核验后继续；本次 fixture 的下一次保存会成功。
+    const recovered = await agentCall(context, '/create', { ...createBody, retrySave: true })
+    assert.equal(recovered.status, 502)
+    assert.equal(recovered.json.code, 'FLOW_START_FAILED')
+    assert.equal(recovered.json.stage, 'flowStartFailed')
+    assert.equal(context.fixture.state.saveCalls, 2)
+    assert.equal(context.fixture.state.flowStartCalls, 1)
+
+    const flowRetried = await agentCall(context, '/create', {
+      ...createBody,
+      retryFlowStart: true,
+    })
+    assert.equal(flowRetried.status, 200, flowRetried.text)
+    assert.equal(flowRetried.json.operation.stage, 'completed')
+    assert.equal(context.fixture.state.saveCalls, 2)
+    assert.equal(context.fixture.state.flowStartCalls, 2)
+  } finally {
+    await context.cleanup()
+  }
+})
+
+test('Agent API：flowStartUnknown 需要显式核验标记后恢复', async () => {
+  const context = await setup({
+    fixtureOptions: { flowUnknownRemaining: 1 },
+  })
+  try {
+    const request = {
+      kind: 'task',
+      requirementCode: 'R3001',
+      fields: {
+        name: '流程未知任务',
+        categoryDicConfigCode: '1',
+        assignedToUserId: 900,
+        dateRange: ['2026-12-01', '2026-12-04'],
+      },
+    }
+    const preview = await agentCall(context, '/preview', request)
+    const createBody = {
+      ...request,
+      confirm: true,
+      idempotencyKey: preview.json.idempotencyKey,
+      payloadHash: preview.json.payloadHash,
+    }
+    const unknown = await agentCall(context, '/create', createBody)
+    assert.equal(unknown.status, 502)
+    assert.equal(unknown.json.code, 'FLOW_START_UNKNOWN')
+    assert.equal(context.fixture.state.saveCalls, 1)
+    assert.equal(context.fixture.state.flowStartCalls, 1)
+
+    const blocked = await agentCall(context, '/create', createBody)
+    assert.equal(blocked.status, 409)
+    assert.equal(blocked.json.code, 'FLOW_START_UNKNOWN')
+    assert.equal(context.fixture.state.flowStartCalls, 1)
+
+    const recovered = await agentCall(context, '/create', {
+      ...createBody,
+      retryFlowStart: true,
+    })
+    assert.equal(recovered.status, 200, recovered.text)
+    assert.equal(recovered.json.operation.stage, 'completed')
+    assert.equal(context.fixture.state.saveCalls, 1)
+    assert.equal(context.fixture.state.flowStartCalls, 2)
+  } finally {
+    await context.cleanup()
+  }
+})
+
+test('Agent API：流程启动鉴权过期返回登录提示且不重复保存', async () => {
+  const context = await setup({
+    config: { credentials: { mode: 'token', token: 'fixture-token' } },
+    fixtureOptions: { expireAuthAfterSave: true },
+  })
+  try {
+    const request = {
+      kind: 'task',
+      requirementCode: 'R3001',
+      fields: {
+        name: '流程鉴权过期任务',
+        categoryDicConfigCode: '1',
+        assignedToUserId: 900,
+        dateRange: ['2026-12-01', '2026-12-04'],
+      },
+    }
+    const preview = await agentCall(context, '/preview', request)
+    const createBody = {
+      ...request,
+      confirm: true,
+      idempotencyKey: preview.json.idempotencyKey,
+      payloadHash: preview.json.payloadHash,
+    }
+
+    const expired = await agentCall(context, '/create', createBody)
+    assert.equal(expired.status, 401, expired.text)
+    assert.equal(expired.json.code, 'WITOPS_NOT_LOGGED_IN')
+    assert.equal(expired.json.stage, 'flowStartFailed')
+    assert.equal(context.fixture.state.saveCalls, 1)
+    assert.equal(context.fixture.state.flowStartCalls, 0)
+
+    const pending = await agentCall(
+      context,
+      `/operation?idempotencyKey=${encodeURIComponent(createBody.idempotencyKey)}`,
+    )
+    assert.equal(pending.json.operation.stage, 'flowStartFailed')
+
+    context.fixture.state.validTokens.add('fixture-token')
+    const recovered = await agentCall(context, '/create', createBody)
+    assert.equal(recovered.status, 200, recovered.text)
+    assert.equal(recovered.json.operation.stage, 'completed')
+    assert.equal(context.fixture.state.saveCalls, 1)
+    assert.equal(context.fixture.state.flowStartCalls, 1)
+  } finally {
+    await context.cleanup()
+  }
+})
+
+test('Agent API：详情核验鉴权过期返回登录提示并保留已启动流程', async () => {
+  const context = await setup({
+    config: { credentials: { mode: 'token', token: 'fixture-token' } },
+    fixtureOptions: { expireAuthAfterFlow: true },
+  })
+  try {
+    const request = {
+      kind: 'task',
+      requirementCode: 'R3001',
+      fields: {
+        name: '核验鉴权过期任务',
+        categoryDicConfigCode: '1',
+        assignedToUserId: 900,
+        dateRange: ['2026-12-01', '2026-12-04'],
+      },
+    }
+    const preview = await agentCall(context, '/preview', request)
+    const createBody = {
+      ...request,
+      confirm: true,
+      idempotencyKey: preview.json.idempotencyKey,
+      payloadHash: preview.json.payloadHash,
+    }
+
+    const expired = await agentCall(context, '/create', createBody)
+    assert.equal(expired.status, 401, expired.text)
+    assert.equal(expired.json.code, 'WITOPS_NOT_LOGGED_IN')
+    assert.equal(expired.json.stage, 'verifyPending')
+    assert.equal(context.fixture.state.saveCalls, 1)
+    assert.equal(context.fixture.state.flowStartCalls, 1)
+
+    const pending = await agentCall(
+      context,
+      `/operation?idempotencyKey=${encodeURIComponent(createBody.idempotencyKey)}`,
+    )
+    assert.equal(pending.json.operation.stage, 'verifyPending')
+
+    context.fixture.state.validTokens.add('fixture-token')
+    const recovered = await agentCall(context, '/create', createBody)
+    assert.equal(recovered.status, 200, recovered.text)
+    assert.equal(recovered.json.operation.stage, 'completed')
+    assert.equal(context.fixture.state.saveCalls, 1)
+    assert.equal(context.fixture.state.flowStartCalls, 1)
+  } finally {
+    await context.cleanup()
+  }
+})
+
+test('Agent API：operation.ok 只代表 completed，并返回核验元数据', async () => {
+  const context = await setup()
+  try {
+    const idempotencyKey = 'sha256:partial-operation-state'
+    const storeKey = `agentCreate:900:${idempotencyKey}`
+    const base = {
+      requestId: 'agent-partial-state',
+      idempotencyKey,
+      payloadHash: 'sha256:payload',
+      kind: 'task',
+      requirementCode: 'R3001',
+      result: { savedId: 900001 },
+      link: null,
+      error: null,
+      createdAt: '2026-11-30T00:00:00.000Z',
+      updatedAt: '2026-11-30T00:00:00.000Z',
+      expiresAt: '2099-11-30T00:00:00.000Z',
+    }
+    context.harness.store.setState(PLUGIN_ID, storeKey, {
+      ...base,
+      stage: 'saved',
+    })
+    const partial = await agentCall(
+      context,
+      `/operation?idempotencyKey=${encodeURIComponent(idempotencyKey)}`,
+    )
+    assert.equal(partial.status, 200)
+    assert.equal(partial.json.operation.ok, false)
+
+    context.harness.store.setState(PLUGIN_ID, storeKey, {
+      ...base,
+      stage: 'completed',
+      verification: 'nodeTask/detail',
+      verificationDetail: { code: 'T170001', storyId: '3001' },
+      checks: { code: true, story: true, fields: { priorityDicConfigCode: true } },
+    })
+    const completed = await agentCall(
+      context,
+      `/operation?idempotencyKey=${encodeURIComponent(idempotencyKey)}`,
+    )
+    assert.equal(completed.status, 200)
+    assert.equal(completed.json.operation.ok, true)
+    assert.equal(completed.json.operation.verification, 'nodeTask/detail')
+    assert.equal(completed.json.operation.checks.story, true)
+  } finally {
+    await context.cleanup()
+  }
+})
+
+test('Agent API：详情关键字段不一致时停在 verifyPending', async () => {
+  const context = await setup({
+    fixtureOptions: {
+      detailOverrides: {
+        name: '被篡改的任务标题',
+        priorityDicConfigCode: '4',
+      },
+    },
+  })
+  try {
+    const request = {
+      kind: 'task',
+      requirementCode: 'R3001',
+      fields: {
+        name: '字段核验任务',
+        categoryDicConfigCode: '1',
+        assignedToUserId: 900,
+        dateRange: ['2026-12-01', '2026-12-04'],
+      },
+    }
+    const preview = await agentCall(context, '/preview', request)
+    assert.equal(preview.status, 200)
+    const created = await agentCall(context, '/create', {
+      ...request,
+      confirm: true,
+      idempotencyKey: preview.json.idempotencyKey,
+      payloadHash: preview.json.payloadHash,
+    })
+    assert.equal(created.status, 202, created.text)
+    assert.equal(created.json.code, 'VERIFY_PENDING')
+    assert.equal(created.json.stage, 'verifyPending')
+    assert.equal(created.json.pending, true)
+    assert.equal(context.fixture.state.saveCalls, 1)
+    assert.equal(context.fixture.state.flowStartCalls, 1)
+
+    const operation = await agentCall(
+      context,
+      `/operation?idempotencyKey=${encodeURIComponent(preview.json.idempotencyKey)}`,
+    )
+    assert.equal(operation.status, 200)
+    assert.equal(operation.json.operation.stage, 'verifyPending')
+    assert.equal(operation.json.operation.checks.fields.name, false)
+    assert.equal(operation.json.operation.checks.fields.priorityDicConfigCode, false)
+
+    const prematureLink = await agentCall(context, '/link', {
+      idempotencyKey: preview.json.idempotencyKey,
+    })
+    assert.equal(prematureLink.status, 409)
+    assert.equal(prematureLink.json.code, 'LINK_NOT_READY')
+    const stillPending = await agentCall(
+      context,
+      `/operation?idempotencyKey=${encodeURIComponent(preview.json.idempotencyKey)}`,
+    )
+    assert.equal(stillPending.json.operation.stage, 'verifyPending')
+  } finally {
+    await context.cleanup()
+  }
+})
+
+test('Agent API：verifyPending 与 linkPending 可分别恢复', async () => {
+  const verifyContext = await setup({
+    fixtureOptions: { detailMissingRemaining: 1 },
+  })
+  try {
+    const request = {
+      kind: 'task',
+      requirementCode: 'R3001',
+      fields: {
+        name: '核验恢复任务',
+        categoryDicConfigCode: '1',
+        assignedToUserId: 900,
+        dateRange: ['2026-12-01', '2026-12-04'],
+      },
+    }
+    const preview = await agentCall(verifyContext, '/preview', request)
+    const createBody = {
+      ...request,
+      confirm: true,
+      idempotencyKey: preview.json.idempotencyKey,
+      payloadHash: preview.json.payloadHash,
+    }
+    const pending = await agentCall(verifyContext, '/create', createBody)
+    assert.equal(pending.status, 202)
+    assert.equal(pending.json.code, 'VERIFY_PENDING')
+    const recovered = await agentCall(verifyContext, '/create', createBody)
+    assert.equal(recovered.status, 200, recovered.text)
+    assert.equal(recovered.json.operation.stage, 'completed')
+    assert.equal(verifyContext.fixture.state.saveCalls, 1)
+    assert.equal(verifyContext.fixture.state.flowStartCalls, 1)
+  } finally {
+    await verifyContext.cleanup()
+  }
+
+  const linkContext = await setup()
+  try {
+    const request = {
+      kind: 'task',
+      requirementCode: 'R3001',
+      fields: {
+        name: '关联恢复任务',
+        categoryDicConfigCode: '1',
+        assignedToUserId: 900,
+        dateRange: ['2026-12-01', '2026-12-04'],
+      },
+      taskKey: 'repo::11-30-agent-api-link-retry',
+    }
+    const preview = await agentCall(linkContext, '/preview', request)
+    const createBody = {
+      ...request,
+      confirm: true,
+      idempotencyKey: preview.json.idempotencyKey,
+      payloadHash: preview.json.payloadHash,
+    }
+    const pending = await agentCall(linkContext, '/create', createBody)
+    assert.equal(pending.status, 202, pending.text)
+    assert.equal(pending.json.ok, false)
+    assert.equal(pending.json.pending, true)
+    assert.equal(pending.json.operation.stage, 'linkPending')
+
+    const otherTaskKey = writeAgentLinkTask(linkContext.repo.repositoryPath, 'agent-api-link-other')
+    const mismatched = await agentCall(linkContext, '/link', {
+      idempotencyKey: createBody.idempotencyKey,
+      taskKey: otherTaskKey,
+    })
+    assert.equal(mismatched.status, 409, mismatched.text)
+    assert.equal(mismatched.json.code, 'TRELLIS_TASK_MISMATCH')
+
+    writeAgentLinkTask(linkContext.repo.repositoryPath, 'agent-api-link-retry')
+    const linked = await agentCall(linkContext, '/link', {
+      idempotencyKey: createBody.idempotencyKey,
+    })
+    assert.equal(linked.status, 200, linked.text)
+    assert.equal(linked.json.operation.stage, 'completed')
+    assert.equal(linked.json.operation.link.syncStatus, 'linked')
+  } finally {
+    await linkContext.cleanup()
   }
 })

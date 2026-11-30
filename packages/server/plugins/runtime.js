@@ -7,6 +7,14 @@ import { ERROR_CODES, RpcError } from './protocol.js'
 const BODY_LIMIT = 1024 * 1024
 const STREAM_HEARTBEAT_MS = 15_000
 
+function repositorySignatureOf(repositories) {
+  return JSON.stringify(
+    (repositories ?? [])
+      .map((repository) => [String(repository?.id ?? ''), String(repository?.path ?? '')])
+      .sort((left, right) => left[0].localeCompare(right[0])),
+  )
+}
+
 function readRawBody(request) {
   return new Promise((resolve, reject) => {
     let body = ''
@@ -110,6 +118,7 @@ export function createPluginRuntime({
     now,
   })
   const disabled = String(env.TRELLIS_PLUGINS_DISABLED || '') === '1'
+  let repositorySignature = repositorySignatureOf(repositories)
 
   async function load() {
     if (disabled) return []
@@ -454,8 +463,19 @@ export function createPluginRuntime({
 
   function setRepositories(next) {
     if (!Array.isArray(next)) return
+    const nextSignature = repositorySignatureOf(next)
     // 原地替换，taskService 与 supervisor 共享同一个数组引用。
     repositories.splice(0, repositories.length, ...next)
+    if (nextSignature === repositorySignature) return
+    repositorySignature = nextSignature
+    publish('repositories.changed', {
+      repositories: next.map((repository) => ({
+        repositoryId: repository.id ?? null,
+        name: repository.name ?? null,
+      })),
+      count: next.length,
+      occurredAt: now(),
+    })
   }
 
   function publishScan(previousBoard, nextBoard, stats, reason) {

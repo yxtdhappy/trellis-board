@@ -1,0 +1,49 @@
+{
+  "id": "witops-agent-audit",
+  "name": "witops-agent-audit",
+  "title": "WitOps Agent 调用审计与 30 天保留",
+  "description": "将客户端 witops-core 的 Agent API 调用脱敏后上传到 Team Board 集中审计，并保留 30 天。",
+  "status": "in_progress",
+  "dev_type": null,
+  "task_type": "complex",
+  "work_type": "backend",
+  "scope": null,
+  "package": "server",
+  "priority": "P2",
+  "creator": "yhj",
+  "assignee": "yhj",
+  "createdAt": "2026-11-30",
+  "completedAt": null,
+  "branch": "main",
+  "base_branch": "team-board",
+  "worktree_path": null,
+  "commit": "8c613cc02d35eb0efa16a88997916a9a8fa2b7b6",
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": "11-30-witops-workitem-create",
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "label_source": "user-explicit",
+    "task_type_updated_at": "2026-11-30T11:23:12",
+    "commits": [
+      "673ad3c664a2467efd1eb77844fc1cb602cc4ca0",
+      "4f9858a8a79cc9d577fee1c7aafc2515edc7fc68",
+      "9bbd3330c7977189fb387ec6e47fedb0e799afbb",
+      "8c613cc02d35eb0efa16a88997916a9a8fa2b7b6"
+    ],
+    "commit_set_at": "2026-11-30T17:29:03",
+    "check_binding": {
+      "commit": "8c613cc02d35eb0efa16a88997916a9a8fa2b7b6",
+      "base": "d2b45ade8869f6958204b64fa820f72d689aec07",
+      "scope": [
+        ".trellis/spec",
+        "packages",
+        "plugins"
+      ],
+      "diff": "sha256:9b571f2257422ff2afe9545f797803c4547c2052c90856e9fdb206b66edb0b4e",
+      "report_sha256": "ca53ebf4914973c0ae8bafe1cb00898ea9f1bb004f77d93bdc8e904b75c5f9e6"
+    }
+  }
+}

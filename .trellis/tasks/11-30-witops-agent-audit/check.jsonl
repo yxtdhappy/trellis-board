@@ -1,0 +1,5 @@
+{"file":".trellis/tasks/11-30-witops-agent-audit/prd.md","reason":"逐项核对集中审计、设备鉴权、幂等和保留"}
+{"file":".trellis/tasks/11-30-witops-agent-audit/design.md","reason":"核对临时凭据边界、队列补传、数据库索引和清理过滤"}
+{"file":".trellis/spec/backend/desktop-agent-runtime.md","reason":"检查设备凭据未泄露到 argv、日志、队列或插件"}
+{"file":".trellis/spec/backend/plugin-testing.md","reason":"确认离线补传、鉴权失败、幂等、队列上限和清理证据"}
+{"file":".agents/skills/trellis-api-e2e/references/report-template.md","reason":"真实 Team Board 上传、查询和保留 E2E 报告模板"}

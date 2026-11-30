@@ -61,6 +61,7 @@ export function createArchiveGitSyncService({
   let activeSlots = 0
   const slotWaiters = []
   let schedulerTimer = null
+  let tickPromise = null
   let running = false
   let stopped = false
   let abortController = new AbortController()
@@ -464,7 +465,13 @@ export function createArchiveGitSyncService({
     schedulerTimer = setTimeout(
       () => {
         schedulerTimer = null
-        void tick()
+        const current = tick()
+        tickPromise = current
+        void current
+          .finally(() => {
+            if (tickPromise === current) tickPromise = null
+          })
+          .catch(() => {})
       },
       Math.max(100, delayMs),
     )
@@ -511,6 +518,7 @@ export function createArchiveGitSyncService({
     if (schedulerTimer) clearTimeout(schedulerTimer)
     schedulerTimer = null
     await Promise.allSettled([...activeRuns])
+    if (tickPromise) await tickPromise.catch(() => {})
   }
 
   function updateConfig(actor, input = {}) {

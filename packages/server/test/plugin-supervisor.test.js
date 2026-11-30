@@ -191,18 +191,53 @@ test('未声明权限的宿主方法回 1001', async () => {
   const harness = await createHarness({ plugins: [echoPlugin()] })
   try {
     const state = harness.supervisor.plugins.get('echo')
+    for (const method of ['task/create', 'agent-skills/reconcile']) {
+      await assert.rejects(
+        () =>
+          harness.supervisor.handlePluginRequest(state, {
+            jsonrpc: '2.0',
+            id: 1,
+            method,
+            params: {},
+          }),
+        (error) => error.code === 1001,
+      )
+    }
+    harness.supervisor.mode = 'team'
+    state.manifest.permissions.push('agent-skills:write')
     await assert.rejects(
       () =>
         harness.supervisor.handlePluginRequest(state, {
           jsonrpc: '2.0',
-          id: 1,
-          method: 'task/create',
-          params: {},
+          id: 2,
+          method: 'agent-skills/reconcile',
+          params: { skill: 'witops-workitem', files: [] },
         }),
-      (error) => error.code === 1001,
+      /团队模式不支持/,
     )
     const auditKinds = harness.store.listAudit('echo').map((entry) => entry.kind)
     assert.ok(auditKinds.includes('permission_denied'))
+  } finally {
+    await harness.cleanup()
+  }
+})
+
+test('插件停止后 agent skill reconcile 收到取消信号', async () => {
+  const harness = await createHarness({ plugins: [echoPlugin()] })
+  try {
+    const state = harness.supervisor.plugins.get('echo')
+    state.manifest.permissions.push('agent-skills:write')
+    state.manualStopped = true
+    harness.supervisor.agentSkills.reconcile = async (_params, _state, options) => ({
+      cancelled: options.shouldStop(),
+    })
+    const result = await harness.supervisor.handlePluginRequest(state, {
+      jsonrpc: '2.0',
+      id: 3,
+      method: 'agent-skills/reconcile',
+      params: { skill: 'witops-workitem', files: [] },
+    })
+    assert.equal(result.cancelled, true)
   } finally {
     await harness.cleanup()
   }

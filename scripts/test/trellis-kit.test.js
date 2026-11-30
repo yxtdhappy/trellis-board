@@ -85,9 +85,12 @@ function initTempGitRepo(dir) {
 test('skill source and overlay scripts stay byte-identical and dead claude skills removed', () => {
   const repoSkill = path.join(ROOT_DIR, '.agents/skills/trellis-task-state/SKILL.md')
   const overlaySkill = path.join(KIT_DIR, 'overlay/.agents/skills/trellis-task-state/SKILL.md')
-  const skillText = fs.readFileSync(repoSkill, 'utf8')
+  const skillText = fs.readFileSync(overlaySkill, 'utf8')
 
-  assert.equal(fs.readFileSync(repoSkill).equals(fs.readFileSync(overlaySkill)), true)
+  // `.agents/` is local-only by design; when present, keep it identical to the shipped overlay.
+  if (fs.existsSync(repoSkill)) {
+    assert.equal(fs.readFileSync(repoSkill).equals(fs.readFileSync(overlaySkill)), true)
+  }
   assert.match(skillText, /--force-degraded/)
   assert.match(skillText, /## Evidence source/)
   assert.equal(fs.existsSync(path.join(KIT_DIR, 'overlay/.claude/skills')), false)

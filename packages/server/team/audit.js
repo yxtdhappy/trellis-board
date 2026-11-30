@@ -60,7 +60,7 @@ export function appendAuditEvent(
       String(targetType).slice(0, 100),
       targetId == null ? null : String(targetId).slice(0, 300),
       String(result).slice(0, 40),
-      String(correlationId).slice(0, 100),
+      String(correlationId).slice(0, 128),
       JSON.stringify(sanitize(detail || {})),
       occurredAt,
     )
@@ -95,7 +95,14 @@ function auditRow(row) {
 
 export function listAuditEvents(
   db,
-  { teamId = null, teamIds = null, projectId = null, limit = 100, beforeId = null } = {},
+  {
+    teamId = null,
+    teamIds = null,
+    projectId = null,
+    correlationId = null,
+    limit = 100,
+    beforeId = null,
+  } = {},
 ) {
   const boundedLimit = Math.min(200, Math.max(1, Number(limit) || 100))
   const scopedTeamIds = Array.isArray(teamIds)
@@ -114,10 +121,20 @@ export function listAuditEvents(
     FROM audit_event
     WHERE ${teamFilter}
       AND (? IS NULL OR project_id = ?)
+      AND (? IS NULL OR correlation_id = ?)
       AND (? IS NULL OR id < ?)
     ORDER BY occurred_at DESC, id DESC
     LIMIT ?
   `)
-    .all(...teamParams, projectId, projectId, beforeId, beforeId, boundedLimit)
+    .all(
+      ...teamParams,
+      projectId,
+      projectId,
+      correlationId,
+      correlationId,
+      beforeId,
+      beforeId,
+      boundedLimit,
+    )
     .map(auditRow)
 }

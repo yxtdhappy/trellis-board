@@ -1,12 +1,10 @@
 {
   "id": "witops-core",
   "name": "WitOps 核心能力",
-  "description": "提供 WitOps 需求、任务树、工时、状态更新与任务下发到 Trellis 的标准 capability。",
-  "version": "2.0.0",
+  "description": "提供 WitOps 需求、任务树、任务/Bug 创建、工时、状态更新、Agent skill 分发与任务下发到 Trellis 的标准能力。",
+  "version": "2.2.0",
   "apiVersion": 1,
-  "targets": [
-    "desktop"
-  ],
+  "targets": ["desktop"],
   "allowMissingSecrets": true,
   "engines": {
     "board": ">=0.2.0"
@@ -26,7 +24,8 @@
     "runs:read",
     "runs:write",
     "secrets:read",
-    "secrets:write"
+    "secrets:write",
+    "agent-skills:write"
   ],
   "provides": [
     {
@@ -134,27 +133,17 @@
     {
       "name": "accounts.credentials",
       "version": "^1.0.0",
-      "methods": [
-        "credential.resolve"
-      ]
+      "methods": ["credential.resolve"]
     },
     {
       "name": "trellis.projects",
       "version": "^1.0.0",
-      "methods": [
-        "list",
-        "get",
-        "current",
-        "branches",
-        "developers"
-      ]
+      "methods": ["list", "get", "current", "branches", "developers"]
     },
     {
       "name": "trellis.user",
       "version": "^1.0.0",
-      "methods": [
-        "current"
-      ]
+      "methods": ["current"]
     }
   ],
   "panels": [

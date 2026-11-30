@@ -3,6 +3,7 @@
 //! Rust 只负责生命周期、隔离目录、DPAPI 凭据与 loopback 代理；
 //! 插件协议、supervisor、store、task-service 全部复用服务端 Node 实现。
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
@@ -14,7 +15,7 @@ use tauri::{AppHandle, Manager, WebviewWindow};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
 
-use crate::agent::credential::{dpapi_protect, dpapi_unprotect};
+use crate::agent::credential::{dpapi_protect, dpapi_unprotect, CredentialStore};
 use crate::agent::store::ConfigStore;
 use crate::config;
 use crate::logging;
@@ -22,6 +23,7 @@ use crate::logging;
 const READY_TIMEOUT: Duration = Duration::from_secs(45);
 const HTTP_TIMEOUT: Duration = Duration::from_secs(120);
 const SECRETS_SCHEMA_VERSION: u32 = 1;
+const AUDIT_CONFIG_SCHEMA_VERSION: u32 = 1;
 const SECRETS_ALGORITHM: &str = "WindowsDPAPI-CurrentUser";
 /// 插件宿主依赖 node:sqlite（Node 22.5 起提供）。
 const PLUGIN_HOST_NODE_VERSION: &str = "22.5.0";
@@ -96,10 +98,12 @@ pub async fn stop(app: &AppHandle) {
     if let Some(pid) = pid {
         crate::agent::process::kill_process_tree(Some(pid)).await;
     }
+    let _ = tokio::fs::remove_file(config::data_dir().join("plugin-agent-api.json")).await;
     if let Some(state) = app.try_state::<PluginHostState>() {
         let scope = state.inner.lock().await.scope.clone();
         if let Some(scope) = scope {
             let _ = tokio::fs::remove_file(scope.join("secrets.json")).await;
+            let _ = tokio::fs::remove_file(scope.join("audit-upload.json")).await;
         }
     }
 }
@@ -159,6 +163,7 @@ struct ScopeContext {
     server_url: String,
     user_id: String,
     username: String,
+    credential: Option<String>,
 }
 
 async fn current_scope() -> Result<ScopeContext, String> {
@@ -182,11 +187,13 @@ async fn current_scope() -> Result<ScopeContext, String> {
     if identity.trim().is_empty() {
         return Err("缺少本机账号标识，无法隔离插件数据".to_string());
     }
+    let credential = CredentialStore::new(&store).load_credential().await.ok();
     Ok(ScopeContext {
         scope: scope_dir(&config::data_dir(), &agent.server_url, &identity),
         server_url: agent.server_url,
         user_id: agent.agent_id,
         username: identity,
+        credential,
     })
 }
 
@@ -223,13 +230,20 @@ async fn ensure_running(app: &AppHandle) -> Result<bool, String> {
     }
     let scope_ctx = match current_scope().await {
         Ok(value) => value,
-        Err(_) => return Ok(false),
+        Err(_) => {
+            let _ =
+                tokio::fs::remove_file(config::data_dir().join("plugin-agent-api.json")).await;
+            return Ok(false);
+        }
     };
     let scope = scope_ctx.scope;
     let runtime = runtime_dir()?;
     let state_file = scope.join("plugin-state.json");
     let entries = ensure_state_file(&scope, &state_file)?;
     if !entries.any_enabled() {
+        let _ =
+            tokio::fs::remove_file(config::data_dir().join("plugin-agent-api.json")).await;
+        let _ = tokio::fs::remove_file(scope.join("audit-upload.json")).await;
         return Ok(false);
     }
     let node = resolve_node(app).await?;
@@ -242,6 +256,18 @@ async fn ensure_running(app: &AppHandle) -> Result<bool, String> {
     }))
     .unwrap_or_else(|_| "{}".to_string());
     prepare_secrets(&scope).await;
+    let audit_config_file = scope.join("audit-upload.json");
+    let _ = tokio::fs::remove_file(&audit_config_file).await;
+    if let Some(credential) = scope_ctx.credential.as_deref() {
+        if let Err(error) =
+            write_audit_upload_config(&audit_config_file, &scope_ctx.server_url, credential)
+        {
+            logging::warn(&error);
+        }
+    }
+    // 发现文件放在桌面数据根，而不是按账号隔离的 scope 内：本机编码 Agent
+    // 只认识稳定的 plugin-agent-api.json；其中的短期 token 仅由当前用户读取。
+    let agent_api_file = config::data_dir().join("plugin-agent-api.json");
 
     let mut command = Command::new(&node);
     command
@@ -258,6 +284,10 @@ async fn ensure_running(app: &AppHandle) -> Result<bool, String> {
         .arg(config::data_dir().join("plugins"))
         .arg("--state-file")
         .arg(&state_file)
+        .arg("--agent-api-file")
+        .arg(&agent_api_file)
+        .arg("--audit-config-file")
+        .arg(&audit_config_file)
         .arg("--user-json")
         .arg(&user_json)
         .arg("--host-version")
@@ -285,9 +315,14 @@ async fn ensure_running(app: &AppHandle) -> Result<bool, String> {
     {
         command.creation_flags(0x0800_0000);
     }
-    let mut child = command
-        .spawn()
-        .map_err(|error| format!("无法启动插件宿主：{error}"))?;
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            let _ = tokio::fs::remove_file(scope.join("secrets.json")).await;
+            let _ = tokio::fs::remove_file(scope.join("audit-upload.json")).await;
+            return Err(format!("无法启动插件宿主：{error}"));
+        }
+    };
     let stdout = child
         .stdout
         .take()
@@ -309,10 +344,12 @@ async fn ensure_running(app: &AppHandle) -> Result<bool, String> {
             let _ = child.start_kill();
             crate::agent::process::kill_process_tree(pid).await;
             let _ = tokio::fs::remove_file(scope.join("secrets.json")).await;
+            let _ = tokio::fs::remove_file(scope.join("audit-upload.json")).await;
             return Err(error);
         }
     };
     let _ = tokio::fs::remove_file(scope.join("secrets.json")).await;
+    let _ = tokio::fs::remove_file(scope.join("audit-upload.json")).await;
     inner.child = Some(child);
     inner.port = Some(port);
     inner.token = token;
@@ -414,6 +451,38 @@ async fn prepare_secrets(scope: &Path) {
     };
     let _ = tokio::fs::create_dir_all(scope.join("plugins")).await;
     let _ = tokio::fs::write(scope.join("secrets.json"), plaintext).await;
+}
+
+fn write_audit_upload_config(
+    file: &Path,
+    server_url: &str,
+    credential: &str,
+) -> Result<(), String> {
+    let payload = json!({
+        "schemaVersion": AUDIT_CONFIG_SCHEMA_VERSION,
+        "serverUrl": server_url,
+        "credential": credential,
+    });
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).truncate(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut handle = options
+        .open(file)
+        .map_err(|error| format!("无法创建审计上传配置：{error}"))?;
+    handle
+        .write_all(payload.to_string().as_bytes())
+        .map_err(|error| format!("无法写入审计上传配置：{error}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o600))
+            .map_err(|error| format!("无法限制审计上传配置权限：{error}"))?;
+    }
+    Ok(())
 }
 
 /// 供后续设置界面写入：DPAPI 保护的凭据 JSON。

@@ -36,6 +36,39 @@
 - 需求创建时先建父任务，再用 `--parent` 建子任务；已存在父任务时只补建缺失的子任务，单次上限 30 个。
 - 本地分支列表来自宿主的 `trellis.projects.branches`（只读 `refs/heads`，15s 缓存）。
 
+## Agent 创建 API
+
+桌面插件宿主在 `plugin-agent-api.json` 暴露 `witops-core` 的短生命周期 API 地址和 Bearer token。API 复用插件现有 WitOps 登录态，不接受密码或 WitOps token：
+
+- `GET /agent/status`：插件、登录态和能力状态。
+- `GET /agent/requirement?code=R...`：读取需求并按 `storyId` 派生产品/项目、模块、迭代、优先级、处理人和排期。
+- `GET /agent/catalog/{projects,modules,users,dictionaries}`、`GET /agent/flows`：补齐字段。
+- `bugReason` 来自 `systemConfig/query` 的 `configType=0` 配置树，不使用 `bugCategory` 充当缺陷原因。
+- `POST /agent/preview`：只读预检，返回规范化 payload、字段来源、缺失字段、流程、`payloadHash` 和 `idempotencyKey`。
+- `POST /agent/create`：用户确认后创建任务或 Bug；要求 `confirm=true`、同一幂等键和 hash。
+- `GET /agent/operation?idempotencyKey=...`：查询保存、流程、核验和 Trellis 关联阶段。
+- `POST /agent/link`：重试 `task.json.meta.witops` 写回。
+
+本 API 只支持任务和 Bug，不支持创建需求；所有请求带 `requestId`，阶段日志不记录正文、附件或凭据。
+`operation.ok=true` 只表示整个创建和核验流程已完成；HTTP `202` 响应同时返回
+`ok=false`、`pending=true` 和可恢复的 `operation.stage`。
+
+## Agent Skill 分发
+
+插件内置 `agent-skill/witops-workitem`，通过宿主的 `agent-skills:write` 权限安装到
+Claude Code、Codex、OpenCode、Pi、OMP、Antigravity 和 DSH 的技能目录。安装使用
+`.witops-managed.json` 记录版本和文件哈希；用户修改过的受管文件不会被覆盖。
+
+同步时机：
+
+- 插件首次启动或重新启用；
+- 关联仓库发生变化；
+- 插件运行期间每 5 分钟；
+- skill 或插件内容变化后的下一次同步。
+
+插件停用时不修改项目文件。已有关联项目只安装到实际存在的 Agent 目录；之后新增的
+Agent 目录由周期同步补齐。
+
 ## 任务产物契约
 
 WitOps 同步下来的任务目录包含：

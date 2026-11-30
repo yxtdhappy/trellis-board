@@ -1,0 +1,8 @@
+{"file":".trellis/spec/backend/plugin-runtime.md","reason":"客户端插件宿主、能力权限、HTTP 边界和发现文件设计必须遵守插件运行时规范"}
+{"file":".trellis/spec/backend/plugin-testing.md","reason":"两个子任务涉及插件、宿主、SDK 和跨层契约，需要按 L2/L3/L4 分层验证"}
+{"file":".trellis/spec/backend/desktop-agent-runtime.md","reason":"集中审计上传必须复用桌面 Agent 设备凭据、生命周期和凭据安全边界"}
+{"file":".trellis/spec/guides/cross-layer-thinking-guide.md","reason":"API、插件宿主、任务 meta 与 Agent skill 跨层联动"}
+{"file":".trellis/tasks/11-30-witops-workitem-create/design.md","reason":"父任务集成架构、冻结契约与回滚边界"}
+{"file":"C:/Users/yuhaojie/.agents/skills/wit-witops/references/api.md","reason":"运营平台创建、流程启动、幂等恢复和核验的已验证 API 契约"}
+{"file":"C:/Users/yuhaojie/.agents/skills/wit-witops/references/receive-and-start.md","reason":"任务必须继承需求上下文并通过 storyId 关联需求详情"}
+{"file":"C:/Users/yuhaojie/.agents/skills/wit-witops/references/bug-create.md","reason":"缺陷必须关联 storyId，并遵守产品模式、六段正文和验证限制"}

@@ -84,6 +84,9 @@
 - 清理：停止后没有残留子进程、临时文件、定时器或监听器。
 - 脱敏：日志、审计、`/api/plugins` 响应不回显 token、密码、Cookie。
 - 边界映射：状态、优先级、环境、负责人等字段的未知值有明确回退，不静默丢数据。
+- Agent skill：至少覆盖 7 个产品 Agent 的根映射、共享根去重、版本更新、用户修改冲突、路径越界、符号链接拒绝和真实插件启动同步。
+- WitOps Agent 审计：至少覆盖设备/用户鉴权、上传频率限制、requestId 幂等、请求正文/凭据不落库、管理员按 requestId 查询、离线队列补传、429 退避、队列写盘失败隔离、队列上限和仅清理 30 天前 `witops_agent_api_call`。
+- Team runtime 生命周期：`stop()` 必须先排空 HTTP handler、taskSpaceIndex queue/inflight 投影和 archive tick/active run，再 `db.close()`；至少有一个停止时仍有后台投影的确定性回归，防止停止后异步访问已关闭数据库。
 
 ## 测试设计规则
 

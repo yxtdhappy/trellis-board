@@ -1,0 +1,6 @@
+{"file":".trellis/tasks/11-30-witops-workitem-create/prd.md","reason":"核对父任务目标、子任务映射和最终集成验收"}
+{"file":".trellis/tasks/11-30-witops-workitem-create/design.md","reason":"核对跨子任务契约、兼容、回滚与风险"}
+{"file":".trellis/spec/backend/plugin-testing.md","reason":"确认父子任务均有真实入口、失败恢复、隔离和脱敏证据"}
+{"file":".trellis/spec/guides/cross-layer-thinking-guide.md","reason":"检查 Agent/API/插件/任务文件链路没有跨层遗漏"}
+{"file":"C:/Users/yuhaojie/.agents/skills/wit-witops/references/receive-and-start.md","reason":"核对任务 storyId、需求派生字段和 Trellis 交接规则"}
+{"file":"C:/Users/yuhaojie/.agents/skills/wit-witops/references/bug-create.md","reason":"核对缺陷 storyId、产品模式限制、正文模板和核验"}

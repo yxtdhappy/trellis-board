@@ -7,6 +7,8 @@ import { createSession, resolveAuthMode } from './auth.js'
 import { createTeamSession } from './team-auth.js'
 import { createLinkIndex } from './links.js'
 import { createDispatch } from './dispatch.js'
+import { createAgentWorkitemApi } from './create-workitems.js'
+import { createAgentSkillSync } from './agent-skill-sync.js'
 import { resolveRequirement } from './mapper.js'
 import {
   buildTaskFilters,
@@ -80,7 +82,7 @@ function normalizeConfig(raw = {}) {
 
 export default createPlugin({
   name: 'witops-core',
-  version: '2.0.0',
+  version: '2.2.0',
   apiVersion: 1,
   permissions: [
     'capabilities:provide',
@@ -96,6 +98,7 @@ export default createPlugin({
     'secrets:read',
     'secrets:write',
     'capabilities:call',
+    'agent-skills:write',
   ],
 
   async onStart(ctx, rawConfig) {
@@ -843,6 +846,39 @@ export default createPlugin({
       return { status, headers: { 'content-type': type }, body }
     }
 
+    const agentApi = createAgentWorkitemApi({
+      ctx,
+      config,
+      client,
+      session,
+      itemLink,
+    })
+    const agentSkillSync = createAgentSkillSync({
+      ctx,
+      skillDir: path.join(BASE_DIR, 'agent-skill', 'witops-workitem'),
+      logger: ctx.log,
+    })
+
+    async function agentStatus(request) {
+      const result = await agentApi.status(request)
+      if (!result?.body || typeof result.body !== 'object') return result
+      let projects = []
+      try {
+        projects = (await ctx.capabilities.call('trellis.projects', 'list'))?.projects ?? []
+      } catch {
+        // 项目列表只用于 CLI 推导 Trellis taskKey，失败不阻塞登录检查。
+      }
+      return {
+        ...result,
+        body: {
+          ...result.body,
+          defaultRepositoryId: config.repositoryId || projects[0]?.repositoryId || null,
+          projects,
+          agentSkills: agentSkillSync.status(),
+        },
+      }
+    }
+
     /** 平台 ID 多数是数字串，但项目白名单偶尔给字符串 id，统一按“能转就转”处理。 */
     function numericId(value) {
       const raw = text(value)
@@ -1496,8 +1532,25 @@ export default createPlugin({
           poll: config.poll,
           imported: imported.length,
         },
+        agentSkills: agentSkillSync.status(),
       })
     })
+
+    // 本机编码 Agent 的稳定 HTTP 契约。路由使用精确路径，动态参数走 query，
+    // 这样插件 SDK 的 exact-route 匹配在桌面宿主和各 Agent CLI 上行为一致。
+    ctx.http.route('GET', '/agent/status', agentStatus)
+    ctx.http.route('GET', '/agent/requirement', agentApi.requirement)
+    ctx.http.route('GET', '/agent/catalog/projects', agentApi.catalogProjects)
+    ctx.http.route('GET', '/agent/catalog/modules', agentApi.catalogModules)
+    ctx.http.route('GET', '/agent/catalog/users', agentApi.catalogUsers)
+    ctx.http.route('GET', '/agent/catalog/dictionaries', agentApi.catalogDictionaries)
+    ctx.http.route('GET', '/agent/flows', agentApi.catalogFlows)
+    ctx.http.route('POST', '/agent/preview', agentApi.preview)
+    ctx.http.route('POST', '/agent/create', agentApi.create)
+    ctx.http.route('GET', '/agent/operation', agentApi.operation)
+    ctx.http.route('POST', '/agent/link', agentApi.link)
+    await agentSkillSync.reconcile('startup').catch(() => {})
+    agentSkillSync.start({ reconcileOnStart: false })
 
     if (config.poll?.enabled) {
       const intervalMs = asPositiveInt(config.poll.intervalMs, 1_800_000)
@@ -1517,6 +1570,7 @@ export default createPlugin({
       authMode: session.mode,
       repositoryId: config.repositoryId || null,
       poll: config.poll?.enabled ?? false,
+      agentSkills: agentSkillSync.status(),
     })
   },
 })

@@ -133,5 +133,8 @@ export function createTeamSession({ ctx, client }) {
     async hasStoredPassword() {
       return false
     },
+    async hasStoredSession() {
+      return false
+    },
   }
 }

@@ -31,6 +31,8 @@ const DEFAULT_TIMEOUTS = {
   'task/create': 120_000,
   'task/assign': 30_000,
   'task/setStage': 10_000,
+  'task/updateMeta': 10_000,
+  'agent-skills/reconcile': 30_000,
   'event/emit': 5_000,
   'event/publish': 5_000,
   'store/get': 5_000,
@@ -255,8 +257,12 @@ export function startPluginRuntime(
       assign: (params) => call('task/assign', params),
       setStage: (params) => call('task/setStage', params),
       setPlan: (params) => call('task/setPlan', params),
+      updateMeta: (params) => call('task/updateMeta', params),
       get: (params) => call('task/get', params),
       list: (params = {}) => call('task/list', params),
+    },
+    agentSkills: {
+      reconcile: (params) => call('agent-skills/reconcile', params),
     },
     capabilities: {
       register: registerCapability,
