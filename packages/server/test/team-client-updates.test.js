@@ -308,7 +308,7 @@ test('system admin configures remote update source with hot-reload proxy and enf
     runtime.db
       .prepare("UPDATE user_account SET must_change_password = 0 WHERE username = 'sysadmin'")
       .run()
-    createUser(runtime.db, {
+    await createUser(runtime.db, {
       username: 'member1',
       displayName: 'Member One',
       password: 'Password!123',
