@@ -3,9 +3,9 @@ mode: inline-self-check
 agent: main-session
 session: antigravity-3f5fa96f
 commit: ""
-base: 56ddbb5391e44485f5b39a2d0090ab892b03f61e
+base: 8c24c76da02b71dd161c1354639a6b5b87cae937
 scope: packages/server,packages/web,packages/desktop,scripts,.github,docs,.env.example
-diff: sha256:b7e787875ac23f724a71d5c1e0fd8e541c80f257f5272d48b731be739106fc4c
+diff: sha256:64e03e0254c656601a5ee13d150b19824ef7cf323aaafe198bc5924ad36e5f97
 ---
 # 质量检查报告
 

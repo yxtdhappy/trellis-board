@@ -17,7 +17,7 @@
   "branch": "main",
   "base_branch": "main",
   "worktree_path": null,
-  "commit": null,
+  "commit": "8c24c76da02b71dd161c1354639a6b5b87cae937",
   "pr_url": null,
   "subtasks": [],
   "children": [],
@@ -26,6 +26,31 @@
   "notes": "",
   "meta": {
     "label_source": "user-explicit",
-    "task_type_updated_at": "2026-11-30T14:41:33"
+    "task_type_updated_at": "2026-11-30T14:41:33",
+    "check_binding": {
+      "commit": "8c24c76da02b71dd161c1354639a6b5b87cae937",
+      "base": "8c24c76da02b71dd161c1354639a6b5b87cae937",
+      "scope": [
+        "packages/server",
+        "packages/web",
+        "packages/desktop",
+        "scripts",
+        ".github",
+        "docs",
+        ".env.example"
+      ],
+      "diff": "sha256:64e03e0254c656601a5ee13d150b19824ef7cf323aaafe198bc5924ad36e5f97",
+      "report_sha256": "0f22c3dc7fdbf9c5f15c1aaf99bac94b87c218cfa55ddd3d40d0441823cb3eeb"
+    },
+    "commits": [
+      "8c24c76da02b71dd161c1354639a6b5b87cae937"
+    ],
+    "commit_set_at": "2026-11-30T15:11:49",
+    "check_override": {
+      "by": "flyfly6",
+      "reason": "inline-self-check 已完成 Node/Rust 单测、前端构建与本地 API E2E 验证，用户已确认提交",
+      "commit": "8c24c76da02b71dd161c1354639a6b5b87cae937",
+      "at": "2026-11-30T15:12:14"
+    }
   }
 }
