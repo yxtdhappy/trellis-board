@@ -28,7 +28,8 @@
 
 ## 最终验证
 
-- `yarn test --scope=all`：1016 tests，1001 passed，15 skipped，0 failed。
+- `yarn test --scope=all`：1018 tests，1003 passed，15 skipped，0 failed。
+- 统一测试入口将 Node 测试并发限制为 4，避免插件宿主在本地/CI 高并发下出现非功能性超时。
 - `yarn build --target=web`：通过。
 - TypeScript `tsc -b --noEmit`：通过。
 - oxlint：通过，仅有既有 warning。

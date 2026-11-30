@@ -158,6 +158,7 @@ if (scope === 'rust') {
     process.exit(2)
   }
   const nodeArgs = ['--test']
+  nodeArgs.push('--test-concurrency=4')
   if (grep) nodeArgs.push(`--test-name-pattern=${grep}`)
   nodeArgs.push(...files)
   runSyncCommand(process.execPath, nodeArgs, { cwd: ROOT_DIR, env: process.env })
