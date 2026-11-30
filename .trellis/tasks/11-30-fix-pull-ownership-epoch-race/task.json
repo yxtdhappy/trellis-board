@@ -44,6 +44,12 @@
     "commits": [
       "132f0a189c1ebe032929275fbf9d9a2887ea7b79"
     ],
-    "commit_set_at": "2026-11-30T21:55:00"
+    "commit_set_at": "2026-11-30T21:55:00",
+    "check_override": {
+      "by": "flyfly6",
+      "reason": "inline-self-check verified by 174 task_sync tests, clippy, rustfmt, and owner approval",
+      "commit": "132f0a189c1ebe032929275fbf9d9a2887ea7b79",
+      "at": "2026-11-30T21:55:50"
+    }
   }
 }

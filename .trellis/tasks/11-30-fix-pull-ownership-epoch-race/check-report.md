@@ -5,7 +5,7 @@ session: 9c4c7c76-c622-4c24-9eef-5af813ae6d99
 commit: ""
 base: a3d88948cd50638f6dda6f3024cd613354c3b80f
 scope: packages/desktop/src-tauri/src/agent/task_sync.rs,packages/desktop/src-tauri/src/agent/task_sync/ownership.rs,packages/desktop/src-tauri/src/agent/task_sync/pull.rs,packages/desktop/src-tauri/src/agent/task_sync/watch.rs,packages/desktop/src-tauri/src/agent/task_sync/tests/ownership_projection.rs,.trellis/spec/backend/desktop-agent-runtime.md
-diff: sha256:28778cdf179e1ba5bed37d3c696f0715ce8fc2124777ce170727904da4b825f0
+diff: sha256:e9c250c32ec6031394070f449775ed827ba773acd1a4ce4ec7a5e04767c3137f
 ---
 # Check Report: 11-30-fix-pull-ownership-epoch-race
 
