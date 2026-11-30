@@ -17,7 +17,7 @@
   "branch": "main",
   "base_branch": "team-board",
   "worktree_path": null,
-  "commit": "4f9858a8a79cc9d577fee1c7aafc2515edc7fc68",
+  "commit": "9bbd3330c7977189fb387ec6e47fedb0e799afbb",
   "pr_url": null,
   "subtasks": [],
   "children": [],
@@ -29,11 +29,12 @@
     "task_type_updated_at": "2026-11-30T11:23:12",
     "commits": [
       "673ad3c664a2467efd1eb77844fc1cb602cc4ca0",
-      "4f9858a8a79cc9d577fee1c7aafc2515edc7fc68"
+      "4f9858a8a79cc9d577fee1c7aafc2515edc7fc68",
+      "9bbd3330c7977189fb387ec6e47fedb0e799afbb"
     ],
-    "commit_set_at": "2026-11-30T17:03:35",
+    "commit_set_at": "2026-11-30T17:17:10",
     "check_binding": {
-      "commit": "4f9858a8a79cc9d577fee1c7aafc2515edc7fc68",
+      "commit": "9bbd3330c7977189fb387ec6e47fedb0e799afbb",
       "base": "d2b45ade8869f6958204b64fa820f72d689aec07",
       "scope": [
         ".trellis/spec",
