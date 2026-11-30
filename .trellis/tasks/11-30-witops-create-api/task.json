@@ -1,0 +1,31 @@
+{
+  "id": "witops-create-api",
+  "name": "witops-create-api",
+  "title": "witops-core 本机工作项创建 API",
+  "description": "在客户端 witops-core 中新增需求、任务、缺陷预检与创建 API、幂等状态机和 Trellis 关联写回。",
+  "status": "in_progress",
+  "dev_type": null,
+  "task_type": "complex",
+  "work_type": "backend",
+  "scope": null,
+  "package": "server",
+  "priority": "P2",
+  "creator": "yhj",
+  "assignee": "yhj",
+  "createdAt": "2026-11-30",
+  "completedAt": null,
+  "branch": "main",
+  "base_branch": "team-board",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": "11-30-witops-workitem-create",
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "label_source": "user-explicit",
+    "task_type_updated_at": "2026-11-30T11:05:50"
+  }
+}

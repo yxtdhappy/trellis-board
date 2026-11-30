@@ -1,0 +1,4 @@
+{"actor": "yhj", "at": "2026-11-30T03:05:50+00:00", "event": "task_type_set", "from": "planning", "from_value": null, "schemaVersion": 1, "task_type": "complex", "to": "planning"}
+{"actor": "yhj", "at": "2026-11-30T06:02:28+00:00", "event": "status_transition", "from": "planning", "reason": "task.py start", "schemaVersion": 1, "to": "in_progress"}
+{"actor": null, "at": "2026-11-30T06:02:28+00:00", "event": "state_persist_degraded", "from": "in_progress", "reason": "用户未授权 Git 提交，禁止创建任务启动 bookkeeping commit", "schemaVersion": 1, "to": "in_progress"}
+{"actor": null, "at": "2026-11-30T07:24:50+00:00", "event": "state_committed", "from": "in_progress", "reason": "task.py start --commit-state", "schemaVersion": 1, "to": "in_progress"}
