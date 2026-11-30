@@ -1,0 +1,31 @@
+{
+  "id": "client-updates-source-unification",
+  "name": "client-updates-source-unification",
+  "title": "服务端统一托管客户端更新源并移除构建期更新地址",
+  "description": "移除客户端构建期 TRELLIS_UPDATE_SERVER 配置，客户端统一通过所连 Team 服务端 /client-updates 检查与下载更新；服务端支持本地目录与在线更新源（如 MinIO OSS）双模式配置。",
+  "status": "in_progress",
+  "dev_type": null,
+  "task_type": "complex",
+  "work_type": "fullstack",
+  "scope": null,
+  "package": "server",
+  "priority": "P2",
+  "creator": "flyfly6",
+  "assignee": "flyfly6",
+  "createdAt": "2026-11-30",
+  "completedAt": null,
+  "branch": "main",
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "label_source": "user-explicit",
+    "task_type_updated_at": "2026-11-30T14:41:33"
+  }
+}
