@@ -17,7 +17,7 @@
   "branch": "main",
   "base_branch": "main",
   "worktree_path": null,
-  "commit": null,
+  "commit": "400fb86bfc6f13e8423b43e7fd2d167698ad22ac",
   "pr_url": null,
   "subtasks": [],
   "children": [],
@@ -26,6 +26,24 @@
   "notes": "",
   "meta": {
     "label_source": "user-explicit",
-    "task_type_updated_at": "2026-11-30T17:13:57"
+    "task_type_updated_at": "2026-11-30T17:13:57",
+    "check_binding": {
+      "commit": "400fb86bfc6f13e8423b43e7fd2d167698ad22ac",
+      "base": "d2b45ade8869f6958204b64fa820f72d689aec07",
+      "scope": [
+        "packages/desktop/src-tauri/Cargo.toml",
+        "packages/desktop/src-tauri/src/agent_service.rs",
+        "packages/desktop/src-tauri/src/agent_service/tests.rs",
+        "packages/desktop/src-tauri/src/main.rs",
+        "packages/desktop/src-tauri/src/windows_toast.rs",
+        ".trellis/spec/desktop/tauri-commands/index.md"
+      ],
+      "diff": "sha256:fd68a541dfaf453f710b5df2acf13cf9fdeb3398bfa1001bf5564203c93506d7",
+      "report_sha256": "fdc5205fc6991cb9a5247cd1b3185f9c0d602600c0472469736d07e526b88db3"
+    },
+    "commits": [
+      "400fb86bfc6f13e8423b43e7fd2d167698ad22ac"
+    ],
+    "commit_set_at": "2026-11-30T17:29:04"
   }
 }
