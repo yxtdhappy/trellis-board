@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 use crate::agent::protocol::{code, AgentError, AgentResult};
 
 use super::{
-    classify_fetch_failure, classify_merge_failure, failure_with_code, git_failure, parse_status,
-    parse_diff_tree_paths, require_success, run_git, GitOperation, GitParams, GitStatusEntry,
-    LOCAL_TIMEOUT, NETWORK_TIMEOUT,
+    classify_fetch_failure, classify_merge_failure, failure_with_code, git_failure,
+    parse_diff_tree_paths, parse_status, require_success, run_git, GitOperation, GitParams,
+    GitStatusEntry, LOCAL_TIMEOUT, NETWORK_TIMEOUT,
 };
 
 /// hooks 目录必须是真实空目录，避免仓库自带 hook 干扰（对照 JS ensureHooksDirectory）。
@@ -377,7 +377,7 @@ pub async fn is_tracked(repo_path: &Path, hooks_dir: &Path, path: &str) -> Agent
     }
 }
 
-/// `git diff --cached --name-only -z`：当前索引相对 HEAD 的全部暂存路径。
+/// `git diff --cached --no-renames --name-only -z`：当前索引相对 HEAD 的全部暂存路径。
 pub async fn staged_paths(repo_path: &Path, hooks_dir: &Path) -> AgentResult<Vec<String>> {
     ensure_hooks_dir(hooks_dir).await?;
     let params = GitParams::default();

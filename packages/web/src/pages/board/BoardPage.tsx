@@ -54,6 +54,7 @@ import { taskInstanceKey } from '@/lib/task-view-key.js'
 import { isWorkType, type WorkType } from '@trellis-board/shared/work-types.js'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { invoke as transportInvoke } from '@/desktop/tauri'
+import { normalizeBranchInspection } from '@/lib/branch-rebind.js'
 
 function normalizeViews(value: unknown): { id: string; name: string }[] {
   if (!Array.isArray(value)) return []
@@ -276,6 +277,40 @@ export function BoardPage() {
           !isBranchAssociationPaused(association),
       ),
     )?.id || ''
+  const resolveCreateTaskCurrentBranch = useCallback(
+    async (projectId: string, preferredTaskSpaceId: string) => {
+      const invoke = desktopInvoke
+      if (!invoke) return null
+      const associations = localAssociations.filter(
+        (association) =>
+          association.projectId === projectId &&
+          association.status === 'approved' &&
+          !association.detachPending,
+      )
+      if (associations.length === 0) return null
+      const preferred = associations.find(
+        (association) => association.taskSpaceId === preferredTaskSpaceId,
+      )
+      const candidates = preferred ? [preferred] : associations
+      const branches = new Set<string>()
+      await Promise.all(
+        candidates.map(async (association) => {
+          try {
+            const value = await invoke('inspect_associated_project_branches', {
+              taskSpaceId: association.taskSpaceId,
+            })
+            const currentBranch = normalizeBranchInspection(value).currentBranch
+            if (currentBranch) branches.add(currentBranch)
+          } catch {
+            /* 单个关联探测失败时继续尝试同项目其他关联 */
+          }
+        }),
+      )
+      const [branch] = branches
+      return branches.size === 1 && branch ? branch : null
+    },
+    [desktopInvoke, localAssociations],
+  )
 
   useEffect(() => {
     setSelected(null)
@@ -587,6 +622,7 @@ export function BoardPage() {
         defaultTaskSpaceId={filters.taskSpaceId === 'all' ? '' : filters.taskSpaceId}
         localTaskSpaceId={localTaskSpaceId}
         defaultWorkType={defaultCreateWorkType}
+        resolveCurrentBranch={resolveCreateTaskCurrentBranch}
         onCreate={actions.createTask}
       />
       <AssignmentsDialog

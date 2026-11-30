@@ -176,6 +176,8 @@
   （`%LOCALAPPDATA%\Programs\Python\Python*`、`%ProgramFiles%\Python*`、`%SystemDrive%\Python*`）→
   `py -3`（用 `py -3 -c "import sys; print(sys.executable)"` 解析出真实解释器）。
   0 字节文件（Windows App Execution Alias）不得作为可执行文件；flag 版本过低时必须继续探测其它候选。
+  flag 文件可用但实际执行失败（版本探测返回空）时，清空 flag 后继续探测；只有版本过低才保留
+  旧 flag 用于 `found_version` 文案。
   探测成功后写回 flag，Agent 只认 flag；客户端私有前缀解析成功时同样写回 `trellis_runtime`。
 - 手动兜底 `runtime_set_node_path`：接受 `node.exe` 或它所在目录（去首尾引号，不展开 `~`/环境变量），
   必须存在、可执行且 ≥ 18.17.0，成功写 `node_runtime`（`source: "manual"`），失败返回
@@ -200,8 +202,19 @@
   `python:install` 靠 5 秒心跳续期进度。
 - 初始化项目必须使用环境门确定的 `node.exe` 与 `cli.js`，不得回退到任意系统 `node`。
 - 运行期只有 `task.py create` 与 `task.py set-branch`（含同步时的分支推断/冲突决策）需要 Python；
-  候选顺序是 `TRELLIS_PYTHON` → `client.json` 的 `python_runtime.path` → `python` → `py -3`，
-  只有 spawn 失败才继续下一个候选。
+  Rust 候选顺序是 `TRELLIS_PYTHON` → `client.json` 的 `python_runtime.path`（必须是大于 0 字节的
+  普通文件）→ `python` → `python3` → `py -3`，只有 spawn 失败才继续下一个候选。
+- 插件宿主 `plugin_host::ensure_running` 在父进程未设置 `TRELLIS_PYTHON` 时，把
+  `client.json` 的 `python_runtime.path` 注入宿主环境；父进程显式值优先。宿主 Node 侧
+  `packages/server/python.js` 的候选顺序是 `TRELLIS_PYTHON` → PATH 里的绝对路径（Windows 只认
+  `python.exe` / `python3.exe`）→ Windows 常见安装目录 → `py -3` 反解 → 裸 `python3` / `python`。
+  `py -3` 与裸名字仅当前面都没解析出可用文件时才加入，避免每次解析都同步拉起 `py.exe`；
+  PATH 与安装目录候选项必须是大于 0 字节的可执行文件；
+  `TRELLIS_PYTHON` 允许是名字，`ENOENT` / `EACCES` / `EPERM` / `EFTYPE` 时继续下一个候选；全部失败抛
+  `PYTHON_UNAVAILABLE = 1011`。
+- Board 面板收到 `code = 1011` 时提示「本地 Python 运行环境不可用 / 检查运行环境」，
+  调用 `runtime_open_gate` 回到本地环境门；该命令只做导航，不清会话、不清保存密码，且只对
+  `board-local-association` capability 开放。
 
 ## 4. 文件与路径安全
 
@@ -267,13 +280,16 @@
   所选平台缺失的模板路径（不探测 Python，失败静默降级）；补齐并重试成功后，`hash` 只把「快照缺失、
   现已存在且 UTF-8 内容与模板一致」的路径并入 `.template-hashes.json`，初始化前已存在的用户文件不得登记。
   哈希补偿在 `finish_init()` 之前执行，失败不影响已成功的初始化结果。
-- `.template-hashes.json` 只描述本机磁盘状态，不得随仓库共享：完整 init 与 Agent-only 完成后都要在项目根
-  `.gitignore` 追加 `/.trellis/.template-hashes.json`（独立小节，等价规则去重、幂等）；首次确认推送在
-  `commit_and_push_initial` 里先补规则，再对已跟踪的该文件执行 `git rm --cached`（保留工作区、只影响索引），
-  脱管失败即中止提交。索引里已有其它暂存改动时退回 pathspec 提交并跳过脱管，避免把用户改动卷进初始化提交。
-  项目根 `.gitignore` 若已忽略共享初始化路径，必须先追加受控反忽略小节（`.trellis`、`.agents` 的目录与子树，
-  `.gitignore`、`AGENTS.md`、`.gitattributes` 文件），再把本机模板基线规则重新追加到末尾；只移动带固定标题的
-  受控小节，保留用户其它规则和手写等价规则，不得改用 `git add -f`。
+- `.agents/` 与 `.template-hashes.json` 只描述本机状态，不得随仓库共享：完整 init 与 Agent-only 完成后都要在
+  项目根 `.gitignore` 的共享反忽略小节之后追加受控本机状态小节，包含 `/.agents/` 与
+  `/.trellis/.template-hashes.json`（等价规则去重、幂等）。首次确认推送在 `commit_and_push_initial` 里先补规则；
+  已跟踪的 `.agents/` 必须通过 `git rm -r --cached` 递归移出索引并保留工作区文件，删除记录必须进入同一次
+  `初始化trellis` 提交。索引中存在初始化路径以外的暂存改动时，必须在改索引前中止并提示；索引预检对
+  全部暂存路径 fail closed，初始化一律使用索引提交。已跟踪的模板基线同样从索引移除。
+  项目根 `.gitignore` 若已忽略共享初始化路径，必须先追加受控反忽略小节（`.trellis` 的目录与子树，
+  `.gitignore`、`AGENTS.md`、`.gitattributes` 文件），再追加本机状态小节；只移动带固定标题的受控小节，
+  清理旧版本生成的 `.agents` 反忽略规则，不删除用户其它共享反忽略规则；本机状态规则按等价去重后统一
+  追加到末节。不得改用 `git add -f`。
   不得改写 `.trellis/.gitignore`——它会被 `trellis update` 整份重写。
 
 ## 7. 本地前端（环境门、登录页）与看板内同步确认弹窗

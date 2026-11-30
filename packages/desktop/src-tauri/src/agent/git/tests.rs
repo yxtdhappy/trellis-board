@@ -90,6 +90,42 @@ fn builds_write_operation_arguments() {
         ".gitignore".to_string(),
     ]));
 
+    let agents_path = vec![".agents".to_string()];
+    let untrack = git_args(
+        GitOperation::RmCached,
+        &repo,
+        &hooks,
+        &GitParams {
+            paths: &agents_path,
+            ..Default::default()
+        },
+    )
+    .expect("untrack args");
+    assert!(untrack.ends_with(&[
+        "rm".to_string(),
+        "-r".to_string(),
+        "--cached".to_string(),
+        "--quiet".to_string(),
+        "--".to_string(),
+        ".agents".to_string(),
+    ]));
+
+    let names = git_args(
+        GitOperation::DiffCachedNames,
+        &repo,
+        &hooks,
+        &GitParams::default(),
+    )
+    .expect("staged names args");
+    assert!(names.ends_with(&[
+        "diff".to_string(),
+        "--cached".to_string(),
+        "--no-renames".to_string(),
+        "--name-only".to_string(),
+        "-z".to_string(),
+        "--".to_string(),
+    ]));
+
     let diff = git_args(
         GitOperation::DiffCachedQuiet,
         &repo,
@@ -111,12 +147,11 @@ fn builds_write_operation_arguments() {
     ]));
 
     let commit = git_args(
-        GitOperation::CommitPaths,
+        GitOperation::CommitIndex,
         &repo,
         &hooks,
         &GitParams {
             message: Some("初始化trellis"),
-            paths: &paths,
             ..Default::default()
         },
     )
@@ -125,9 +160,6 @@ fn builds_write_operation_arguments() {
         "commit".to_string(),
         "-m".to_string(),
         "初始化trellis".to_string(),
-        "--".to_string(),
-        ".trellis".to_string(),
-        ".gitignore".to_string(),
     ]));
 
     let push = git_args(
@@ -154,7 +186,6 @@ fn rejects_write_operations_without_paths_message_or_valid_branch() {
         GitOperation::LsFiles,
         GitOperation::RmCached,
         GitOperation::DiffCachedQuiet,
-        GitOperation::CommitPaths,
     ] {
         let error = git_args(
             operation,
@@ -171,7 +202,7 @@ fn rejects_write_operations_without_paths_message_or_valid_branch() {
 
     let paths = vec![".trellis".to_string()];
     let error = git_args(
-        GitOperation::CommitPaths,
+        GitOperation::CommitIndex,
         Path::new("repo"),
         Path::new("hooks"),
         &GitParams {
@@ -340,7 +371,7 @@ fn run_git_in(cwd: &Path, args: &[&str]) -> String {
 }
 
 #[tokio::test]
-async fn maps_diff_cached_exit_codes_and_commits_only_fixed_paths() {
+async fn maps_diff_cached_exit_codes_and_commits_the_index() {
     let repo = git_test_repo("write-ops");
     let hooks = repo.join("hooks");
     std::fs::create_dir_all(&hooks).expect("create hooks");
@@ -349,14 +380,13 @@ async fn maps_diff_cached_exit_codes_and_commits_only_fixed_paths() {
     std::fs::create_dir_all(repo.join(".trellis")).expect("create trellis");
     std::fs::write(repo.join(".trellis").join("init.md"), "trellis").expect("write trellis");
     std::fs::write(repo.join("other.txt"), "other").expect("write other");
-    run_git_in(&repo, &["add", "other.txt"]);
 
     let paths = vec![".trellis".to_string()];
     add_paths(&repo, &hooks, &paths).await.expect("add paths");
     assert!(has_staged_changes(&repo, &hooks, &paths)
         .await
         .expect("staged"));
-    commit_paths(&repo, &hooks, "初始化trellis", &paths)
+    commit_index(&repo, &hooks, "初始化trellis")
         .await
         .expect("commit");
     assert!(!has_staged_changes(&repo, &hooks, &paths)
@@ -366,8 +396,7 @@ async fn maps_diff_cached_exit_codes_and_commits_only_fixed_paths() {
     let show = run_git_in(&repo, &["show", "--name-only", "--format="]);
     assert!(show.lines().any(|line| line.trim() == ".trellis/init.md"));
     assert!(!show.lines().any(|line| line.trim() == "other.txt"));
-    let staged = run_git_in(&repo, &["diff", "--cached", "--name-only"]);
-    assert!(staged.lines().any(|line| line.trim() == "other.txt"));
+    assert!(repo.join("other.txt").exists());
 
     let not_a_repo =
         std::env::temp_dir().join(format!("trellis-git-non-repo-{}", uuid::Uuid::new_v4()));
@@ -385,8 +414,13 @@ async fn maps_diff_cached_exit_codes_and_commits_only_fixed_paths() {
 fn builds_branch_list_arguments() {
     let repo = std::env::temp_dir().join("trellis-git-branch-list-repo");
     let hooks = std::env::temp_dir().join("trellis-git-branch-list-hooks");
-    let args =
-        git_args(GitOperation::BranchList, &repo, &hooks, &GitParams::default()).expect("args");
+    let args = git_args(
+        GitOperation::BranchList,
+        &repo,
+        &hooks,
+        &GitParams::default(),
+    )
+    .expect("args");
     assert_eq!(GitOperation::BranchList.as_str(), "branch-list");
     assert!(args.ends_with(&[
         "for-each-ref".to_string(),

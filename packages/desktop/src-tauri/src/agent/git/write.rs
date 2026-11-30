@@ -27,7 +27,7 @@ pub async fn add_paths(repo_path: &Path, hooks_dir: &Path, paths: &[String]) -> 
     Err(git_failure("无法暂存 Trellis 初始化文件", &output))
 }
 
-/// `git rm --cached --quiet -- <path>`：只从索引移除，工作区文件保留。
+/// `git rm -r --cached --quiet -- <path>`：只从索引移除，工作区文件保留。
 pub async fn untrack_path(repo_path: &Path, hooks_dir: &Path, path: &str) -> AgentResult<()> {
     let paths = [path.to_string()];
     let output = run_write(
@@ -47,10 +47,10 @@ pub async fn untrack_path(repo_path: &Path, hooks_dir: &Path, path: &str) -> Age
     if detail.contains("has staged content different") || detail.contains("is not tracked") {
         return Err(AgentError::new(
             code::GIT_FAILED,
-            format!("无法把 {path} 从 Git 索引移除：该文件存在未提交的暂存改动，请先处理后再重试"),
+            format!("无法把 {path} 从 Git 索引移除：该路径存在未提交的暂存改动，请先处理后再重试"),
         ));
     }
-    Err(git_failure("无法把模板基线文件从 Git 索引移除", &output))
+    Err(git_failure("无法把本机文件从 Git 索引移除", &output))
 }
 
 /// `git diff --cached --quiet -- <paths>`：0 表示无暂存差异，1 表示存在差异。
@@ -84,33 +84,6 @@ pub async fn commit_index(repo_path: &Path, hooks_dir: &Path, message: &str) -> 
         hooks_dir,
         &GitParams {
             message: Some(message),
-            ..Default::default()
-        },
-    )
-    .await?;
-    if output.exit_code == 0 {
-        return Ok(());
-    }
-    Err(classify_commit_failure(&format!(
-        "{}\n{}",
-        output.stderr, output.stdout
-    )))
-}
-
-/// `git commit -m <message> -- <paths>`：pathspec 形式只提交固定路径，不卷入其他已暂存改动。
-pub async fn commit_paths(
-    repo_path: &Path,
-    hooks_dir: &Path,
-    message: &str,
-    paths: &[String],
-) -> AgentResult<()> {
-    let output = run_write(
-        GitOperation::CommitPaths,
-        repo_path,
-        hooks_dir,
-        &GitParams {
-            message: Some(message),
-            paths,
             ..Default::default()
         },
     )

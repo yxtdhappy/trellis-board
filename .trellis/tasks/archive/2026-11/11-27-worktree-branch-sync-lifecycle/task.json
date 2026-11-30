@@ -1,0 +1,52 @@
+{
+  "id": "worktree-branch-sync-lifecycle",
+  "name": "worktree-branch-sync-lifecycle",
+  "title": "Worktree 分支标识与服务端差异化归档同步",
+  "description": "客户端接入 worktree 分支时向服务端标记分支类型，服务端区分 worktree 分支与普通分支并适配归档同步与控制面状态收敛",
+  "status": "completed",
+  "dev_type": null,
+  "task_type": "complex",
+  "work_type": "fullstack",
+  "scope": null,
+  "package": "server",
+  "priority": "P2",
+  "creator": "flyfly6",
+  "assignee": "flyfly6",
+  "createdAt": "2026-11-27",
+  "completedAt": "2026-11-27",
+  "branch": "main",
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": "13dae1f08bdc096c7ea7ec307dd1561d7ebbe6a8",
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "label_source": "user-explicit",
+    "task_type_updated_at": "2026-11-27T16:07:04",
+    "check_override": {
+      "by": "flyfly6",
+      "reason": "inline-self-check with full L1 tests and L2+L3 real-device E2E verified and approved by owner",
+      "commit": "13dae1f08bdc096c7ea7ec307dd1561d7ebbe6a8",
+      "at": "2026-11-27T19:11:15"
+    },
+    "check_binding": {
+      "commit": "13dae1f08bdc096c7ea7ec307dd1561d7ebbe6a8",
+      "base": "95c29a204ec2a84bf17da64be2400acab370e9c6",
+      "scope": [
+        "packages/server",
+        "packages/desktop/src-tauri",
+        "packages/web"
+      ],
+      "diff": "sha256:c51416f737acfb0e89e67d235e5a2022a402800fe30659033ef331f8fe8cc713",
+      "report_sha256": "94fd584c08256e53e787c9c48dfb86b6ec489a52299573e9e7b3b0b261b479ce"
+    },
+    "commits": [
+      "13dae1f08bdc096c7ea7ec307dd1561d7ebbe6a8"
+    ],
+    "commit_set_at": "2026-11-27T19:12:10"
+  }
+}

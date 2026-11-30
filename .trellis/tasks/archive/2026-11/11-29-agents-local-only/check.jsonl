@@ -1,0 +1,3 @@
+{"file":".trellis/spec/desktop/tauri-commands/index.md","reason":"用于核对初始化提交路径、忽略规则、Git 安全边界、文案和测试要求是否保持一致。"}
+{"file":".trellis/spec/backend/desktop-agent-runtime.md","reason":"用于核对新项目与存量项目脱管时的本机状态安全、幂等和失败处理。"}
+{"file":".trellis/spec/guides/cross-layer-thinking-guide.md","reason":"用于检查 Rust、Web、README、规范与测试之间的跨层契约是否完整同步。"}

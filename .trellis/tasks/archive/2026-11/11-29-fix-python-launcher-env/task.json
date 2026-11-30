@@ -1,0 +1,43 @@
+{
+  "id": "fix-python-launcher-env",
+  "name": "fix-python-launcher-env",
+  "title": "修复 Python 启动器解析未透传环境",
+  "description": "让 resolvePyLauncher 使用注入 env，恢复 createTask 环境隔离测试与发布门禁",
+  "status": "completed",
+  "dev_type": null,
+  "task_type": "simple",
+  "work_type": "backend",
+  "scope": null,
+  "package": "server",
+  "priority": "P2",
+  "creator": "yhj",
+  "assignee": "yhj",
+  "createdAt": "2026-11-29",
+  "completedAt": "2026-11-29",
+  "branch": "codex/fix-python-launcher-env",
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": "a6a8703a057662b793e2d58439170f00847e078b",
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "label_source": "user-explicit",
+    "check_binding": {
+      "commit": "a6a8703a057662b793e2d58439170f00847e078b",
+      "base": "fe609c3d9f8e9f7d97dee9659c5216bd7ea3cda2",
+      "scope": [
+        "packages/server/python.js"
+      ],
+      "diff": "sha256:cb926b41c08bc8b1fb5549f5bc98263c78de754a0dbc1092577f5a2895b61cf9",
+      "report_sha256": "d4dde6a5f38da6eed6a28403bf2d55c10e7ebab809b67b561762f297a92c3861"
+    },
+    "commits": [
+      "a6a8703a057662b793e2d58439170f00847e078b"
+    ],
+    "commit_set_at": "2026-11-29T18:53:49"
+  }
+}

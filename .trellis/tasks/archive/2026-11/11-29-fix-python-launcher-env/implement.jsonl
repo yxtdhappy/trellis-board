@@ -1,0 +1,3 @@
+{"file": ".trellis/spec/guides/index.md", "reason": "共享开发规范、最小变更边界与验证基线"}
+{"file": ".trellis/tasks/archive/2026-11/11-27-plugin-python-runtime/research/python-runtime-notes.md", "reason": "既有 Python 执行链根因与 Windows 环境证据"}
+{"file": ".trellis/tasks/archive/2026-11/11-27-plugin-python-runtime/design.md", "reason": "既有候选解析、执行回退与宿主 env 注入契约"}

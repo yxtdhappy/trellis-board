@@ -301,6 +301,66 @@ fn client_identity(app: AppHandle, window: WebviewWindow) -> Result<ClientIdenti
 - 无效清单返回清理错误且原字节不变。
 - 成功包装路径吞掉清理错误；失败包装路径不执行清理。
 
+## Scenario: 启动 trellis-kit Python 子进程
+
+### 1. Scope / Trigger
+
+- 修改 `apply_kit_overlay`、`ProcessOptions.env` 或任何由桌面客户端启动 Python/Node/外部工具的环境构造时适用。
+- `run_process` 收到 `env: Some(...)` 后会执行 `env_clear()`；该 map 是完整子进程环境，不是增量覆盖。
+
+### 2. Signatures
+
+- `build_environment(extra: Option<&BTreeMap<String, String>>) -> BTreeMap<String, String>`
+- `kit_python_environment() -> BTreeMap<String, String>`
+- `ProcessOptions { env: Some(kit_python_environment()), .. }`
+
+### 3. Contracts
+
+- 子进程环境必须由 `build_environment` 基于 `ENV_ALLOWLIST` 构造；不得只传业务增量变量。
+- `trellis-kit apply` 必须注入 `PYTHONUTF8=1`，同时保留 `SystemRoot`、`PATH`、`PATHEXT`、`TEMP` 等白名单系统变量。
+- 不得放宽 `ENV_ALLOWLIST`，也不得通过无条件继承完整父进程环境绕过既有安全边界。
+
+### 4. Validation & Error Matrix
+
+| 条件 | 行为 |
+| --- | --- |
+| `env: Some` map 只含 `PYTHONUTF8` | Windows Python 3.9 初始化可能失败：`_Py_HashRandomization_Init` |
+| 使用 `build_environment(Some(&extra))` | 白名单系统变量保留，增量变量覆盖同名项 |
+| 非 Windows 启动 | 同一构造仍可工作，平台差异由 `ENV_ALLOWLIST` 中实际存在的变量决定 |
+| kit 脚本返回非零 | 保持 `KIT_APPLY_FAILED` 与原始 stderr 尾部，不回退为上游 workflow |
+
+### 5. Good/Base/Bad Cases
+
+- Good：Windows 上 `SystemRoot=C:\Windows` 与 `PYTHONUTF8=1` 同时进入 Python 子进程，`apply.py` 正常启动。
+- Base：父进程没有某个可选白名单变量时跳过该项，其余变量和增量项仍生效。
+- Bad：`env: Some(BTreeMap::from([("PYTHONUTF8", "1")]))` 导致 `env_clear()` 后丢失 `SystemRoot`。
+
+### 6. Tests Required
+
+- Windows 单测调用 `kit_python_environment()`，断言 `SystemRoot` 与宿主值一致且 `PYTHONUTF8=1`。
+- 检查 `apply_kit_overlay` 的真实调用点使用 `build_environment`，不要只测试 helper 而保留错误调用点。
+
+### 7. Wrong vs Correct
+
+#### Wrong
+
+```rust
+let mut env = BTreeMap::new();
+env.insert("PYTHONUTF8".into(), "1".into());
+ProcessOptions { env: Some(env), ..Default::default() }
+```
+
+#### Correct
+
+```rust
+let mut extra = BTreeMap::new();
+extra.insert("PYTHONUTF8".into(), "1".into());
+ProcessOptions {
+    env: Some(build_environment(Some(&extra))),
+    ..Default::default()
+}
+```
+
 ## Scenario: 接入初始化的一键提交推送与 Agent 忽略规则
 
 ### 1. Scope / Trigger
@@ -315,24 +375,27 @@ fn client_identity(app: AppHandle, window: WebviewWindow) -> Result<ClientIdenti
 - 权限：`allow-commit-and-push-pending-project`，同时写入
   `permissions/desktop.toml` 与 `capabilities/board-local-association.json`。
 - 预检响应新增 `developerName: string | null`（camelCase）。
-- Git 写层：`add_paths`、`has_staged_changes`、`commit_paths`、`push_branch`；全部经
-  `git_args` 白名单与固定环境执行。
+- Git 写层：`add_paths`、`has_staged_changes`、`untrack_path`、`commit_index`、`push_branch`；
+  全部经 `git_args` 白名单与固定环境执行。目录脱管固定使用 `git rm -r --cached`。
 
 ### 3. Contracts
 
 - 命令无参数，只读 `DesktopAuthState.pending_project_path`，必须先 `ensure_board_caller`。
-- 只暂存初始化生成的 `.trellis`、`.gitignore`、`AGENTS.md`、`.gitattributes`、`.agents/`
-  （后四者存在时）；commit message 固定 `初始化trellis`。
-- 使用 pathspec 形式 `git commit -m <message> -- <paths>`，不卷入其他已暂存文件。
+- 只暂存初始化生成的 `.trellis`、`.gitignore`、`AGENTS.md`、`.gitattributes`（后三者存在时）；
+  commit message 固定 `初始化trellis`。`.agents/` 始终只保留在本机并由根 `.gitignore` 忽略，不暂存。
+- 暂存前先检查索引；存在初始化路径以外的暂存改动时必须在改动索引前返回明确错误。索引仅含初始化路径时，
+  递归执行 `git rm -r --cached` 保留工作区文件，并通过索引提交把删除记录与初始化文件放进同一次
+  `初始化trellis` 提交；重试时已脱管目录不再产生重复提交。
 - 无暂存差异时只 push，不创建空提交；HEAD 中从未出现 `.trellis` 时返回 `MISSING_TRELLIS`。
 - push 使用全限定 refspec `refs/heads/<branch>:refs/heads/<branch>`；分支来自仓库当前分支。
 - 初始化（完整 init / Agent-only / mode=None 重试）后按所选工具把根锚定规则追加到项目 `.gitignore`：
   22 个平台用顶层目录，Copilot 用 `.github` 精确子路径；等价规则去重、保留 CRLF、无新增不写。
-- 项目已有 `.gitignore` 可能忽略 `.trellis`、`.agents`、`.gitattributes`、`AGENTS.md` 或 `.gitignore`。
+- 项目已有 `.gitignore` 可能忽略 `.trellis`、`.gitattributes`、`AGENTS.md` 或 `.gitignore`。
   初始化与 `commit_and_push_initial` 暂存前都必须确保专用受控小节存在，并整体位于其它用户规则之后：
-  `!/<目录>/`、`!/<目录>/**`（`.trellis`、`.agents`）和 `!/<文件>`（其余三个共享路径）。
-- 受控小节只按固定标题识别；不得删除或重排用户在其它位置手写的等价规则。小节移动后必须在末尾重新追加
-  `/.trellis/.template-hashes.json`，保证本机状态仍被忽略。不得使用 `git add -f`。
+  `!/.trellis/`、`!/.trellis/**` 和 `!/<文件>`（其余三个共享路径）。
+- 共享受控小节只按固定标题识别；不得删除或重排用户在其它位置手写的共享反忽略规则。小节移动后必须
+  在末尾的独立本机状态小节重新追加 `/.agents/` 与 `/.trellis/.template-hashes.json`，等价规则全局去重；
+  旧版本生成的 `!/.agents/`、`!/.agents/**` 要从共享受控小节清理。不得使用 `git add -f`。
 - `.gitignore` 写入失败按初始化失败返回；重试可补齐。
 - `developerName` 读取 `.trellis/.developer` 首个非空 `name=`，最长 120 字符；两个初始化弹窗
   优先使用它，缺失时回退原有项目/账号默认值。
@@ -349,24 +412,30 @@ fn client_identity(app: AppHandle, window: WebviewWindow) -> Result<ClientIdenti
 | `.gitignore` 只读或非 UTF-8 | 初始化返回明确错误 |
 | 根 `.gitignore` 忽略共享初始化路径 | 先追加受控反忽略小节；普通 `git add` 成功，不返回 ignored paths 错误 |
 | 已初始化旧项目直接一键推送 | 暂存前自愈受控小节，不需要重新初始化 |
-| `.trellis/.template-hashes.json` | 始终位于共享放行规则之后并保持 ignored，不进入提交 |
+| 索引存在初始化路径以外的暂存改动 | 保持索引不变，返回“暂存区存在初始化路径以外的改动”并中止 |
+| `.agents/` 已跟踪且索引仅含初始化路径 | 递归移出索引，工作区保留，删除记录进入同一次初始化提交 |
+| `.agents/` 与 `.trellis/.template-hashes.json` | 始终位于共享放行规则之后并保持 ignored；目录/文件内容不进入提交，存量索引删除除外 |
 | `.developer` 缺失 / name 为空 | `developerName = null`，前端回退原有默认值 |
 
 ### 5. Good/Base/Bad Cases
 
 - Good：初始化后点击一键按钮，只产生一个 `初始化trellis` 提交，push 后状态 ready。
-- Good：项目原本忽略 `.trellis`/`.agents`/`*.md`，客户端仍能用普通 `git add` 提交通用初始化文件，且本机模板基线保持未提交。
+- Good：项目原本忽略 `.trellis`/`*.md`，客户端仍能用普通 `git add` 提交通用初始化文件；`.agents/`
+  与本机模板基线保持未提交。
+- Good：存量项目已跟踪 `.agents/`，索引干净时一键提交只移除索引记录，本地文件完整保留。
 - Base：`.trellis` 已提交但尚未推送，点击按钮只 push，不产生空提交。
 - Bad：直接 `git add .trellis && git commit`，会把用户其他已暂存改动一起提交。
+- Bad：发现无关暂存改动后仍先执行 `git rm --cached .agents`，导致用户索引状态被部分修改。
 - Bad：用 `git add -f` 绕过全部忽略规则，可能把 `.template-hashes.json` 等本机状态提交。
 
 ### 6. Tests Required
 
 - Rust：严格根 `.gitignore` 下 `git check-ignore` 仅保留本机状态命中；验证嵌套共享文件、用户手写等价规则保留、受控小节位于后加用户规则之后、CRLF/无尾换行和重复执行幂等。
 - Rust：bare 远端端到端证明普通暂存成功、`.gitignore` 自身可提交、只提交初始化路径、模板基线不入库且远端 HEAD 一致。
-- Rust：写操作参数、`diff --cached --quiet` 0/1/错误映射、固定 pathspec 不提交其他暂存文件、
-  `AGENTS.md`/`.gitattributes`/`.agents/` 进入初始化提交、bare 远端端到端、二次点击不产生空提交、
-  developer 解析、`.gitignore` 追加/去重/CRLF/幂等。
+- Rust：写操作参数、`diff --cached --quiet` 0/1/错误映射、索引预检拒绝无关暂存路径、
+  `AGENTS.md`/`.gitattributes` 进入初始化提交而 `.agents/` 不入库、存量 `.agents/` 递归脱管且保留工作区、
+  无关暂存改动阻断提交、bare 远端端到端、二次点击不产生空提交、developer 解析、
+  `.gitignore` 追加/去重/CRLF/幂等。
 - Web：`normalizePushState` 容错、`developerName` 缺失归一化为空字符串。
 
 ### 7. Wrong vs Correct
@@ -382,9 +451,10 @@ git push                  # 依赖 push.default 与 upstream
 #### Correct
 
 ```bash
-git add -A -- .trellis .gitignore AGENTS.md .gitattributes .agents  # 后四者存在时传入
-git diff --cached --quiet -- .trellis .gitignore AGENTS.md .gitattributes .agents
-git commit -m 初始化trellis -- .trellis .gitignore AGENTS.md .gitattributes .agents
+git diff --cached --name-only  # 必须只含初始化路径，否则中止
+git rm -r --cached --quiet -- .agents  # 已跟踪时执行，工作区保留
+git add -A -- .trellis .gitignore AGENTS.md .gitattributes  # 后三者存在时传入
+git commit -m 初始化trellis
 git push origin refs/heads/<branch>:refs/heads/<branch>
 ```
 

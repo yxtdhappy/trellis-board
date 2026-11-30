@@ -1,0 +1,2 @@
+{"file": ".trellis/spec/desktop/tauri-commands/index.md", "reason": "检查桌面进程环境、错误码与 Rust 测试要求"}
+{"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "检查修复是否复用既有机制且没有扩大实现范围"}

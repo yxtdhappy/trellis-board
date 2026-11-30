@@ -478,8 +478,13 @@ control event：
 
 ### 3. Contracts
 
-- `CreateTaskDialog` 只有 `taskSpaces.length > 1` 才显示分支选择；单分支直接显示只读空间名并自动选中。
-  默认顺序为当前查询 taskSpace、当前可写且未暂停的本地 binding、列表首项。
+- `CreateTaskDialog` 只要项目有 taskSpace 就始终显示“任务分支”下拉，单分支项目也不能改成只读文案。
+  选项严格来自当前项目的 Board taskSpace；用户选择值就是创建请求的 `taskSpaceId`。
+- 桌面端通过 `inspect_associated_project_branches` 读取 approved、非 detachPending 本地关联的当前分支。
+  当前分支精确匹配 Board 分支时自动选中；当前分支已读取但不匹配时必须清空选择并要求手动选择，
+  不得静默回退其他分支。分支无法读取时才回退当前查询 taskSpace/本地可写 binding，单分支项目回退
+  唯一分支；多分支且无默认值时不自动选择。
+- 异步分支探测必须有请求序号/清理守卫；用户手动选择后，迟到的探测结果不得覆盖该选择。
 - ProjectRail 分支行分别展示“任务因分支不匹配暂停”和“任务待确认归属”；`deferredCount` 继续只表示
   首次同步延后任务，不能复用为 ownership 状态。
 - 点击 ownership 数量按需调用 `list_task_ownership`，不能在 3 秒关联轮询里读取全部候选，也不能把
@@ -497,9 +502,11 @@ control event：
 
 | 条件 | 结果 |
 | --- | --- |
-| 项目只有一个 taskSpace | 隐藏选择器，自动显示并选中该分支 |
-| 项目有多个 taskSpace | 显示选择器，默认当前查询/当前 binding/首项 |
-| 本地关联只读、错误、暂停或未批准 | 不作为创建任务默认本地分支 |
+| 项目只有一个 taskSpace | 仍显示选择器并自动选中唯一分支 |
+| 项目有多个 taskSpace | 显示选择器；当前分支匹配优先，无法探测时回退当前查询/本地 binding，否则手动选择 |
+| 当前分支已读取但不在 Board taskSpace 中 | 清空自动选择并提示手动选择，不回退其他分支 |
+| 本地关联只读、同步错误或分支不匹配暂停 | 仍可只读探测当前 Git 分支并预选匹配的 Board 分支；是否可提交由 `taskCommandState` 判断 |
+| 本地关联未批准或 detachPending | 不读取该关联的当前分支 |
 | ownership 候选为空 | 显示“当前没有需要处理归属的任务” |
 | ownership 候选超过 200 | 前端按 200 分批，不能一次调用 Tauri |
 | 未选择任何任务 | 写操作按钮禁用 |
@@ -510,11 +517,14 @@ control event：
 
 ### 5. Good / Base / Bad Cases
 
-- Good：单分支项目创建任务只看“同步任务空间：main”，没有多余 Select。
+- Good：单分支项目仍显示“任务分支”下拉并默认选中 main，用户可直接提交或展开确认。
 - Good：多分支歧义任务首次打开一个批量弹层，全选后一次归属或暂不处理；重启后除非任务变化不再重复弹窗。
+- Good：桌面当前检出 `release/3.0.0/dev` 且 Board 已有该分支时，创建弹窗自动选中；用户仍可改选其他 Board 分支。
 - Good：ProjectRail 显示“2 个任务因分支不匹配暂停”，点击可重新打开，切回对应 worktree 后自动恢复。
 - Base：没有 layout invocation（普通浏览器）时不显示本地 ownership 状态入口。
 - Base：当前只读关联只显示只读状态，不显示属于写操作的归属按钮。
+- Bad：单分支时隐藏分支选择器，导致运营平台插件与 Board 顶部入口行为不一致。
+- Bad：当前分支不在 Board 中时静默选择列表首项，把任务创建到错误分支。
 - Bad：逐任务弹窗或在 3 秒轮询中每次自动打开，造成重复打扰。
 - Bad：把明确其他分支任务强行改回 main 后上传，重新引入跨分支污染。
 - Bad：ProjectRail 用 `deferredCount` 表示 ownership 暂停，导致文案、优先级和补同步动作混在一起。
@@ -522,9 +532,11 @@ control event：
 ### 6. Tests Required
 
 - `project-rail-association.test.js`：ownership paused/pending 的优先级、总数和分支暂停区分。
+- `create-task-branch.test.js`：当前分支匹配、未关联手动回退、探测失败 preferred/single 回退和无效 taskSpace 过滤。
 - `desktop-association.test.js`：关联摘要字段解析、不可写/错误 binding 不进入默认、pending/paused 目录稳定排序。
 - `desktop-package.test.js`：Tauri 命令、capability、control event 和 CLI `--task-space` 契约。
-- 浏览器验收：单分支隐藏选择器；多分支显示并默认正确；>200 条分批；“稍后处理”后弹窗关闭、不再自动弹出；
+- 浏览器验收：单/多分支都显示选择器；当前分支匹配自动选中；当前分支未关联时清空并提示；
+  >200 条分批；“稍后处理”后弹窗关闭、不再自动弹出；
   浅色/深色和窄屏无横向溢出。
 - Tauri 验收：Board 窗口（capability `set_task_ownership`）可提交 ownership，非法 taskDir/branch 被拒绝，成功后关联摘要刷新。
 
@@ -533,24 +545,24 @@ control event：
 #### Wrong
 
 ```ts
-const taskSpaces = selectedProject.taskSpaces || []
-<SelectField value={taskSpaceId} options={taskSpaces} />
+{taskSpaces.length > 1 ? <BranchSelect /> : <span>{taskSpaces[0]?.branchName}</span>}
 ```
 
-即使项目只有一个分支也强制用户选择；多分支时又没有优先当前本地 binding，容易把任务创建到错误 taskSpace。
+单分支隐藏选择器，顶部入口和运营平台插件体验不一致；当前分支未关联时还可能静默落到其他分支。
 
 #### Correct
 
 ```ts
-const preferred =
-  taskSpaces.find((item) => item.id === defaultTaskSpaceId) ||
-  taskSpaces.find((item) => item.id === writableLocalTaskSpaceId) ||
-  taskSpaces[0]
+const selection = chooseCreateTaskBranch({
+  taskSpaces,
+  currentBranch,
+  preferredTaskSpaceId: defaultTaskSpaceId || writableLocalTaskSpaceId,
+})
 
-return taskSpaces.length > 1 ? <BranchSelect value={preferred?.id} /> : <CurrentBranchText />
+return <BranchSelect value={selection.taskSpaceId} options={taskSpaces} />
 ```
 
-单分支自动处理，多分支才要求选择；ownership 状态和 deferred 状态分别展示、分别执行动作。
+始终展示选择器；当前分支匹配优先，已探测但未关联时保持手动选择，探测失败才回退 preferred/single。
 
 ## 场景：项目级待归属入口与同步状态
 

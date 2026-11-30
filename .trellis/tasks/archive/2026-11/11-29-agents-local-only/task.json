@@ -1,0 +1,65 @@
+{
+  "id": "agents-local-only",
+  "name": "agents-local-only",
+  "title": "让 .agents 保持本机忽略且不参与初始化提交",
+  "description": "调整 Board 项目初始化规则，使 .agents 目录仅保留在本机并默认被 Git 忽略，不进入初始化提交，同时更新相关测试、文案与规范。",
+  "status": "completed",
+  "dev_type": null,
+  "task_type": "simple",
+  "work_type": "fullstack",
+  "scope": null,
+  "package": "server",
+  "priority": "P2",
+  "creator": "yhj",
+  "assignee": "yhj",
+  "createdAt": "2026-11-29",
+  "completedAt": "2026-11-29",
+  "branch": "main",
+  "base_branch": "team-board",
+  "worktree_path": null,
+  "commit": "bdcc27089ab4f99c4d93e155c4f676facba0f549",
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "label_source": "user-explicit",
+    "task_type_updated_at": "2026-11-29T19:11:13",
+    "check_binding": {
+      "commit": "bdcc27089ab4f99c4d93e155c4f676facba0f549",
+      "base": "3aac107c67166db331e0535a3af259f1a684e807",
+      "scope": [
+        ".trellis/spec/backend/desktop-agent-runtime.md",
+        ".trellis/spec/desktop/tauri-commands/index.md",
+        "README.md",
+        "docs/product-prd.md",
+        "docs/team-operations.md",
+        "packages/desktop/README.md",
+        "packages/desktop/src-tauri/src/agent/git.rs",
+        "packages/desktop/src-tauri/src/agent/git/args.rs",
+        "packages/desktop/src-tauri/src/agent/git/query.rs",
+        "packages/desktop/src-tauri/src/agent/git/tests.rs",
+        "packages/desktop/src-tauri/src/agent/git/write.rs",
+        "packages/desktop/src-tauri/src/agent/onboarding.rs",
+        "packages/desktop/src-tauri/src/agent/onboarding/tests.rs",
+        "packages/web/src/features/board/dialogs/ProjectOnboardingDialog.tsx"
+      ],
+      "diff": "sha256:8dd9768ebd8e63f6f7f30c23f08a7d71ac2987625a285b040822bed53fb38dc5",
+      "report_sha256": "a7381b5303a525bae33cc761f239a56e44d16c53c00fadd2231d9553669fbc86"
+    },
+    "commits": [
+      "bdcc27089ab4f99c4d93e155c4f676facba0f549"
+    ],
+    "commit_set_at": "2026-11-29T20:17:14",
+    "frontend_evidence": [
+      {
+        "type": "e2e",
+        "artifact": ".trellis/tasks/11-29-agents-local-only/e2e-report.md",
+        "at": "2026-11-29T21:08:58"
+      }
+    ],
+    "frontend_evidence_at": "2026-11-29T21:08:58"
+  }
+}

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Button } from '@/components/ui/button'
 import {
@@ -20,8 +20,14 @@ import {
 } from '@trellis-board/shared/slug.js'
 import { WORK_TYPES, type WorkType } from '@trellis-board/shared/work-types.js'
 import { createIdempotencyKey, taskCommandState } from '@/lib/team-client.js'
+import { chooseCreateTaskBranch } from '@/lib/create-task-branch.js'
 import { SelectField } from '../SelectField.tsx'
 import { Field, FieldError, FieldLabel } from '@/components/ui/field'
+
+type BranchHint =
+  | { kind: 'matched'; currentBranch: string }
+  | { kind: 'unmatched'; currentBranch: string }
+  | { kind: 'unavailable' }
 
 type CreateTaskDialogProps = {
   open: boolean
@@ -35,6 +41,7 @@ type CreateTaskDialogProps = {
   defaultTaskSpaceId?: string
   localTaskSpaceId?: string
   defaultWorkType?: WorkType | ''
+  resolveCurrentBranch?: (projectId: string, preferredTaskSpaceId: string) => Promise<string | null>
   onCreate: (payload: Record<string, unknown>) => Promise<void>
 }
 
@@ -46,6 +53,7 @@ export function CreateTaskDialog({
   defaultTaskSpaceId = '',
   localTaskSpaceId = '',
   defaultWorkType = '',
+  resolveCurrentBranch,
   onCreate,
 }: CreateTaskDialogProps) {
   const [projectId, setProjectId] = useState(
@@ -61,7 +69,13 @@ export function CreateTaskDialog({
   const [taskAssignees, setTaskAssignees] = useState<TaskSpaceAssignee[]>([])
   const [priority, setPriority] = useState('P1')
   const [feedback, setFeedback] = useState<{ tone: 'status' | 'error'; text: string } | null>(null)
+  const [branchHint, setBranchHint] = useState<BranchHint | null>(null)
+  const [branchLoading, setBranchLoading] = useState(false)
   const [submitting, setSubmitting] = useState(false)
+  const branchRequest = useRef(0)
+  const branchTouched = useRef(false)
+  const currentTaskSpaceId = useRef(taskSpaceId)
+  currentTaskSpaceId.current = taskSpaceId
 
   useEffect(() => {
     if (!open) return
@@ -80,23 +94,80 @@ export function CreateTaskDialog({
 
   const selectedProject = projects.find((project) => project.id === projectId)
   const taskSpaces = useMemo(() => selectedProject?.taskSpaces || [], [selectedProject])
+  const taskSpacesKey = useMemo(
+    () => taskSpaces.map((taskSpace) => `${taskSpace.id}\0${taskSpace.branchName}`).join('\0'),
+    [taskSpaces],
+  )
   const selectedTaskSpace = taskSpaces.find((taskSpace) => taskSpace.id === taskSpaceId)
   const commandState = taskCommandState(selectedTaskSpace)
+  const preferredTaskSpaceId = defaultTaskSpaceId || localTaskSpaceId
 
   useEffect(() => {
-    if (!open) return
-    if (taskSpaces.some((taskSpace) => taskSpace.id === taskSpaceId)) {
-      if (taskSpaces.length > 1) return
-      setTaskSpaceId(taskSpaces[0].id)
+    if (!open) {
+      branchRequest.current += 1
       return
     }
-    const preferred =
-      taskSpaces.find((taskSpace) => taskSpace.id === defaultTaskSpaceId) ||
-      taskSpaces.find((taskSpace) => taskSpace.id === localTaskSpaceId) ||
-      taskSpaces[0]
-    setTaskSpaceId(preferred?.id || '')
+    branchRequest.current += 1
+    branchTouched.current = false
+    setTaskSpaceId('')
     setAssigneeUserId('')
-  }, [defaultTaskSpaceId, localTaskSpaceId, open, taskSpaceId, taskSpaces])
+    setBranchHint(null)
+  }, [open, projectId])
+
+  useEffect(() => {
+    if (!open || !projectId) return
+    setBranchLoading(false)
+    if (branchTouched.current) {
+      if (!taskSpaces.some((taskSpace) => taskSpace.id === currentTaskSpaceId.current)) {
+        setTaskSpaceId('')
+      }
+      return
+    }
+    if (taskSpaces.length === 0) {
+      setTaskSpaceId('')
+      setBranchHint(null)
+      return
+    }
+
+    const request = ++branchRequest.current
+    let active = true
+    setBranchLoading(Boolean(resolveCurrentBranch))
+    setBranchHint(null)
+
+    async function resolveBranch() {
+      let currentBranch: string | null = null
+      if (resolveCurrentBranch) {
+        try {
+          currentBranch = await resolveCurrentBranch(projectId, preferredTaskSpaceId)
+        } catch {
+          currentBranch = null
+        }
+      }
+      if (!active || request !== branchRequest.current || branchTouched.current) return
+      const selection = chooseCreateTaskBranch({
+        taskSpaces,
+        currentBranch,
+        preferredTaskSpaceId,
+      })
+      const taskSpaceChanged = currentTaskSpaceId.current !== selection.taskSpaceId
+      setTaskSpaceId(selection.taskSpaceId)
+      if (taskSpaceChanged) setAssigneeUserId('')
+      setBranchLoading(false)
+      if (selection.source === 'current-branch') {
+        setBranchHint({ kind: 'matched', currentBranch: selection.currentBranch })
+      } else if (selection.currentBranch) {
+        setBranchHint({ kind: 'unmatched', currentBranch: selection.currentBranch })
+      } else {
+        setBranchHint(resolveCurrentBranch ? { kind: 'unavailable' } : null)
+      }
+    }
+
+    void resolveBranch()
+    return () => {
+      active = false
+      branchRequest.current += 1
+    }
+  }, [open, preferredTaskSpaceId, projectId, resolveCurrentBranch, taskSpacesKey])
 
   useEffect(() => {
     if (!open || !taskSpaceId) {
@@ -140,7 +211,7 @@ export function CreateTaskDialog({
       return
     }
     if (!taskSpaceId) {
-      setFeedback({ tone: 'error', text: '请选择项目分支任务空间' })
+      setFeedback({ tone: 'error', text: '请选择任务分支' })
       return
     }
     if (!workType) {
@@ -221,27 +292,47 @@ export function CreateTaskDialog({
                 onChange={setProjectId}
               />
             </Field>
-            {taskSpaces.length > 1 ? (
+            {taskSpaces.length > 0 ? (
               <Field className="gap-1.5">
-                <FieldLabel htmlFor="create-task-space">共享分支任务空间</FieldLabel>
+                <FieldLabel htmlFor="create-task-space">任务分支</FieldLabel>
                 <SelectField
                   id="create-task-space"
                   value={taskSpaceId}
-                  placeholder="请选择分支"
+                  placeholder="请选择任务分支"
                   options={taskSpaces.map((taskSpace) => ({
                     value: taskSpace.id,
                     label: taskSpace.branchName,
                   }))}
-                  onChange={setTaskSpaceId}
+                  onChange={(value) => {
+                    branchTouched.current = true
+                    branchRequest.current += 1
+                    setBranchLoading(false)
+                    setBranchHint(null)
+                    setTaskSpaceId(value)
+                    setAssigneeUserId('')
+                  }}
                 />
               </Field>
-            ) : taskSpaces.length === 1 ? (
-              <p className="text-xs text-muted-foreground">
-                同步任务空间：{taskSpaces[0].branchName}
-              </p>
             ) : (
               <p className="text-xs text-destructive">该项目还没有可用的分支任务空间。</p>
             )}
+            {branchLoading ? (
+              <p className="text-xs text-muted-foreground" role="status">
+                正在读取当前本地分支…
+              </p>
+            ) : branchHint?.kind === 'matched' ? (
+              <p className="text-xs text-muted-foreground" role="status">
+                已自动选择当前分支：{branchHint.currentBranch}
+              </p>
+            ) : branchHint?.kind === 'unmatched' ? (
+              <p className="text-xs text-warning" role="status">
+                当前分支 {branchHint.currentBranch} 尚未在 Board 关联，请手动选择已有分支
+              </p>
+            ) : branchHint?.kind === 'unavailable' ? (
+              <p className="text-xs text-muted-foreground" role="status">
+                无法读取当前本地分支，请手动选择 Board 已有分支
+              </p>
+            ) : null}
             {taskSpaceId && !commandState.canSubmit ? (
               <p className="text-xs text-warning" role="status">
                 {commandState.reason}
@@ -331,7 +422,7 @@ export function CreateTaskDialog({
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
               取消
             </Button>
-            <Button type="submit" disabled={submitting || !commandState.canSubmit}>
+            <Button type="submit" disabled={branchLoading || submitting || !commandState.canSubmit}>
               {submitting ? '创建中…' : '创建并派发'}
             </Button>
           </DialogFooter>

@@ -1,0 +1,4 @@
+{"file":".trellis/tasks/11-29-task-branch-select-auto-ownership/research/branch-selection-and-ownership-digest.md","reason":"汇总创建入口、当前分支探测、桌面自动归属和历史跨分支污染约束"}
+{"file":".trellis/spec/backend/task-ownership-and-conflict-idempotency.md","reason":"空 branch 自动归属必须扩展现有任务级分支门禁且不能重新引入跨分支污染"}
+{"file":".trellis/spec/frontend/quality-guidelines.md","reason":"前端纯逻辑测试、TypeScript 和浏览器验收要求"}
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"Rust/Node 测试、格式和真实客户端验收要求"}

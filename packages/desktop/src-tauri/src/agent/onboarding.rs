@@ -20,7 +20,7 @@ use crate::agent::company_spec::{
 };
 use crate::agent::git::{self, GitStatusEntry};
 use crate::agent::http::ApiClient;
-use crate::agent::process::{run_process, ProcessOptions};
+use crate::agent::process::{build_environment, run_process, ProcessOptions};
 use crate::agent::protocol::{code, err, now_iso8601, safe_error_message, AgentError, AgentResult};
 use crate::agent::store::{AgentBinding, AgentConfig, ConfigStore};
 use crate::agent::task_command::recorded_python;
@@ -38,21 +38,17 @@ const INITIAL_SYNC_MODES: [&str; 3] = ["bootstrap", "safe", "review"];
 const INITIAL_COMMIT_MESSAGE: &str = "初始化trellis";
 const GITIGNORE_TITLE: &str = "# Trellis local agent configs (local only)";
 const SHARED_GITIGNORE_TITLE: &str = "# Trellis shared initialization files (tracked by Board)";
+const LEGACY_SHARED_AGENT_RULES: [&str; 2] = ["!/.agents/", "!/.agents/**"];
 /// `trellis init` 写入的模板基线：只描述本机磁盘状态，不随仓库共享
 /// （见 `.trellis/spec/backend/desktop-agent-runtime.md` 第 6 节）。
 const TEMPLATE_HASHES_PATH: &str = ".trellis/.template-hashes.json";
 const TEMPLATE_HASHES_RULE: &str = "/.trellis/.template-hashes.json";
+const AGENTS_DIR_RULE: &str = "/.agents/";
 const LOCAL_STATE_TITLE: &str = "# Trellis local state (local only)";
 const MAX_DEVELOPER_NAME_CHARS: usize = 120;
 
 /// 一键初始化提交包含的固定路径；`.trellis` 必需，其余存在时才提交。
-const INITIAL_COMMIT_PATHS: [&str; 5] = [
-    ".trellis",
-    ".gitignore",
-    "AGENTS.md",
-    ".gitattributes",
-    ".agents",
-];
+const INITIAL_COMMIT_PATHS: [&str; 4] = [".trellis", ".gitignore", "AGENTS.md", ".gitattributes"];
 
 /// 暂存路径是否属于本次初始化提交范围（顶层目录下的文件或固定的根文件）。
 fn is_initial_commit_path(path: &str) -> bool {
@@ -218,6 +214,7 @@ pub struct AttachOptions<'a> {
     pub display_name: Option<&'a str>,
     pub allow_file_remote: bool,
     pub require_pushed: bool,
+    pub is_worktree: bool,
     /// bootstrap / safe / review；None 视为 review（对照 JS 默认值）。
     pub initial_sync_mode: Option<&'a str>,
 }
@@ -238,6 +235,8 @@ pub struct AttachedProject {
 #[serde(rename_all = "camelCase")]
 pub struct AttachedTaskSpace {
     pub id: String,
+    #[serde(default)]
+    pub is_worktree: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -352,7 +351,7 @@ async fn read_developer_name(repo_path: &Path) -> Option<String> {
     None
 }
 
-/// 把所选 Agent 工具的本机配置路径、共享初始化文件与本机模板基线写入项目根 `.gitignore`。
+/// 把所选 Agent 工具的本机配置路径、共享初始化文件、`.agents` 与模板基线写入项目根 `.gitignore`。
 /// 保留原内容与换行风格；等价规则（忽略首尾 `/` 与空白）不重复添加；无新增时不写文件。
 async fn ensure_agent_gitignore(repo_path: &Path, agent_tools: &[String]) -> AgentResult<()> {
     let rules = trellis_cli::agent_gitignore_paths(agent_tools);
@@ -360,12 +359,15 @@ async fn ensure_agent_gitignore(repo_path: &Path, agent_tools: &[String]) -> Age
         append_gitignore_rules(repo_path, GITIGNORE_TITLE, &rules).await?;
     }
     ensure_shared_gitignore_rules(repo_path).await?;
-    ensure_template_hashes_ignored(repo_path).await
+    ensure_local_state_ignored(repo_path).await
 }
 
-/// `.template-hashes.json` 只描述本机磁盘状态，忽略后不再随仓库共享。
-async fn ensure_template_hashes_ignored(repo_path: &Path) -> AgentResult<()> {
-    let rules = [TEMPLATE_HASHES_RULE.to_string()];
+/// `.agents` 与模板基线只描述本机状态，忽略后不再随仓库共享。
+async fn ensure_local_state_ignored(repo_path: &Path) -> AgentResult<()> {
+    let rules = [
+        AGENTS_DIR_RULE.to_string(),
+        TEMPLATE_HASHES_RULE.to_string(),
+    ];
     append_gitignore_rules_at_end(repo_path, LOCAL_STATE_TITLE, &rules, true).await
 }
 
@@ -373,7 +375,7 @@ async fn ensure_template_hashes_ignored(repo_path: &Path) -> AgentResult<()> {
 fn shared_gitignore_rules() -> Vec<String> {
     let mut rules = Vec::with_capacity(INITIAL_COMMIT_PATHS.len() + 2);
     for path in INITIAL_COMMIT_PATHS {
-        if path == ".trellis" || path == ".agents" {
+        if path == ".trellis" {
             rules.push(format!("!/{path}/"));
             rules.push(format!("!/{path}/**"));
         } else {
@@ -412,16 +414,23 @@ async fn append_gitignore_rules_at_end(
             "项目 .gitignore 不是 UTF-8 编码，无法安全追加忽略规则",
         )
     })?;
-    let normalized_rules = rules
+    let mut normalized_rules = rules
         .iter()
         .map(|rule| normalize_gitignore_rule(rule))
         .collect::<HashSet<_>>();
+    if title == SHARED_GITIGNORE_TITLE {
+        // 旧版本把 .agents 放在受控共享小节，升级时只从该小节清理旧规则。
+        normalized_rules.extend(
+            LEGACY_SHARED_AGENT_RULES
+                .iter()
+                .map(|rule| normalize_gitignore_rule(rule)),
+        );
+    }
     let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
     let kept = if replace_equivalents {
         text.lines()
             .filter(|line| {
-                line.trim() != title
-                    && !normalized_rules.contains(&normalize_gitignore_rule(line))
+                line.trim() != title && !normalized_rules.contains(&normalize_gitignore_rule(line))
             })
             .collect()
     } else {
@@ -534,6 +543,12 @@ fn normalize_gitignore_rule(line: &str) -> String {
         .to_string()
 }
 
+fn kit_python_environment() -> BTreeMap<String, String> {
+    let mut extra = BTreeMap::new();
+    extra.insert("PYTHONUTF8".to_string(), "1".to_string());
+    build_environment(Some(&extra))
+}
+
 /// Apply the bundled Trellis Board workflow after `trellis init`/agent-only init.
 /// Missing kit is a hard error: a project initialized by the board must not
 /// silently fall back to the upstream workflow.
@@ -561,7 +576,11 @@ async fn apply_kit_overlay(
     }
 
     let python = recorded_python()
-        .or_else(|| std::env::var("TRELLIS_PYTHON").ok().filter(|value| !value.trim().is_empty()))
+        .or_else(|| {
+            std::env::var("TRELLIS_PYTHON")
+                .ok()
+                .filter(|value| !value.trim().is_empty())
+        })
         .unwrap_or_else(|| "python".to_string());
     let repo = repo_path.to_string_lossy().to_string();
     let mut args = vec![
@@ -580,14 +599,12 @@ async fn apply_kit_overlay(
     }
     let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
 
-    let mut env = BTreeMap::new();
-    env.insert("PYTHONUTF8".to_string(), "1".to_string());
     let output = run_process(
         Path::new(&python),
         &arg_refs,
         &ProcessOptions {
             cwd: Some(repo_path.to_path_buf()),
-            env: Some(env),
+            env: Some(kit_python_environment()),
             timeout: Some(Duration::from_secs(120)),
             max_output_bytes: 256 * 1024,
             ..Default::default()
@@ -697,14 +714,13 @@ pub async fn initialize_project(
                 selected_spec = selection;
                 company_spec_outcome = outcome;
             }
-            let spec_init =
-                match (options.company_spec.as_ref(), selected_spec.as_ref()) {
-                    (Some(request), Some(selection)) => Some(CompanySpecInit {
-                        registry_url: &request.config.registry,
-                        template: &selection.template,
-                    }),
-                    _ => None,
-                };
+            let spec_init = match (options.company_spec.as_ref(), selected_spec.as_ref()) {
+                (Some(request), Some(selection)) => Some(CompanySpecInit {
+                    registry_url: &request.config.registry,
+                    template: &selection.template,
+                }),
+                _ => None,
+            };
             trellis_cli::initialize_trellis(
                 options.runtime,
                 &root,
@@ -719,8 +735,7 @@ pub async fn initialize_project(
                 match company_spec::verify(&root, selection) {
                     Ok(()) => outcome.applied = true,
                     Err(reason) => {
-                        outcome.warning =
-                            Some(format!("公司规范模板已下载但校验失败：{reason}"));
+                        outcome.warning = Some(format!("公司规范模板已下载但校验失败：{reason}"));
                     }
                 }
             }
@@ -884,7 +899,7 @@ pub async fn check_initial_push_with(
 }
 
 /// 一次点击完成初始化提交与推送：只暂存并提交初始化生成的固定路径
-/// （`.trellis`、`.gitignore`、`AGENTS.md`、`.gitattributes`、`.agents`），
+/// （`.trellis`、`.gitignore`、`AGENTS.md`、`.gitattributes`），
 /// commit message 固定，push 当前分支到 origin 同名分支，最后复用推送状态检查。
 pub async fn commit_and_push_initial(
     repo_path: &Path,
@@ -893,31 +908,39 @@ pub async fn commit_and_push_initial(
 ) -> AgentResult<InitialPushState> {
     let snapshot = inspect_git_project(repo_path, hooks_dir, allow_file_remote, None).await?;
     let root = snapshot.root;
-    // pathspec 提交按工作区重建这些路径，已跟踪但仍在工作区的 manifest 会被写回提交；
-    // 只有索引里没有其它暂存改动时才改走索引提交，让脱管的删除真正落进提交；
-    // 读不到索引状态时退回 pathspec 提交，宁可本次不脱管也不卷进未知改动。
-    let index_is_scoped = match git::staged_paths(&root, hooks_dir).await {
-        Ok(staged) => staged.iter().all(|path| is_initial_commit_path(path)),
-        Err(_) => false,
-    };
-    // 先放行共享初始化文件并重新忽略本机 manifest，再把已跟踪的旧文件从索引移除，
+    let trellis_exists = root.join(".trellis").is_dir();
+    let agents_tracked = trellis_exists && git::is_tracked(&root, hooks_dir, ".agents").await?;
+    // 初始化使用索引提交，必须保证索引只包含本次初始化路径，避免卷走用户暂存改动。
+    let staged = git::staged_paths(&root, hooks_dir).await?;
+    if let Some(unrelated) = staged.iter().find(|path| !is_initial_commit_path(path)) {
+        return err(
+            code::GIT_FAILED,
+            format!(
+                "暂存区存在初始化路径以外的改动（{unrelated}），已中止 .agents 脱管和初始化提交；请先提交或取消无关暂存改动后重试"
+            ),
+        );
+    }
+    // 先放行共享初始化文件并重新忽略本机状态，再把已跟踪的旧路径从索引移除，
     // 避免本次提交把它带上远端；重试时各步都幂等。没有 .trellis 时不产生副作用。
-    if root.join(".trellis").is_dir() {
+    if trellis_exists {
         ensure_shared_gitignore_rules(&root).await?;
-        ensure_template_hashes_ignored(&root).await?;
-        if index_is_scoped && git::is_tracked(&root, hooks_dir, TEMPLATE_HASHES_PATH).await? {
+        ensure_local_state_ignored(&root).await?;
+        if agents_tracked {
+            git::untrack_path(&root, hooks_dir, ".agents").await?;
+        }
+        if git::is_tracked(&root, hooks_dir, TEMPLATE_HASHES_PATH).await? {
             git::untrack_path(&root, hooks_dir, TEMPLATE_HASHES_PATH).await?;
         }
     }
     // 规则修复可能新建 .gitignore，因此路径清单必须在修复完成后再生成。
     let paths = initial_commit_paths(&root);
     git::add_paths(&root, hooks_dir, &paths).await?;
-    if git::has_staged_changes(&root, hooks_dir, &paths).await? {
-        if index_is_scoped {
-            git::commit_index(&root, hooks_dir, INITIAL_COMMIT_MESSAGE).await?;
-        } else {
-            git::commit_paths(&root, hooks_dir, INITIAL_COMMIT_MESSAGE, &paths).await?;
-        }
+    let mut commit_scope = paths.clone();
+    if agents_tracked {
+        commit_scope.push(".agents".to_string());
+    }
+    if git::has_staged_changes(&root, hooks_dir, &commit_scope).await? {
+        git::commit_index(&root, hooks_dir, INITIAL_COMMIT_MESSAGE).await?;
     } else {
         // 无暂存差异时仍可推送；但 HEAD 里从未出现过 .trellis 说明初始化文件没被纳入 Git。
         let committed = git::ls_tree(&root, hooks_dir, None)
@@ -940,7 +963,7 @@ pub async fn commit_and_push_initial(
     .await
 }
 
-/// `.trellis` 必需；其余初始化文件只在存在时加入，避免 Git pathspec 报错。
+/// `.trellis` 必需；其余初始化文件只在存在时加入，避免 Git `add` 因路径不存在报错。
 fn initial_commit_paths(repo_path: &Path) -> Vec<String> {
     let mut paths = Vec::new();
     for path in INITIAL_COMMIT_PATHS {
@@ -1034,6 +1057,7 @@ pub async fn attach_project(
         "developerId": options.developer_id,
         "displayName": display_name,
         "localRepoKey": inspected.local_repo_key,
+        "isWorktree": options.is_worktree,
     });
     let payload = api
         .request_json(
@@ -1074,6 +1098,7 @@ pub async fn attach_project(
             .unwrap_or_else(|| inspected.repository_name.clone()),
         created_at: now_iso8601(),
         allow_file_remote: options.allow_file_remote,
+        is_worktree: options.is_worktree || attached.task_space.is_worktree,
         read_only: attached.binding.read_only == Some(true),
         sync_status: attached
             .binding
@@ -1117,6 +1142,59 @@ pub async fn attach_project(
         binding,
         inspected,
     })
+}
+
+/// 为存量已绑定的 worktree 幂等补标 `isWorktree: true`，不重置 `initial_sync_completed` 与 `tracked_task_dirs`。
+pub async fn mark_binding_worktree(
+    api: &ApiClient,
+    store: &ConfigStore,
+    binding: &AgentBinding,
+    hooks_dir: &Path,
+    team_id: &str,
+    developer_id: &str,
+    allow_file_remote: bool,
+) -> AgentResult<()> {
+    let inspected = inspect_project_with(
+        Path::new(&binding.repo_path),
+        hooks_dir,
+        allow_file_remote,
+        Some(&binding.branch_name),
+    )
+    .await?;
+    let body = json!({
+        "remoteUrl": inspected.remote_url,
+        "branchName": inspected.branch_name,
+        "teamId": team_id,
+        "developerId": developer_id,
+        "displayName": binding.display_name,
+        "localRepoKey": binding.local_repo_key,
+        "isWorktree": true,
+    });
+    api.request_json(
+        Method::POST,
+        "/api/agent/task-spaces/attach",
+        Some(&body),
+        ATTACH_TIMEOUT,
+    )
+    .await?;
+    let task_space_id = binding.task_space_id.clone();
+    store
+        .update_config(false, move |config| {
+            let Some(current) = config else {
+                return err(code::CONFIG_MISSING, "Agent 配置不存在");
+            };
+            let mut next = current.clone();
+            if let Some(target) = next
+                .bindings
+                .iter_mut()
+                .find(|item| item.task_space_id == task_space_id)
+            {
+                target.is_worktree = true;
+            }
+            Ok(Some(next))
+        })
+        .await?;
+    Ok(())
 }
 
 /// 对照 JS normalizeRemoteIdentity。

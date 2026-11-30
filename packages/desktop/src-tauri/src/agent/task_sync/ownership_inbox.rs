@@ -15,6 +15,21 @@ fn ownership_inbox_assignee(group: &SnapshotGroup) -> Option<String> {
     Some(owner)
 }
 
+fn ownership_task_in_progress(group: &SnapshotGroup) -> bool {
+    let Some(content) = group
+        .files
+        .iter()
+        .find(|file| file.file_path == "task.json" && !file.deleted)
+        .map(|file| file.content.as_str())
+    else {
+        return false;
+    };
+    let Ok(task) = serde_json::from_str::<Value>(content) else {
+        return false;
+    };
+    task.get("status").and_then(Value::as_str) == Some("in_progress")
+}
+
 pub(super) struct OwnershipReview {
     pub(super) group: SnapshotGroup,
     pub(super) reason: String,
@@ -843,6 +858,7 @@ impl TaskSync {
             ..Default::default()
         };
         let mut head_tree: Option<(String, Arc<HashSet<String>>)> = None;
+        let mut observed_fallback_branch: Option<String> = None;
         for group in groups {
             let Some(task_id) = group.task_id.as_deref() else {
                 resolution.invalid.push(group.task_dir.clone());
@@ -877,6 +893,17 @@ impl TaskSync {
                 .filter(|branch| !branch.is_empty())
                 .map(str::to_string)
                 .collect();
+            let current_branch_fallback = if claims.is_empty()
+                && project_task_spaces.len() > 1
+                && ownership_task_in_progress(group)
+            {
+                if observed_fallback_branch.is_none() {
+                    observed_fallback_branch = Some(self.binding_head(binding).await?.0);
+                }
+                observed_fallback_branch.clone()
+            } else {
+                None
+            };
             let inferred = if explicit_branches.len() > 1 {
                 None
             } else if explicit_branches.len() == 1 {
@@ -895,7 +922,7 @@ impl TaskSync {
                     .and_then(Value::as_str)
                     .map(str::to_string)
             } else {
-                None
+                current_branch_fallback
             };
             let Some(inferred) = inferred else {
                 resolution.reviews.push(OwnershipReview {

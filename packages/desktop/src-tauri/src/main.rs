@@ -94,14 +94,13 @@ fn backup_label(outcome: &client_reset::ResetOutcome) -> String {
 }
 
 /// 切换服务器后任何本地步骤失败都把旧数据还回去，避免用户两边都登不上。
-fn rollback_server_switch(
-    reset: Option<&client_reset::ResetOutcome>,
-    error: String,
-) -> String {
+fn rollback_server_switch(reset: Option<&client_reset::ResetOutcome>, error: String) -> String {
     let Some(outcome) = reset else {
         return error;
     };
-    logging::warn(&format!("切换服务器后本地步骤失败，尝试恢复原数据：{error}"));
+    logging::warn(&format!(
+        "切换服务器后本地步骤失败，尝试恢复原数据：{error}"
+    ));
     match client_reset::restore(outcome) {
         Ok(()) => format!("{error}（已恢复原服务器的本地数据）"),
         Err(restore_error) => {
@@ -368,6 +367,16 @@ async fn desktop_logout(app: AppHandle, window: WebviewWindow) -> Result<(), Str
     ensure_board_caller(&app, &window)?;
     let auth = app.state::<DesktopAuthState>().inner().clone();
     clear_desktop_session(&app, &auth, true).await;
+    Ok(())
+}
+
+/// 下发任务遇到本地 Python 不可用时，当前 Board origin 请求回到本地运行环境门。
+/// 只做导航：不清会话、不清已保存密码、不退出登录。
+#[tauri::command]
+async fn runtime_open_gate(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
+    ensure_board_caller(&app, &window)?;
+    let state = app.state::<DesktopAuthState>().inner().clone();
+    navigate_local_login(&app, &state);
     Ok(())
 }
 
@@ -722,13 +731,7 @@ async fn apply_company_spec(
     strategy: String,
 ) -> Result<serde_json::Value, String> {
     ensure_board_caller(&app, &window)?;
-    agent_service::apply_company_spec(
-        &app,
-        &repo_path,
-        selection.as_deref(),
-        &strategy,
-    )
-    .await
+    agent_service::apply_company_spec(&app, &repo_path, selection.as_deref(), &strategy).await
 }
 
 #[tauri::command]
@@ -1283,6 +1286,7 @@ fn main() {
             runtime_status,
             runtime_set_node_path,
             runtime_install,
+            runtime_open_gate,
             live_control_pending,
             handoff_notice_pending,
             live_control_show,

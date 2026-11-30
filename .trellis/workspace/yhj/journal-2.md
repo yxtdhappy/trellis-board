@@ -293,3 +293,74 @@ Board 工件预览的 CSP 增加 img-src 'self' http://witops.weintdata.cn，历
 ### Status
 
 [OK] **Completed**
+
+
+## Session 91: 修复 Python 启动器 env 透传
+<!-- trellis-session: v=2 fp=77de2a3458e38409 -->
+
+**Date**: 2026-11-29
+**Task**: 修复 Python 启动器 env 透传
+**Package**: server
+**Branch**: `codex/fix-python-launcher-env`
+
+### Summary
+
+resolvePyLauncher 的 py -3 探测改为使用调用方注入 env；恢复 createTask 环境隔离，服务端测试与独立检查通过，并补充 Python runtime spec。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `a6a8703a` | fix(server): honor injected env in Python launcher probe |
+
+### Status
+
+[OK] **Completed**
+
+
+## Session 92: .agents 改为本机忽略并完成实机验收
+<!-- trellis-session: v=2 fp=c3a7197070b17cb8 -->
+
+**Date**: 2026-11-29
+**Task**: .agents 改为本机忽略并完成实机验收
+**Package**: server
+**Branch**: `main`
+
+### Summary
+
+Board 初始化不再提交 .agents，存量跟踪目录会递归移出索引并保留本机文件；无关暂存改动会失败关闭。已用 0.5.22 客户端完成成功、阻断和幂等实机验收。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `bdcc2708` | fix(desktop): keep .agents local-only |
+
+### Status
+
+[OK] **Completed**
+
+
+## Session 93: 完成分支选择与本地任务自动归属
+<!-- trellis-session: v=2 fp=5138afbbabaf3896 -->
+
+**Date**: 2026-11-29
+**Task**: 完成分支选择与本地任务自动归属
+**Package**: server
+**Branch**: `main`
+
+### Summary
+
+Board 创建任务始终显示分支下拉并自动匹配当前 Git 分支；未关联分支要求手动选择。本地 Agent 空分支在安全条件下自动绑定。实机验证 v0.5.22 客户端与 Team 服务，修复 Rust 测试编译并通过 v0.5.22 发布构建。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `ffb8bb1d` | feat(board): add branch selection and local task ownership |
+| `beffcf31` | fix(desktop): make ownership fallback tests compile |
+| `7834e029` | chore(task): bind release fix for 11-29-task-branch-select-auto-ownership |
+
+### Status
+
+[OK] **Completed**

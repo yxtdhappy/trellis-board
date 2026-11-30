@@ -15,7 +15,8 @@ import {
   SCHEMA_V16_SQL,
   SCHEMA_V17_SQL,
   SCHEMA_V18_TASK_OWNERSHIP_INBOX_COLUMNS,
-  SCHEMA_V19_SQL,
+  SCHEMA_V19_TASK_SPACE_COLUMNS,
+  SCHEMA_V20_SQL,
   hasColumn,
   rebuildTaskCommandTableForV16,
 } from './database-sql/index.js'
@@ -492,7 +493,15 @@ export function ensureV18Schema(db) {
 }
 
 export function ensureV19Schema(db) {
-  db.exec(SCHEMA_V19_SQL)
+  for (const [name, definition] of SCHEMA_V19_TASK_SPACE_COLUMNS) {
+    if (!hasColumn(db, 'sync_task_space', name)) {
+      db.exec(`ALTER TABLE sync_task_space ADD COLUMN ${name} ${definition}`)
+    }
+  }
+}
+
+export function ensureV20Schema(db) {
+  db.exec(SCHEMA_V20_SQL)
   const now = new Date().toISOString()
   db.prepare(`
     INSERT OR IGNORE INTO system_client_updates_config(

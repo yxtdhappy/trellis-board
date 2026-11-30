@@ -5,6 +5,13 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 async fn mock_inbox_server(
     statuses: Vec<u16>,
 ) -> (String, Arc<Mutex<Vec<Value>>>, tokio::task::JoinHandle<()>) {
+    mock_inbox_server_with_ownership(statuses, None).await
+}
+
+async fn mock_inbox_server_with_ownership(
+    statuses: Vec<u16>,
+    ownership_response: Option<Value>,
+) -> (String, Arc<Mutex<Vec<Value>>>, tokio::task::JoinHandle<()>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind inbox server");
@@ -13,6 +20,7 @@ async fn mock_inbox_server(
     let captured = bodies.clone();
     let statuses = Arc::new(statuses);
     let response_index = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let ownership_response = Arc::new(ownership_response);
     let server = tokio::spawn(async move {
         loop {
             let Ok((mut socket, _)) = listener.accept().await else {
@@ -21,6 +29,7 @@ async fn mock_inbox_server(
             let bodies = captured.clone();
             let statuses = statuses.clone();
             let response_index = response_index.clone();
+            let ownership_response = ownership_response.clone();
             tokio::spawn(async move {
                 let mut request = Vec::new();
                 let mut chunk = [0u8; 4096];
@@ -35,7 +44,10 @@ async fn mock_inbox_server(
                     }
                     request.extend_from_slice(&chunk[..read]);
                 };
-                let header = String::from_utf8_lossy(&request[..header_end]);
+                let header = String::from_utf8_lossy(&request[..header_end]).into_owned();
+                let mut request_line = header.lines().next().unwrap_or("").split_whitespace();
+                let method = request_line.next().unwrap_or("");
+                let path = request_line.next().unwrap_or("");
                 let content_length = header
                     .lines()
                     .find_map(|line| {
@@ -58,6 +70,21 @@ async fn mock_inbox_server(
                 )
                 .unwrap_or(Value::Null);
                 bodies.lock().await.push(body);
+                if method == "POST" && path.ends_with("/task-ownership") {
+                    let payload = ownership_response
+                        .as_ref()
+                        .as_ref()
+                        .cloned()
+                        .unwrap_or_else(|| json!({ "projectTaskSpaces": [], "tasks": [] }));
+                    let payload = serde_json::to_vec(&payload).expect("ownership response json");
+                    let response = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        payload.len()
+                    );
+                    let _ = socket.write_all(response.as_bytes()).await;
+                    let _ = socket.write_all(&payload).await;
+                    return;
+                }
                 let index = response_index.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 let status = statuses
                     .get(index)
@@ -97,6 +124,21 @@ async fn inbox_fixture(
     Arc<Mutex<Vec<Value>>>,
     tokio::task::JoinHandle<()>,
 ) {
+    inbox_fixture_with_ownership(prefix, statuses, None).await
+}
+
+async fn inbox_fixture_with_ownership(
+    prefix: &str,
+    statuses: Vec<u16>,
+    ownership_response: Option<Value>,
+) -> (
+    PathBuf,
+    Arc<ConfigStore>,
+    Arc<TaskSync>,
+    AgentBinding,
+    Arc<Mutex<Vec<Value>>>,
+    tokio::task::JoinHandle<()>,
+) {
     let (root, store, _sync, binding) = test_task_sync_fixture(prefix).await;
     let repo = Path::new(&binding.repo_path);
     init_git_repo(repo);
@@ -109,11 +151,43 @@ async fn inbox_fixture(
         .save_config(test_config(binding.clone()))
         .await
         .expect("config");
-    let (server_url, bodies, server) = mock_inbox_server(statuses).await;
+    let (server_url, bodies, server) =
+        mock_inbox_server_with_ownership(statuses, ownership_response).await;
     let api = Arc::new(ApiClient::new(&server_url, None, None).expect("api"));
     let sync = Arc::new(TaskSync::new(store.clone(), api, Arc::new(|_| {})));
     sync.set_bindings(vec![binding.clone()]).await;
     (root, store, sync, binding, bodies, server)
+}
+
+async fn write_raw_task_json(repo: &Path, task_dir: &str, content: &str) {
+    let directory = repo.join(task_dir);
+    tokio::fs::create_dir_all(&directory)
+        .await
+        .expect("task directory");
+    tokio::fs::write(directory.join("task.json"), content)
+        .await
+        .expect("task json");
+}
+
+async fn install_set_branch_script(repo: &Path) {
+    let scripts = repo.join(".trellis").join("scripts");
+    tokio::fs::create_dir_all(&scripts)
+        .await
+        .expect("scripts directory");
+    tokio::fs::write(
+        scripts.join("task.py"),
+        r#"import json
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[2]) / "task.json"
+task = json.loads(path.read_text(encoding="utf-8"))
+task["branch"] = sys.argv[3]
+path.write_text(json.dumps(task, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+"#,
+    )
+    .await
+    .expect("task.py");
 }
 
 async fn write_ownership_cursor(
@@ -150,6 +224,199 @@ fn rejection() -> Value {
         "createdAt": "2026-11-18T00:00:00.000Z",
         "blockedAt": "2026-11-18T00:00:01.000Z",
     })
+}
+
+#[tokio::test]
+async fn in_progress_empty_branch_uses_checked_out_binding_branch() {
+    let (root, _store, sync, binding, _bodies, server) = inbox_fixture_with_ownership(
+        "ownership-in-progress-fallback",
+        vec![200],
+        Some(json!({
+            "projectTaskSpaces": [
+                { "taskSpaceId": "space-1", "branchName": "main" },
+                { "taskSpaceId": "space-2", "branchName": "dev" }
+            ],
+            "tasks": []
+        })),
+    )
+    .await;
+    let repo = Path::new(&binding.repo_path);
+    let task_dir = ".trellis/tasks/in-progress";
+    write_raw_task_json(
+        repo,
+        task_dir,
+        "{\"id\":\"in-progress\",\"branch\":null,\"status\":\"in_progress\"}\n",
+    )
+    .await;
+    install_set_branch_script(repo).await;
+
+    let groups = sync
+        .local_groups(&binding, None)
+        .await
+        .expect("local groups");
+    let resolution = sync
+        .resolve_task_ownership(&binding, &groups)
+        .await
+        .expect("current branch fallback");
+
+    assert!(resolution.syncable.contains_key(task_dir));
+    let task: Value = serde_json::from_str(
+        &tokio::fs::read_to_string(repo.join(task_dir).join("task.json"))
+            .await
+            .expect("task json"),
+    )
+    .expect("valid task json");
+    assert_eq!(task["branch"], json!("main"));
+    assert_eq!(task["status"], json!("in_progress"));
+
+    server.abort();
+    let _ = tokio::fs::remove_dir_all(root).await;
+}
+
+#[tokio::test]
+async fn planning_empty_branch_remains_pending_ownership() {
+    let (root, _store, sync, binding, _bodies, server) = inbox_fixture_with_ownership(
+        "ownership-planning-no-fallback",
+        vec![200],
+        Some(json!({
+            "projectTaskSpaces": [
+                { "taskSpaceId": "space-1", "branchName": "main" },
+                { "taskSpaceId": "space-2", "branchName": "dev" }
+            ],
+            "tasks": []
+        })),
+    )
+    .await;
+    let repo = Path::new(&binding.repo_path);
+    let task_dir = ".trellis/tasks/planning";
+    write_raw_task_json(
+        repo,
+        task_dir,
+        "{\"id\":\"planning\",\"branch\":null,\"status\":\"planning\"}\n",
+    )
+    .await;
+
+    let groups = sync
+        .local_groups(&binding, None)
+        .await
+        .expect("local groups");
+    let resolution = sync
+        .resolve_task_ownership(&binding, &groups)
+        .await
+        .expect("ownership resolution");
+
+    assert_eq!(resolution.reviews.len(), 1);
+    assert_eq!(resolution.reviews[0].reason, "TASK_OWNERSHIP_REQUIRED");
+    let task: Value = serde_json::from_str(
+        &tokio::fs::read_to_string(repo.join(task_dir).join("task.json"))
+            .await
+            .expect("task json"),
+    )
+    .expect("valid task json");
+    assert!(task["branch"].is_null());
+
+    server.abort();
+    let _ = tokio::fs::remove_dir_all(root).await;
+}
+
+#[tokio::test]
+async fn existing_other_branch_claim_wins_over_current_branch_fallback() {
+    let (root, _store, sync, binding, _bodies, server) = inbox_fixture_with_ownership(
+        "ownership-claim-before-fallback",
+        vec![200],
+        Some(json!({
+            "projectTaskSpaces": [
+                { "taskSpaceId": "space-1", "branchName": "main" },
+                { "taskSpaceId": "space-2", "branchName": "dev" }
+            ],
+            "tasks": [{
+                "taskId": "claimed",
+                "claims": [{
+                    "taskSpaceId": "space-2",
+                    "branchName": "dev",
+                    "taskBranch": "dev"
+                }]
+            }]
+        })),
+    )
+    .await;
+    let repo = Path::new(&binding.repo_path);
+    let task_dir = ".trellis/tasks/claimed";
+    write_raw_task_json(
+        repo,
+        task_dir,
+        "{\"id\":\"claimed\",\"branch\":null,\"status\":\"in_progress\"}\n",
+    )
+    .await;
+    install_set_branch_script(repo).await;
+
+    let groups = sync
+        .local_groups(&binding, None)
+        .await
+        .expect("local groups");
+    let resolution = sync
+        .resolve_task_ownership(&binding, &groups)
+        .await
+        .expect("claim resolution");
+
+    assert!(!resolution.syncable.contains_key(task_dir));
+    assert_eq!(resolution.paused.len(), 1);
+    let task: Value = serde_json::from_str(
+        &tokio::fs::read_to_string(repo.join(task_dir).join("task.json"))
+            .await
+            .expect("task json"),
+    )
+    .expect("valid task json");
+    assert_eq!(task["branch"], json!("dev"));
+
+    server.abort();
+    let _ = tokio::fs::remove_dir_all(root).await;
+}
+
+#[tokio::test]
+async fn current_branch_fallback_requires_real_binding_branch() {
+    let (root, _store, sync, mut binding, _bodies, server) = inbox_fixture_with_ownership(
+        "ownership-branch-guard-before-fallback",
+        vec![200],
+        Some(json!({
+            "projectTaskSpaces": [
+                { "taskSpaceId": "space-1", "branchName": "main" },
+                { "taskSpaceId": "space-2", "branchName": "dev" }
+            ],
+            "tasks": []
+        })),
+    )
+    .await;
+    let repo = Path::new(&binding.repo_path);
+    let task_dir = ".trellis/tasks/guarded";
+    write_raw_task_json(
+        repo,
+        task_dir,
+        "{\"id\":\"guarded\",\"branch\":null,\"status\":\"in_progress\"}\n",
+    )
+    .await;
+    binding.branch_name = "dev".to_string();
+    let groups = sync
+        .local_groups(&binding, None)
+        .await
+        .expect("local groups");
+
+    let error = match sync.resolve_task_ownership(&binding, &groups).await {
+        Ok(_) => panic!("real branch must match binding before fallback"),
+        Err(error) => error,
+    };
+
+    assert_eq!(error.code, code::BRANCH_MISMATCH);
+    let task: Value = serde_json::from_str(
+        &tokio::fs::read_to_string(repo.join(task_dir).join("task.json"))
+            .await
+            .expect("task json"),
+    )
+    .expect("valid task json");
+    assert!(task["branch"].is_null());
+
+    server.abort();
+    let _ = tokio::fs::remove_dir_all(root).await;
 }
 
 #[tokio::test]

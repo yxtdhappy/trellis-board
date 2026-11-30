@@ -1,0 +1,2 @@
+{"file": ".trellis/spec/desktop/tauri-commands/index.md", "reason": "桌面客户端初始化、进程启动、错误处理和验证约束"}
+{"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "复用 build_environment，避免新增环境白名单或重复实现"}

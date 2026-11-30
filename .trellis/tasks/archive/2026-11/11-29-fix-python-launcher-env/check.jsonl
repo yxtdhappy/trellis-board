@@ -1,0 +1,3 @@
+{"file": ".trellis/spec/guides/index.md", "reason": "共享检查规范与验证基线"}
+{"file": ".trellis/tasks/archive/2026-11/11-27-plugin-python-runtime/check-report.md", "reason": "既有 Python runtime 检查覆盖与门禁证据"}
+{"file": ".trellis/tasks/archive/2026-11/11-27-plugin-python-runtime/api-e2e-report.md", "reason": "判断无 API 变更时 API E2E 是否适用"}

@@ -1,8 +1,5 @@
-export const SCHEMA_V19_SQL = `
-  CREATE TABLE IF NOT EXISTS system_client_updates_config (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
-    upstream_url TEXT NOT NULL DEFAULT '',
-    updated_by_user_id TEXT REFERENCES user_account(id) ON DELETE SET NULL,
-    updated_at TEXT NOT NULL
-  );
-`
+export const SCHEMA_V19_TASK_SPACE_COLUMNS = [['is_worktree', 'INTEGER NOT NULL DEFAULT 0']]
+
+export const SCHEMA_V19_SQL = SCHEMA_V19_TASK_SPACE_COLUMNS.map(
+  ([name, definition]) => `ALTER TABLE sync_task_space ADD COLUMN ${name} ${definition};`,
+).join('\n')
