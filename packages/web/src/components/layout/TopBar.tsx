@@ -26,6 +26,7 @@ import { cn } from '@/lib/utils'
 import { useAppearance } from '@/app/theme'
 import { TrellisLogo } from '@/components/layout/TrellisLogo'
 import { withBasePath } from '@/lib/base-path.js'
+import { clientVersionUpdateLabel } from '@/lib/client-update.js'
 import { PreferencesDialog } from '@/features/settings/PreferencesDialog'
 import { initials } from '@/features/board/task-view'
 import { TeamSwitcher } from '@/features/admin/TeamSwitcher'
@@ -65,6 +66,8 @@ type TopBarProps = {
   brandName: string
   version?: string
   serverVersion?: string
+  updateAvailable?: boolean
+  latestVersion?: string
   onOpenUpdate?: () => void
   onOpenRail?: () => void
   nav: BoardNavItem[]
@@ -87,6 +90,8 @@ export function TopBar({
   brandName,
   version,
   serverVersion,
+  updateAvailable = false,
+  latestVersion,
   onOpenUpdate,
   onOpenRail,
   nav,
@@ -111,6 +116,14 @@ export function TopBar({
   const nextTheme = resolvedTheme === 'dark' ? 'light' : 'dark'
   const themeLabel = resolvedTheme === 'dark' ? '切换到浅色主题' : '切换到深色主题'
   const displayVersion = onOpenUpdate ? version : serverVersion
+  const versionUpdateLabel =
+    displayVersion && onOpenUpdate
+      ? clientVersionUpdateLabel({
+          version: displayVersion,
+          updateAvailable,
+          latestVersion,
+        })
+      : null
 
   // 插件多到需要横向滚动时，切到视口外的面板要把它滚进来
   useEffect(() => {
@@ -174,17 +187,31 @@ export function TopBar({
               {brandName}
             </a>
             {displayVersion ? (
-              onOpenUpdate ? (
-                <Button
-                  type="button"
-                  variant="link"
-                  size="xs"
-                  className="mt-0.5 h-auto justify-start p-0 text-2xs font-medium text-muted-foreground hover:text-foreground"
-                  onClick={onOpenUpdate}
-                  aria-label={`客户端版本 v${displayVersion}，检查更新`}
-                >
-                  v{displayVersion}
-                </Button>
+              onOpenUpdate && versionUpdateLabel ? (
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <Button
+                        type="button"
+                        variant="link"
+                        size="xs"
+                        className="mt-0.5 h-auto w-fit justify-start gap-1 p-0 text-2xs font-medium text-muted-foreground hover:text-foreground"
+                        onClick={onOpenUpdate}
+                        aria-label={versionUpdateLabel.ariaLabel}
+                      />
+                    }
+                  >
+                    <span>v{displayVersion}</span>
+                    {updateAvailable ? (
+                      <span
+                        data-slot="update-dot"
+                        className="size-1.5 shrink-0 rounded-full bg-destructive no-underline"
+                        aria-hidden="true"
+                      />
+                    ) : null}
+                  </TooltipTrigger>
+                  <TooltipContent>{versionUpdateLabel.tooltip}</TooltipContent>
+                </Tooltip>
               ) : (
                 <span
                   className="mt-1 text-2xs font-medium text-muted-foreground"

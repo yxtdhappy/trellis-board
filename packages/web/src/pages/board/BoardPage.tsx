@@ -20,6 +20,7 @@ import type { TaskLocalState } from '@/features/board/TaskCard'
 import { toast } from 'sonner'
 import { errorMessage, listen } from '@/desktop/tauri'
 import { UpdateDialog } from '@/desktop/UpdateDialog'
+import { useClientUpdate } from '@/hooks/useClientUpdate'
 import { useServerVersion } from '@/hooks/useServerVersion'
 import { Overview } from '@/features/board/Overview'
 import { OwnershipInboxPanel } from '@/features/board/OwnershipInboxPanel'
@@ -126,6 +127,7 @@ export function BoardPage() {
   // 浏览器客户端页面走本机 headless agent 的 HTTP 桥，两者都算「桌面能力可用」。
   const desktopInvoke = transportInvoke
   const isTauri = Boolean(desktopInvoke)
+  const clientUpdate = useClientUpdate(isTauri)
   const role = resolveRuntimeRole({
     injected: (window as Window & { __TRELLIS_ROLE__?: string }).__TRELLIS_ROLE__,
     build: import.meta.env.VITE_TRELLIS_ROLE,
@@ -430,6 +432,8 @@ export function BoardPage() {
         brandName={brandName}
         version={clientVersion || undefined}
         serverVersion={serverVersion || undefined}
+        updateAvailable={clientUpdate.available}
+        latestVersion={clientUpdate.latestVersion || undefined}
         onOpenUpdate={isTauri ? () => setUpdateOpen(true) : undefined}
         onOpenRail={() => setRailOpen(true)}
         nav={navItems}
