@@ -74,3 +74,26 @@
 ### Status
 
 [OK] **Completed**
+
+
+## Session 67: 修复 Windows 绿色便携版系统通知并统一客户端通知实现
+<!-- trellis-session: v=2 fp=da24729597eb2590 -->
+
+**Date**: 2026-11-30
+**Task**: 修复 Windows 绿色便携版系统通知并统一客户端通知实现
+**Package**: server
+**Branch**: `main`
+
+### Summary
+
+启动时通过原生 Win32 Registry API 先读后写自动注册 HKCU AppUserModelId（值一致时跳过写入），并将 notify_handoff_terminal 统一迁移至 tauri-plugin-notification，移除旧的 PowerShell ToastText02 绕行代码。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `400fb86b` | fix(desktop): 启动时自动注册 Windows AUMID 并统一客户端系统通知 |
+
+### Status
+
+[OK] **Completed**
