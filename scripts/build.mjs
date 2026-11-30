@@ -55,7 +55,6 @@ if (resolved.help) {
       commandOptions: COMMAND_OPTIONS,
       examples: [
         'Linux/macOS:  VITE_TRELLIS_ROLE=client yarn build',
-        'PowerShell:   $env:TRELLIS_UPDATE_SERVER="https://example.com"; yarn build --target=desktop',
         '通用 CLI:     yarn build --role=client / yarn build --target=all',
       ],
     }),
@@ -76,7 +75,6 @@ const desktopDir = path.join(ROOT_DIR, 'packages', 'desktop')
 const summary = formatEnvSummary(`[build:${target}]`, resolved, [
   'TRELLIS_BOARD_APP_NAME',
   'VITE_TRELLIS_ROLE',
-  'TRELLIS_UPDATE_SERVER',
 ])
 if (summary) console.log(summary)
 

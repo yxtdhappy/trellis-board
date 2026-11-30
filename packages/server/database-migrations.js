@@ -15,6 +15,7 @@ import {
   SCHEMA_V16_SQL,
   SCHEMA_V17_SQL,
   SCHEMA_V18_TASK_OWNERSHIP_INBOX_COLUMNS,
+  SCHEMA_V19_SQL,
   hasColumn,
   rebuildTaskCommandTableForV16,
 } from './database-sql/index.js'
@@ -488,6 +489,16 @@ export function ensureV18Schema(db) {
       db.exec(`ALTER TABLE sync_task_ownership_inbox ADD COLUMN ${name} ${definition}`)
     }
   }
+}
+
+export function ensureV19Schema(db) {
+  db.exec(SCHEMA_V19_SQL)
+  const now = new Date().toISOString()
+  db.prepare(`
+    INSERT OR IGNORE INTO system_client_updates_config(
+      id, upstream_url, updated_by_user_id, updated_at
+    ) VALUES (1, '', NULL, ?)
+  `).run(now)
 }
 
 export function backupBeforeUpgrade(db, databaseFile) {

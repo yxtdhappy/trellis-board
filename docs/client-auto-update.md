@@ -4,18 +4,17 @@
 
 ---
 
-## 1. 工作原理与更新源优先级
+## 1. 工作原理与更新源配置
 
-Team 服务端内置免登录只读端点 `/client-updates/`，直接托管便携包产物（`latest.json` 与 `TrellisBoard_<version>_x64-portable.zip`），无需单独搭建文件服务器。
+Team 服务端内置免登录只读端点 `/client-updates/`，统一向桌面客户端提供便携包产物（`latest.json` 与 `TrellisBoard_<version>_x64-portable.zip`）。
 
-Tauri 客户端按以下优先级确定更新源：
-
-1. **构建期显式指定 `TRELLIS_UPDATE_SERVER`（最高优先级）**：
-   打包时传入环境变量 `TRELLIS_UPDATE_SERVER`（或 `yarn build --target=desktop --update-server=https://...`），客户端固定向 `<TRELLIS_UPDATE_SERVER>/latest.json` 检查更新。
-2. **运行时自动回退到当前 Team 服务端（内网默认推荐）**：
-   构建期未设置 `TRELLIS_UPDATE_SERVER` 时，客户端在启动读取本地配置（或登录后）自动拼接当前连接的 Team 服务端根地址：`<serverUrl>/client-updates`。
-   - 同一份通用 Windows 安装包可适配任意内网 IP / 域名 / 端口，更换服务端地址无需重新编译客户端；
-   - 未登录且未配置构建期地址时，托盘「检查更新」自动置灰且不发起网络请求；登录成功后立即激活并触发一次检查。
+- **客户端固定走服务端 `/client-updates`**：桌面客户端打包不再注入构建期更新地址，启动读取本地配置或登录 Team 服务端后，自动拼接当前连接的看板根地址：`<serverUrl>/client-updates`。
+  - 同一份通用 Windows 安装包可适配任意内网 IP / 域名 / 端口与子路径，更换服务端或更新存储无需重新编译客户端；
+  - 未登录时托盘「检查更新」自动置灰且不发起网络请求；登录成功后立即激活并触发一次检查。
+- **服务端双源可配置（仅系统管理员热切换）**：
+  - **本地目录模式（默认）**：从 `<TRELLIS_BOARD_DATA_DIR>/client-updates`（可用 `TRELLIS_CLIENT_UPDATES_DIR` 覆盖）读取文件。
+  - **在线更新源模式（如 MinIO OSS）**：系统管理员登录「团队管理 → 客户端更新」页面，填写允许匿名 HTTP 只读的在线根地址（例如 `http://oss.weintdata.cn:9000/comm-fat/weint-spec-board`），可点击「测试连接」验证 `latest.json`，保存后**立即热生效（无需重启服务端）**；清空或点击「恢复本地目录」即可秒级切回本地目录模式。
+  - 在线模式下，Team 服务端对 `/client-updates/*` 执行透明流式代理（强制 `latest.json` `no-store` 且限制 ≤ 64 KiB，`.zip` 流式透传并在断连时中止上游），即使 MinIO 仅内网可达，经反代访问看板的客户端也可正常更新。
 
 客户端检查与安装流程：
 1. 启动 5 秒后首次检查，之后每 6 小时检查一次（也可在顶栏客户端版本号或托盘「检查更新」手动触发）。
@@ -65,7 +64,7 @@ yarn start --data-dir=/var/lib/trellis-board --client-updates-dir=/var/lib/trell
 2. **阶段 2 — 构建 Windows 客户端便携包（Windows Jenkins Agent）**：
    - 环境要求：Node.js 24+、Yarn 3.5（`corepack enable`）、Rust stable（MSVC toolchain）、VS Build Tools C++、Tauri CLI v2。
    - 若服务端版本与客户端版本需要保持同步，可在构建前确认 `package.json` / `packages/desktop/src-tauri/tauri.conf.json` / `Cargo.toml` 版本已通过 `yarn release:desktop` 递增或由流水线统一对齐。
-   - 执行构建与打包（不传 `TRELLIS_UPDATE_SERVER` 即可启用「自动跟随当前登录 Team 服务端 `/client-updates`」）：
+   - 执行构建与打包（客户端固定跟随当前登录 Team 服务端 `/client-updates`）：
      ```powershell
      yarn install --immutable
      yarn build --target=desktop-ui
@@ -195,6 +194,6 @@ curl -I "https://<team-server>/client-updates/$FILE"
   - 下载暂存目录：`%LOCALAPPDATA%\TrellisBoard\data\updates\<version>\`
   - 通知去重文件：`%LOCALAPPDATA%\TrellisBoard\data\update-state.json`
 - **常见问题**：
-  - 托盘「检查更新」置灰：未配置 `TRELLIS_UPDATE_SERVER` 且尚未登录 Team 服务端；登录一次或配置 `client.json` 中的 `serverUrl` 后自动启用。
+  - 托盘「检查更新」置灰：尚未登录 Team 服务端；登录一次或配置 `client.json` 中的 `serverUrl` 后自动启用。
   - 更新失败「SHA-256 校验失败」或 `404`：确认是否先上传了 `latest.json` 后上传 `.zip`，或两者版本不匹配。
 - **紧急止血回滚**：删除或重命名服务端托管目录中的 `latest.json`（例如改为 `latest.json.disabled`），或将其回退为旧版本清单；已运行中的客户端不会受影响。

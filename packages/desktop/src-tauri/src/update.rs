@@ -17,7 +17,6 @@ use self::manifest::{Release, MAX_MANIFEST_BYTES};
 mod manifest;
 mod package;
 
-pub const UPDATE_SERVER: Option<&str> = option_env!("TRELLIS_UPDATE_SERVER");
 const STARTUP_DELAY: Duration = Duration::from_secs(5);
 const CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
@@ -50,7 +49,6 @@ pub struct UpdateApplyResult {
 }
 
 pub struct UpdateManager {
-    compile_base: Option<String>,
     runtime_base: Mutex<Option<String>>,
     tray_item: Mutex<Option<MenuItem<Wry>>>,
     current: String,
@@ -63,17 +61,11 @@ pub struct UpdateManager {
 impl UpdateManager {
     fn new(initial_server_url: Option<&str>) -> Self {
         let current = env!("CARGO_PKG_VERSION").to_string();
-        let compile_base = configured_base();
-        let runtime_base = if compile_base.is_some() {
-            None
-        } else {
-            initial_server_url.and_then(normalize_server_base)
-        };
-        let base = resolve_effective_base(compile_base.as_deref(), runtime_base.as_deref());
+        let runtime_base = initial_server_url.and_then(normalize_server_base);
         let status = UpdateStatus {
-            enabled: base.is_some(),
+            enabled: runtime_base.is_some(),
             current_version: current.clone(),
-            server: base,
+            server: runtime_base.clone(),
             latest: None,
             update_available: false,
             checked_at: None,
@@ -85,7 +77,6 @@ impl UpdateManager {
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
         Self {
-            compile_base,
             runtime_base: Mutex::new(runtime_base),
             tray_item: Mutex::new(None),
             current,
@@ -97,9 +88,6 @@ impl UpdateManager {
     }
 
     fn effective_base(&self) -> Option<String> {
-        if let Some(base) = &self.compile_base {
-            return Some(base.clone());
-        }
         self.runtime_base
             .lock()
             .map(|value| value.clone())
@@ -140,7 +128,7 @@ impl UpdateManager {
 pub fn enabled(app: &AppHandle) -> bool {
     app.try_state::<UpdateManager>()
         .map(|manager| manager.is_enabled())
-        .unwrap_or_else(|| configured_base().is_some())
+        .unwrap_or(false)
 }
 
 pub fn set_tray_item(app: &AppHandle, item: MenuItem<Wry>) {
@@ -217,25 +205,6 @@ pub(crate) fn normalize_server_base(raw: &str) -> Option<String> {
     ))
 }
 
-pub(crate) fn resolve_effective_base(
-    compile_base: Option<&str>,
-    runtime_base: Option<&str>,
-) -> Option<String> {
-    compile_base.or(runtime_base).map(str::to_string)
-}
-
-fn configured_base() -> Option<String> {
-    let raw = UPDATE_SERVER?.trim();
-    if raw.is_empty() {
-        return None;
-    }
-    let url = url::Url::parse(raw).ok()?;
-    if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
-        return None;
-    }
-    Some(raw.trim_end_matches('/').to_string())
-}
-
 pub fn register(app: &AppHandle, initial_server_url: Option<&str>) {
     let manager = UpdateManager::new(initial_server_url);
     let initial_base = manager.effective_base();
@@ -264,7 +233,7 @@ pub fn register(app: &AppHandle, initial_server_url: Option<&str>) {
     if let Some(base) = initial_base {
         logging::info(&format!("自动更新已启用：{base}，当前版本 {current}"));
     } else {
-        logging::info("未配置构建期更新服务器，将在连接 Team 服务端后自动启用更新检查");
+        logging::info("尚未连接 Team 服务端，将在登录后自动启用更新检查");
     }
 
     let loop_app = app.clone();
@@ -287,9 +256,6 @@ pub fn set_server_url(app: &AppHandle, board_url: Option<&str>) {
     let Some(manager) = app.try_state::<UpdateManager>() else {
         return;
     };
-    if manager.compile_base.is_some() {
-        return;
-    }
     let next = board_url.and_then(normalize_server_base);
     {
         let mut guard = manager

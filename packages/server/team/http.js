@@ -45,6 +45,7 @@ import {
   teamPluginsEnabled,
 } from './http/common.js'
 import { createRequestContext } from './http/context.js'
+import { createClientUpdatesConfigService } from './client-updates-config.js'
 import { createClientUpdatesHandler } from './http/client-updates.js'
 import { createWorkspaceTemplateRoutes } from './http/routes/workspace-template.js'
 import { createAgentRoutes } from './http/routes/agent.js'
@@ -69,6 +70,7 @@ function createRequestHandler({
   taskCommands,
   taskControl,
   archiveGitSync,
+  clientUpdatesConfig,
   agentService,
   agentEvents,
   boardEvents,
@@ -93,6 +95,7 @@ function createRequestHandler({
     taskCommands,
     taskControl,
     archiveGitSync,
+    clientUpdatesConfig,
     agentService,
     agentEvents,
     boardEvents,
@@ -168,7 +171,7 @@ function createRequestHandler({
       return
     }
     if (url.pathname === '/client-updates' || url.pathname.startsWith('/client-updates/')) {
-      serveClientUpdates(request, response, url)
+      await serveClientUpdates(request, response, url)
       return
     }
     if (!url.pathname.startsWith('/api/')) {
@@ -529,8 +532,13 @@ export async function createTeamRuntime({
       (dataDir === defaultDataDir
         ? resolveClientUpdatesDir()
         : path.join(path.resolve(dataDir), 'client-updates'))
+    const clientUpdatesConfig = createClientUpdatesConfigService({
+      db,
+      clientUpdatesDir: resolvedClientUpdatesDir,
+    })
     const serveClientUpdates = createClientUpdatesHandler({
       clientUpdatesDir: resolvedClientUpdatesDir,
+      getUpstreamUrl: () => clientUpdatesConfig.getUpstreamUrl(),
     })
     const requestHandler = createRequestHandler({
       config,
@@ -543,6 +551,7 @@ export async function createTeamRuntime({
       taskCommands,
       taskControl,
       archiveGitSync,
+      clientUpdatesConfig,
       agentService,
       agentEvents,
       boardEvents,

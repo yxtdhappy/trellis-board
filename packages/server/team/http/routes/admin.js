@@ -29,6 +29,7 @@ export function createAdminRoutes(ctx) {
     db,
     taskSpaces,
     archiveGitSync,
+    clientUpdatesConfig,
     agentService,
     publishTaskControlChanged,
     requireActor,
@@ -38,6 +39,25 @@ export function createAdminRoutes(ctx) {
     const { pathname } = url
     const actor = requireActor(request)
 
+    if (pathname === '/api/admin/client-updates/config' && request.method === 'GET') {
+      requireAdmin(actor)
+      sendJson(response, 200, { config: clientUpdatesConfig.getConfig() })
+      return true
+    }
+    if (pathname === '/api/admin/client-updates/config' && request.method === 'PATCH') {
+      requireAdmin(actor)
+      sendJson(response, 200, {
+        config: clientUpdatesConfig.updateConfig(actor, await readJsonBody(request)),
+      })
+      return true
+    }
+    if (pathname === '/api/admin/client-updates/config/test' && request.method === 'POST') {
+      requireAdmin(actor)
+      sendJson(response, 200, {
+        result: await clientUpdatesConfig.testConnection(await readJsonBody(request)),
+      })
+      return true
+    }
     if (pathname === '/api/admin/archive-sync' && request.method === 'GET') {
       requireAdmin(actor)
       sendJson(response, 200, archiveGitSync.overview())

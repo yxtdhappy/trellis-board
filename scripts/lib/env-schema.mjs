@@ -166,13 +166,6 @@ export const ENV_SCHEMA = [
     scopes: ['dev'],
     description: '启用桌面客户端 HTTP 追踪日志（--no-http-trace 清除该变量）',
   },
-  {
-    env: 'TRELLIS_UPDATE_SERVER',
-    flag: 'update-server',
-    type: 'string',
-    scopes: ['build'],
-    description: '构建桌面端时注入的更新服务器地址',
-  },
 
   // 测试 (test)
   {

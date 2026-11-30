@@ -3,6 +3,7 @@ export const AUDIT_PAGE_LIMIT = 100
 export type AdminView =
   | 'project-access'
   | 'archive-sync'
+  | 'client-updates'
   | 'users'
   | 'teams'
   | 'plugins'
@@ -290,4 +291,26 @@ export type ArchiveCredentialInput = {
   username?: string
   token?: string
   privateKey?: string
+}
+
+export type ClientUpdatesConfig = {
+  mode: 'local' | 'remote'
+  upstreamUrl: string
+  localDir: string
+  updatedAt: string | null
+  updatedBy: {
+    id: string
+    username: string
+    displayName: string
+  } | null
+}
+
+export type ClientUpdatesTestResult = {
+  ok: boolean
+  upstreamUrl: string
+  manifestUrl: string
+  status: number | null
+  version: string | null
+  file: string | null
+  error: string | null
 }

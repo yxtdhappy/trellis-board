@@ -343,8 +343,7 @@
   （`{version,file,sha256,size,notes,publishedAt}`），不得把 `latest.json` 塞进 ZIP。
 - 客户端只分发绿色 ZIP：`bundle.active = false`，保留 `bundle.icon`（tauri-build 靠它写 EXE 图标和版本资源），
   不得重新开启 `bundle.targets`、`installerHooks`、`install.ps1`/`uninstall.ps1` 或 NSIS 工具缓存。
-- 更新服务器只在构建时通过 `TRELLIS_UPDATE_SERVER` 注入（`build.rs` 声明 `rerun-if-env-changed`，Rust 用
-  `option_env!`）；未设置、空值或非 http(s) 时更新整体关闭，不得退回运行时配置或默认公网地址。
+- 客户端自动更新源统一由运行时所连 Team 服务端派生（`<serverUrl>/client-updates`），已移除构建期 `TRELLIS_UPDATE_SERVER` 注入；未连接服务端时更新关闭，不发起网络请求。服务端默认托管本地目录，并支持系统管理员在管理后台热配置在线更新源（如 MinIO OSS）。
 - 分发出口：CI 上传 `trellis-board-desktop-windows` artifact，并在 `v*` tag 或手动触发带 `release_tag` 时
   把 zip、`.sha256`、`latest.json` 作为 Release 资产上传；artifact 永远是外层 zip 包，需要裸文件时走 Release。
 - 版本号以仓库签入值为准（发版脚本写入）；CI 的 `Resolve release version` 取 `v<major>.<minor>.<patch>`，

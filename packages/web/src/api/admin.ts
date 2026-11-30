@@ -51,3 +51,8 @@ export {
   updateArchiveSyncConfig,
   updateArchiveSyncCredential,
 } from './admin/archive-sync.ts'
+export {
+  fetchClientUpdatesConfig,
+  testClientUpdatesConfig,
+  updateClientUpdatesConfig,
+} from './admin/client-updates.ts'

@@ -416,12 +416,9 @@ yarn build --target=portable
 - `packages\desktop\src-tauri\target\release\bundle\portable\TrellisBoard_<version>_x64-portable.zip`
 - `packages\desktop\src-tauri\target\release\bundle\portable\latest.json`
 
-更新服务器地址在构建时通过环境变量 `TRELLIS_UPDATE_SERVER` 注入（例如
-`$env:TRELLIS_UPDATE_SERVER = 'https://example.com/trellis-board'` 后再执行 `cargo tauri build`）。
-未设置、空值或不是合法的 http(s) 地址时，客户端彻底关闭更新检查，托盘「检查更新」置灰，
-更新对话框显示「未配置更新服务器」。该地址无法在运行时修改，换服务器需要重新打包。
+客户端构建不再注入固定更新地址，统一在登录后向当前连接的 Team 服务端 `<serverUrl>/client-updates` 检查与下载更新；服务端默认托管本地目录，也可由系统管理员在「团队管理 → 客户端更新」页面热切换为 MinIO OSS 等在线更新源。
 
-CI（`.github/workflows/windows.yml`）从仓库变量 `vars.TRELLIS_UPDATE_SERVER` 读取同一地址并传给 `tauri build`；
+CI（`.github/workflows/windows.yml`）直接执行 `yarn build --target=desktop --skip-ui` 与便携打包，
 跑完仍上传 `trellis-board-desktop-windows` artifact（zip + sha256 + `latest.json`）；
 推送 `v*` tag 或手动触发时填写 `release_tag` 输入，还会把这三项作为 Release 资产挂到该 tag 的 Release 上。
 发布时版本号不需要手工改：`Resolve release version` 从 tag 取版本，`Stamp version from tag` 在构建前写入
@@ -474,10 +471,10 @@ packages\desktop\src-tauri\target\release\bundle\portable\TrellisBoard_<version>
 
 ## 自动更新
 
-桌面客户端支持两级更新源（完整部署与内网 Jenkins 一体化发布流程见 [客户端自动更新指南](../../docs/client-auto-update.md)）：
+桌面客户端统一向当前连接的 Team 服务端 `<serverUrl>/client-updates` 检查与下载更新（无需为不同内网地址或更新存储重编 EXE；完整部署与 MinIO OSS 接入指南见 [客户端自动更新指南](../../docs/client-auto-update.md)）：
 
-1. **构建期显式配置**：配置了 `TRELLIS_UPDATE_SERVER` 的正式构建优先向 `<TRELLIS_UPDATE_SERVER>/latest.json` 检查更新；
-2. **Team 服务端内置回退**：未配置 `TRELLIS_UPDATE_SERVER` 时，客户端自动向当前连接的 Team 服务端 `<serverUrl>/client-updates` 检查与下载更新（无需为不同内网地址重编 EXE）。
+- 服务端默认托管本地目录 `<TRELLIS_BOARD_DATA_DIR>/client-updates/`（可通过 `TRELLIS_CLIENT_UPDATES_DIR` 覆盖）；
+- 系统管理员可在「团队管理 → 客户端更新」页面配置在线更新源（如 MinIO OSS 匿名只读地址），保存后立即热生效，由服务端透明流式代理给客户端。
 
 正式构建会在启动 5 秒后检查一次，之后每 6 小时检查一次；顶栏客户端版本号可点击打开更新对话框，托盘菜单也有「检查更新」。发现新版本时发一次系统通知，点击通知或托盘项会打开对话框。
 

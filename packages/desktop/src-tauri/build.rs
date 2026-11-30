@@ -31,7 +31,6 @@ const SKIP_DIRS: &[&str] = &[
 ];
 
 fn main() {
-    println!("cargo:rerun-if-env-changed=TRELLIS_UPDATE_SERVER");
     println!("cargo:rerun-if-env-changed=TRELLIS_BOARD_APP_NAME");
     let manifest_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let repo_root = manifest_dir
@@ -121,8 +120,9 @@ fn main() {
             kit_hash ^= u64::from(*byte);
             kit_hash = kit_hash.wrapping_mul(0x0000_0100_0000_01b3);
         }
-        let bytes = fs::read(source)
-            .unwrap_or_else(|error| panic!("无法读取 trellis-kit 文件 {}：{error}", source.display()));
+        let bytes = fs::read(source).unwrap_or_else(|error| {
+            panic!("无法读取 trellis-kit 文件 {}：{error}", source.display())
+        });
         for byte in bytes {
             kit_hash ^= u64::from(byte);
             kit_hash = kit_hash.wrapping_mul(0x0000_0100_0000_01b3);
@@ -180,8 +180,12 @@ fn walk_kit(directory: &Path, kit_root: &Path, assets: &mut Vec<(String, PathBuf
             continue;
         };
         // include_str! 要求 UTF-8；在构建期给出明确错误，避免生成到一半才失败。
-        fs::read_to_string(&path)
-            .unwrap_or_else(|error| panic!("trellis-kit 文件必须是 UTF-8 文本 {}：{error}", path.display()));
+        fs::read_to_string(&path).unwrap_or_else(|error| {
+            panic!(
+                "trellis-kit 文件必须是 UTF-8 文本 {}：{error}",
+                path.display()
+            )
+        });
         let destination = relative.to_string_lossy().replace('\\', "/");
         assets.push((destination, path));
     }

@@ -98,22 +98,6 @@ fn normalize_server_base_builds_client_updates_url() {
     assert_eq!(normalize_server_base("not-a-url"), None);
 }
 
-#[test]
-fn effective_base_prefers_compile_time_over_runtime_fallback() {
-    assert_eq!(
-        resolve_effective_base(
-            Some("https://files.internal/updates"),
-            Some("https://board.internal/client-updates")
-        ),
-        Some("https://files.internal/updates".to_string())
-    );
-    assert_eq!(
-        resolve_effective_base(None, Some("https://board.internal/client-updates")),
-        Some("https://board.internal/client-updates".to_string())
-    );
-    assert_eq!(resolve_effective_base(None, None), None);
-}
-
 #[tokio::test]
 async fn fetches_manifest_from_client_updates_subpath() {
     use std::io::{Read, Write};

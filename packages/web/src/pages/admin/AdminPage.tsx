@@ -24,6 +24,7 @@ import { TeamSwitcher } from '@/features/admin/TeamSwitcher'
 import { DevicesTab } from '@/features/admin/DevicesTab'
 import { AuditTab } from '@/features/admin/AuditTab'
 import { ArchiveSyncTab } from '@/features/admin/ArchiveSyncTab'
+import { ClientUpdatesTab } from '@/features/admin/ClientUpdatesTab'
 import { OneTimeCredentialDialog } from '@/features/admin/OneTimeCredentialDialog'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -51,6 +52,12 @@ const VIEWS: {
     id: 'archive-sync',
     label: '归档同步',
     subtitle: '配置只读 Git 凭据，查看服务端归档索引和失败日志。',
+    adminOnly: true,
+  },
+  {
+    id: 'client-updates',
+    label: '客户端更新',
+    subtitle: '配置桌面客户端自动更新源，支持本地目录与 MinIO OSS 等在线地址热切换。',
     adminOnly: true,
   },
   {
@@ -111,7 +118,12 @@ export function AdminPage() {
   const activeView = VIEWS.find((item) => item.id === view) ?? VIEWS[0]
   const visibleViews = VIEWS.filter((item) => {
     if (item.id === 'plugins' && !pluginsEnabled) return false
-    if (item.id === 'users' || item.id === 'teams' || item.id === 'archive-sync') {
+    if (
+      item.id === 'users' ||
+      item.id === 'teams' ||
+      item.id === 'archive-sync' ||
+      item.id === 'client-updates'
+    ) {
       return systemAdmin
     }
     if (item.adminOnly) return isAdmin
@@ -232,6 +244,7 @@ export function AdminPage() {
             <div>
               {view === 'project-access' ? <ProjectsTab console={consoleApi} /> : null}
               {view === 'archive-sync' ? <ArchiveSyncTab /> : null}
+              {view === 'client-updates' ? <ClientUpdatesTab /> : null}
               {view === 'users' ? <UsersTab console={consoleApi} /> : null}
               {view === 'teams' ? <TeamsTab /> : null}
               {view === 'plugins' ? <PluginsTab console={consoleApi} /> : null}

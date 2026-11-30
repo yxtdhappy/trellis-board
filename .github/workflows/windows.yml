@@ -160,8 +160,6 @@ jobs:
         timeout-minutes: 25
         run: yarn test --scope=rust
       - name: Bundle desktop client
-        env:
-          TRELLIS_UPDATE_SERVER: ${{ vars.TRELLIS_UPDATE_SERVER }}
         run: yarn build --target=desktop --skip-ui
       - name: Check artifacts
         run: |
