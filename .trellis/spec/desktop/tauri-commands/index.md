@@ -569,6 +569,8 @@ git push origin refs/heads/<branch>:refs/heads/<branch>
   `eventsSrc`
 - `desktop_plugin_request(pluginId, method, path, body?) -> { ok, status, contentType, data }`
 - `desktop_plugin_asset(pluginId, path) -> { status, contentType, content }`
+- Agent API 发现文件：`<dataDir>/plugin-agent-api.json`，结构为
+  `{ schemaVersion: 1, plugins: { [pluginId]: { url, token } } }`。
 
 ### 3. Contracts
 
@@ -584,6 +586,19 @@ git push origin refs/heads/<branch>:refs/heads/<branch>
 - 运行时通过 `--user-json` 向核心能力注入当前登录用户（`trellis.user.current`，权限 `user:read`）及
   仓库开发者列表（`trellis.projects.developers`，权限 `projects:read`）。
 - 宿主需要 Node.js ≥ 22.5（`node:sqlite`）；低版本返回明确错误，不启动半可用进程。
+- `witops-core` 运行期间，宿主原子写入 `plugin-agent-api.json`，提供 loopback `/agent` URL 和每次宿主启动重新生成的
+  Bearer token；插件停止时把 `plugins` 收敛为空对象，宿主退出时删除发现文件。
+- 内置插件需要随包释放的非代码资产（例如 `witops-core/agent-skill/**/*.md`）也必须加入 `RUNTIME_ASSETS`；
+  资源测试至少断言 `SKILL.md`、API reference 和 CLI `.mjs` 都能从单 exe 运行时目录释放。
+- Agent API 入口只接受 loopback Host、可选且同端口的 loopback Origin、发现文件中的 Bearer token 和运行中的
+  `witops-core`；错误分别返回 `WITOPS_HOST_REJECTED`、`WITOPS_ORIGIN_REJECTED`、
+  `WITOPS_AGENT_TOKEN_INVALID` 或 `WITOPS_PLUGIN_NOT_ENABLED`。
+- Agent API 的 `requestId` 透传到插件响应和阶段日志；日志不得记录请求正文、附件、密码、WitOps token、Cookie
+  或 Authorization。
+- Rust 通过 `--audit-config-file` 把短期 `audit-upload.json` 路径传给 Node 宿主；文件只含 Board 基址和当前 Agent 设备凭据，
+  宿主必须在启动阶段读入内存并删除。无有效凭据时仍启动宿主，但审计上传状态为 `blocked`，队列保留。
+- 宿主为 Agent API 生成脱敏 JSONL 队列，异步批量上传 Team Board；上传失败不回滚或阻塞 Agent 业务响应。
+  `/internal/health` 与 `/agent/status` 必须返回审计 backlog、最近结果和 blocked/error 状态。
 - 面板 iframe 指向 loopback `/s/<secret>/<plugin>/<entry>`；只有 `isTauri && teamMode` 渲染
   「本机插件」入口，纯浏览器不拉取、不显示任何本机插件数据。
 
@@ -600,7 +615,10 @@ git push origin refs/heads/<branch>:refs/heads/<branch>
 ### 5. Tests Required
 
 - `packages/desktop/test/plugin-host.test.js`：bearer 鉴权、面板 HTML 重写、资源、启停、仓库注入、
-  空清单、旧 `plugins.json` 迁移与 `trellis.user.current` 暴露。
+  空清单、旧 `plugins.json` 迁移、`trellis.user.current` 暴露，以及 Agent API 发现文件、错误 token/Host/Origin
+  与插件停止态。
+- `packages/desktop/test/agent-audit.test.js` 与 `plugin-host-audit.test.js`：配置文件即读即删、脱敏队列、
+  401 blocked、离线补传、队列上限、凭据不进日志和真实 Agent 请求上传。
 - `packages/desktop/test/desktop-ui-build.test.js`：7 个权限/命令成对出现、capability 白名单、
   `ensure_board_caller`、懒启动与 Web 入口 gating。
 - `packages/desktop/src-tauri/src/plugin_host/tests.rs`：路径隔离键、`plugin-state.json`

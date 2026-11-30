@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import http from 'node:http'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
@@ -66,6 +67,29 @@ async function request(base, pathname, options = {}) {
     data = null
   }
   return { status: response.status, text, data, contentType: response.headers.get('content-type') }
+}
+
+function rawRequest(url, headers = {}) {
+  return new Promise((resolve, reject) => {
+    const request = http.request(url, { method: 'GET', headers }, (response) => {
+      let text = ''
+      response.setEncoding('utf8')
+      response.on('data', (chunk) => {
+        text += chunk
+      })
+      response.on('end', () => {
+        let data = null
+        try {
+          data = JSON.parse(text)
+        } catch {
+          data = null
+        }
+        resolve({ status: response.statusCode, text, data })
+      })
+    })
+    request.on('error', reject)
+    request.end()
+  })
 }
 
 async function waitFor(check, timeoutMs = 20000) {
@@ -369,4 +393,123 @@ test('插件宿主：无 plugins.json 启动不生成 plugins.json 并向插件�
     if (child.exitCode !== null) return resolve()
     child.once('exit', resolve)
   })
+})
+
+test('插件宿主：Agent API 发现文件、Bearer/Origin 与启用状态边界', async (t) => {
+  const dataDir = await mkdtemp(path.join(tmpdir(), 'trellis-plugin-host-agent-api-'))
+  const pluginsDir = path.join(dataDir, 'plugins')
+  await mkdir(pluginsDir, { recursive: true })
+  await writeFile(
+    path.join(dataDir, 'plugin-state.json'),
+    JSON.stringify({
+      version: 1,
+      plugins: [
+        {
+          id: 'witops-core',
+          enabled: true,
+          sort: 20,
+        },
+      ],
+    }),
+  )
+
+  const child = spawn(
+    process.execPath,
+    [
+      hostPath,
+      '--data-dir',
+      dataDir,
+      '--app-dir',
+      repoRoot,
+      '--runtime-dir',
+      repoRoot,
+      '--plugins-dir',
+      pluginsDir,
+      '--host-version',
+      '0.4.48',
+      '--token',
+      token,
+      '--secret',
+      secret,
+      '--port',
+      '0',
+    ],
+    { stdio: ['ignore', 'pipe', 'pipe'] },
+  )
+  let stderr = ''
+  child.stderr.on('data', (chunk) => {
+    stderr += chunk.toString()
+  })
+  t.after(async () => {
+    if (child.exitCode === null) child.kill('SIGKILL')
+    await rm(dataDir, { recursive: true, force: true })
+  })
+
+  const ready = await waitForReady(child)
+  const base = `http://127.0.0.1:${ready.port}`
+  const discoveryFile = path.join(dataDir, 'plugin-agent-api.json')
+  const discovery = JSON.parse(await fs.promises.readFile(discoveryFile, 'utf8'))
+  assert.equal(discovery.schemaVersion, 1)
+  assert.match(discovery.plugins['witops-core'].url, /\/s\/test-secret\/witops-core\/agent$/)
+  assert.match(discovery.plugins['witops-core'].token, /^[a-f0-9]{64}$/)
+  if (process.platform !== 'win32') {
+    assert.equal(fs.statSync(discoveryFile).mode & 0o777, 0o600)
+  }
+
+  const agentBase = discovery.plugins['witops-core'].url
+  const agentToken = discovery.plugins['witops-core'].token
+  const withoutToken = await fetch(`${agentBase}/status`)
+  assert.equal(withoutToken.status, 401)
+
+  const wrongToken = await fetch(`${agentBase}/status`, {
+    headers: { authorization: 'Bearer wrong-token' },
+  })
+  assert.equal(wrongToken.status, 401)
+
+  const wrongHost = await rawRequest(`${agentBase}/status`, {
+    authorization: `Bearer ${agentToken}`,
+    host: 'evil.example',
+  })
+  assert.equal(wrongHost.status, 403)
+  assert.equal(wrongHost.data.code, 'WITOPS_HOST_REJECTED')
+
+  const wrongOrigin = await fetch(`${agentBase}/status`, {
+    headers: {
+      authorization: `Bearer ${agentToken}`,
+      origin: 'https://evil.example',
+    },
+  })
+  assert.equal(wrongOrigin.status, 403)
+
+  const valid = await fetch(`${agentBase}/status`, {
+    headers: {
+      authorization: `Bearer ${agentToken}`,
+      'x-request-id': 'agent-request-123',
+    },
+  })
+  assert.equal(valid.status, 200, stderr)
+  assert.equal(valid.headers.get('x-request-id'), 'agent-request-123')
+  const validBody = await valid.json()
+  assert.equal(validBody.requestId, 'agent-request-123')
+  assert.equal(validBody.plugin.id, 'witops-core')
+
+  const disabled = await request(base, '/internal/plugins/witops-core/stop', {
+    method: 'POST',
+  })
+  assert.equal(disabled.status, 200)
+  const unavailable = await fetch(`${agentBase}/status`, {
+    headers: { authorization: `Bearer ${agentToken}` },
+  })
+  assert.equal(unavailable.status, 503)
+  const unavailableBody = await unavailable.json()
+  assert.equal(unavailableBody.code, 'WITOPS_PLUGIN_NOT_ENABLED')
+  const stoppedDiscovery = JSON.parse(await fs.promises.readFile(discoveryFile, 'utf8'))
+  assert.deepEqual(stoppedDiscovery.plugins, {})
+
+  await request(base, '/internal/shutdown', { method: 'POST' })
+  await new Promise((resolve) => {
+    if (child.exitCode !== null) return resolve()
+    child.once('exit', resolve)
+  })
+  assert.equal(fs.existsSync(discoveryFile), false)
 })

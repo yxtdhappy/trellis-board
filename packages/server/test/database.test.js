@@ -143,7 +143,7 @@ const EXPECTED_TABLES = [
   'user_session',
 ]
 
-test('新库一次创建 schema v17，同时保留旧 Git 凭据表和任务空间表', () => {
+test('新库一次创建 schema v20，同时保留旧 Git 凭据表和任务空间表', () => {
   const workspace = makeWorkspace()
   let db
   try {
@@ -159,6 +159,16 @@ test('新库一次创建 schema v17，同时保留旧 Git 凭据表和任务空�
     assert.equal(meta.schema_version, '20')
     assert.equal(meta.legacy_json_imported_v1, '1')
     assert.equal(Number.isNaN(Date.parse(meta.execution_events_started_at)), false)
+    assert.equal(
+      db
+        .prepare(`
+          SELECT COUNT(*) AS count
+          FROM sqlite_master
+          WHERE type = 'index' AND name = 'audit_event_witops_agent_request'
+        `)
+        .get().count,
+      1,
+    )
 
     assert.deepEqual(columnNames(db, 'team_project'), [
       'repository_id',

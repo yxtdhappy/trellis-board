@@ -30,6 +30,7 @@ import { createTaskSnapshotBackupService } from './task-snapshot-backup.js'
 import { createTaskSnapshotService } from './task-snapshot-service.js'
 import { createTaskSpaceIndex } from './task-space-index.js'
 import { createTaskSpaceService } from './task-space-service.js'
+import { createWitopsAgentAuditRetention } from './witops-agent-audit-retention.js'
 import {
   readHostVersion,
   sendJson,
@@ -363,6 +364,7 @@ export async function createTeamRuntime({
     legacyJsonImport: false,
     logger,
   })
+  const witopsAgentAuditRetention = createWitopsAgentAuditRetention({ db, logger })
   const archiveSnapshots = createArchiveSnapshotStore({
     db,
     dataDir,
@@ -567,8 +569,14 @@ export async function createTeamRuntime({
       logger,
       isClosing: () => closing,
     })
+    const requestTasks = new Set()
     const server = http.createServer((request, response) => {
-      requestHandler.handle(request, response)
+      const task = requestHandler.handle(request, response)
+      requestTasks.add(task)
+      void task.then(
+        () => requestTasks.delete(task),
+        () => requestTasks.delete(task),
+      )
     })
     // 长轮询和 3 秒轮询之间允许连接复用，避免 Windows 客户端复用已过期套接字。
     server.keepAliveTimeout = 65_000
@@ -580,6 +588,12 @@ export async function createTeamRuntime({
     })
     let started = false
 
+    async function drainRequests() {
+      while (requestTasks.size > 0) {
+        await Promise.allSettled([...requestTasks])
+      }
+    }
+
     async function start() {
       if (started) return runtime
       try {
@@ -589,6 +603,7 @@ export async function createTeamRuntime({
         const port = address && typeof address === 'object' ? address.port : config.port
         taskSnapshotBackups.start()
         archiveGitSync.start()
+        witopsAgentAuditRetention.start()
         requestHandler.setStartedAt(new Date().toISOString())
         if (pluginHost) {
           try {
@@ -616,8 +631,10 @@ export async function createTeamRuntime({
         boardEvents.close()
         agentEvents.close()
         taskSnapshotBackups.stop()
+        witopsAgentAuditRetention.stop()
         await archiveGitSync.stop()
         await closeServer(server)
+        await drainRequests()
         await pluginHost?.stop().catch(() => {})
         await taskSpaceIndex.close().catch(() => {})
         db.close()
@@ -632,8 +649,10 @@ export async function createTeamRuntime({
       boardEvents.close()
       agentEvents.close()
       taskSnapshotBackups.stop()
+      witopsAgentAuditRetention.stop()
       await archiveGitSync.stop()
       await closeServer(server)
+      await drainRequests()
       await pluginHost?.stop().catch(() => {})
       await taskSpaceIndex.close()
       db.close()
@@ -658,6 +677,7 @@ export async function createTeamRuntime({
         boardService,
         taskSnapshotBackups,
         archiveSnapshots,
+        witopsAgentAuditRetention,
       },
       start,
       stop,

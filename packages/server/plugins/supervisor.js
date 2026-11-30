@@ -36,6 +36,7 @@ import {
 } from './config.js'
 import { createLogRing, rotateLogFile } from './log-ring.js'
 import { PluginProcess } from './plugin-process.js'
+import { createAgentSkillService } from './agent-skill-service.js'
 
 export { loadPluginConfigFile }
 
@@ -106,6 +107,10 @@ export class PluginSupervisor {
     this.hostVersion = hostVersion
     this.repositories = repositories
     this.tasks = tasks
+    this.agentSkills = createAgentSkillService({
+      repositoriesProvider: () => this.repositories,
+      logger,
+    })
     this.entriesProvider = entriesProvider
     this.orderWriter = orderWriter
     this.userProvider = userProvider ?? (() => this.actorContext?.getStore?.() ?? null)
@@ -1209,6 +1214,16 @@ export class PluginSupervisor {
         })
         return stage
       }
+      case 'task/updateMeta': {
+        const task = this.tasks.updateMeta(params)
+        this.publish('task.meta.changed', {
+          taskKey: task.taskKey,
+          meta: task.meta,
+          previousMeta: task.previousMeta ?? null,
+          occurredAt: this.now(),
+        })
+        return task
+      }
       case 'task/setPlan': {
         const plan = this.tasks.setPlan(params)
         this.publish('task.plan.changed', {
@@ -1218,6 +1233,13 @@ export class PluginSupervisor {
         })
         return plan
       }
+      case 'agent-skills/reconcile':
+        if (this.mode === 'team') {
+          throw appError(ERROR_CODES.PERMISSION_DENIED, '团队模式不支持本机 Agent skill 安装')
+        }
+        return this.agentSkills.reconcile(params, state, {
+          shouldStop: () => state.manualStopped || state.enabled === false,
+        })
       case 'run/start': {
         const taskKey = String(params.taskKey ?? '').trim()
         if (!taskKey) throw invalidParams('run/start 缺少 taskKey')

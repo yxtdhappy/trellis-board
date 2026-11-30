@@ -209,5 +209,8 @@ export function createSession({ ctx, config, client }) {
         return false
       }
     },
+    async hasStoredSession() {
+      return Boolean(text((await loadStoredSession())?.token))
+    },
   }
 }

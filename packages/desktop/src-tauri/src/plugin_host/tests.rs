@@ -95,6 +95,12 @@ fn state_file_migrates_legacy_plugins_json_and_keeps_minimal_fields() {
 fn embedded_assets_cover_host_and_builtin_plugins() {
     let names = assets::asset_names();
     assert!(names.contains(&"host.mjs"));
+    assert!(names.contains(&"agent-audit.js"));
+    assert!(names.contains(&"plugins/witops-core/agent-skill/witops-workitem/SKILL.md"));
+    assert!(names.contains(&"plugins/witops-core/agent-skill/witops-workitem/references/api.md"));
+    assert!(
+        names.contains(&"plugins/witops-core/agent-skill/witops-workitem/scripts/witops-agent.mjs")
+    );
     assert!(names.contains(&"node_modules/@trellis-board/server/plugins/runtime.js"));
     assert!(names.contains(&"node_modules/@trellis-board/shared/slug.js"));
     assert!(names.contains(&"plugin-ui/v1/bridge.js"));
@@ -182,5 +188,28 @@ fn recorded_python_path_is_injected_into_host() {
         python_env_for_host(Some("C:/Python312/python.exe".into()), recorded),
         None
     );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn audit_upload_config_is_short_lived_and_owner_only() {
+    let root = temp_dir("audit-config");
+    let file = root.join("audit-upload.json");
+    let credential = "test-device-credential-0000000000000000";
+    write_audit_upload_config(&file, "https://board.example.com", credential).unwrap();
+    let document: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(document["schemaVersion"], 1);
+    assert_eq!(document["serverUrl"], "https://board.example.com");
+    assert_eq!(document["credential"], credential);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+    std::fs::remove_file(&file).unwrap();
+    assert!(!file.exists());
     let _ = std::fs::remove_dir_all(&root);
 }

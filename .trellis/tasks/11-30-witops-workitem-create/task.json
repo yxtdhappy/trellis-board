@@ -1,0 +1,35 @@
+{
+  "id": "witops-workitem-create",
+  "name": "witops-workitem-create",
+  "title": "witops-core 新增运营平台工作项创建能力",
+  "description": "让本机编码 Agent 在创建 Trellis 任务时，可通过服务模式插件同步创建 WitOps 任务、Bug 或需求。",
+  "status": "planning",
+  "dev_type": null,
+  "task_type": "complex",
+  "work_type": "backend",
+  "scope": null,
+  "package": "server",
+  "priority": "P2",
+  "creator": "yhj",
+  "assignee": "yhj",
+  "createdAt": "2026-11-30",
+  "completedAt": null,
+  "branch": "main",
+  "base_branch": "team-board",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [
+    "11-30-witops-create-api",
+    "11-30-witops-agent-skill",
+    "11-30-witops-agent-audit"
+  ],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "label_source": "user-explicit",
+    "task_type_updated_at": "2026-11-30T10:52:06"
+  }
+}

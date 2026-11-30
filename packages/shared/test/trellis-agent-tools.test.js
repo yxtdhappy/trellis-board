@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  TRELLIS_AGENT_SKILL_TARGETS,
   TRELLIS_AGENT_TOOLS,
   TRELLIS_SUPPORTED_AGENT_TOOL_IDS,
   TRELLIS_VISIBLE_AGENT_TOOLS,
@@ -50,6 +51,21 @@ test('看板初始化/Agent-only 只暴露 7 个已支持平台', () => {
         false,
       )
     }
+  }
+})
+
+test('7 个已支持 Agent 的技能根映射完整且共享根只出现一次', () => {
+  const agentIds = TRELLIS_AGENT_SKILL_TARGETS.flatMap((target) => target.agents)
+  assert.deepEqual([...new Set(agentIds)].sort(), [...TRELLIS_SUPPORTED_AGENT_TOOL_IDS].sort())
+  assert.equal(new Set(TRELLIS_AGENT_SKILL_TARGETS.map((target) => target.root)).size, 6)
+  assert.deepEqual(
+    TRELLIS_AGENT_SKILL_TARGETS.find((target) => target.root === '.agents/skills')?.agents,
+    ['codex', 'pi', 'dsh'],
+  )
+  for (const target of TRELLIS_AGENT_SKILL_TARGETS) {
+    assert.doesNotMatch(target.root, /^(?:\/|\.{1,2}(?:\/|$))/)
+    assert.ok(target.agents.length > 0)
+    assert.ok(target.presencePaths.length > 0)
   }
 })
 

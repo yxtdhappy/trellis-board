@@ -1,4 +1,5 @@
 import { ERROR_CODES, teamError } from '../../errors.js'
+import { acceptWitopsAgentAudit, WITOPS_AGENT_AUDIT_MAX_BYTES } from '../../witops-agent-audit.js'
 import {
   requireObservedBranchName,
   sendJson,
@@ -8,6 +9,9 @@ import {
   MAX_LIVE_BATCH_BYTES,
   MAX_OWNERSHIP_INBOX_BYTES,
 } from '../common.js'
+
+const WITOPS_AUDIT_RATE_LIMIT = 30
+const WITOPS_AUDIT_RATE_WINDOW_MS = 60_000
 
 export function createAgentRoutes(ctx) {
   const {
@@ -23,6 +27,20 @@ export function createAgentRoutes(ctx) {
     desktopAuth,
     publishTaskControlChanged,
   } = ctx
+  const witopsAuditWindows = new Map()
+
+  function assertWitopsAuditRate(agentId) {
+    const now = Date.now()
+    const current = witopsAuditWindows.get(agentId)
+    if (!current || now >= current.resetAt) {
+      witopsAuditWindows.set(agentId, { count: 1, resetAt: now + WITOPS_AUDIT_RATE_WINDOW_MS })
+      return
+    }
+    current.count += 1
+    if (current.count > WITOPS_AUDIT_RATE_LIMIT) {
+      throw teamError(429, ERROR_CODES.RATE_LIMITED, 'WitOps Agent 审计上传过于频繁')
+    }
+  }
 
   async function handleAgent(request, response, url) {
     const { pathname } = url
@@ -49,6 +67,12 @@ export function createAgentRoutes(ctx) {
     if (!pathname.startsWith('/api/agent/')) return false
 
     const agent = agentService.authenticate(request)
+    if (pathname === '/api/agent/witops-audit' && request.method === 'POST') {
+      assertWitopsAuditRate(agent.id)
+      const body = await readJsonBody(request, WITOPS_AGENT_AUDIT_MAX_BYTES)
+      sendJson(response, 200, acceptWitopsAgentAudit(ctx.db, agent, body))
+      return true
+    }
     if (pathname === '/api/agent/heartbeat' && request.method === 'POST') {
       const body = await readJsonBody(request)
       sendJson(response, 200, agentService.heartbeat(agent, body))

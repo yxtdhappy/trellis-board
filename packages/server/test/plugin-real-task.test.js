@@ -193,6 +193,90 @@ test('真实 task.py：创建、写 prd、合并 meta、改派与阶段更新', 
 })
 
 test(
+  '插件任务 facade：原子合并 meta.witops 并拒绝平台身份冲突',
+  { skip: !hasPython3() },
+  async () => {
+    const repoRoot = makeTrellisRepo()
+    const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'trellis-real-task-meta-'))
+    const db = openPluginDatabase({
+      root: workspace,
+      databaseFile: path.join(workspace, 'board.sqlite'),
+      legacyFiles: [],
+    })
+    try {
+      const service = createTaskService({
+        repositories: [{ id: 'repo', name: 'repo', path: repoRoot }],
+        db,
+      })
+      const task = await service.create({
+        repositoryId: 'repo',
+        title: '关联 WitOps 任务',
+        description: '验证 meta.witops 写回',
+        assignee: 'alice',
+        priority: 'P2',
+        slug: 'agent-link-check',
+        taskType: 'simple',
+        workType: 'backend',
+      })
+      const linked = service.updateMeta({
+        taskKey: task.taskKey,
+        meta: {
+          witops: {
+            type: 4,
+            typeName: '任务',
+            businessId: '170064',
+            code: 'T170064',
+            storyId: '35653',
+            storyCode: 'R35888',
+            syncStatus: 'linkPending',
+          },
+        },
+      })
+      assert.equal(linked.meta.witops.businessId, '170064')
+      assert.equal(linked.meta.witops.syncStatus, 'linkPending')
+
+      const completed = service.updateMeta({
+        taskKey: task.taskKey,
+        meta: {
+          witops: {
+            syncStatus: 'linked',
+            source: 'agent-api',
+          },
+        },
+      })
+      assert.equal(completed.meta.witops.businessId, '170064')
+      assert.equal(completed.meta.witops.syncStatus, 'linked')
+      assert.equal(completed.meta.witops.source, 'agent-api')
+
+      assert.throws(
+        () =>
+          service.updateMeta({
+            taskKey: task.taskKey,
+            meta: { witops: { businessId: '170065' } },
+          }),
+        /冲突/,
+      )
+      const afterConflict = JSON.parse(
+        fs.readFileSync(
+          path.join(repoRoot, '.trellis', 'tasks', task.relativeDir, 'task.json'),
+          'utf8',
+        ),
+      )
+      assert.equal(afterConflict.meta.witops.businessId, '170064')
+      assert.equal(afterConflict.meta.witops.syncStatus, 'linked')
+    } finally {
+      try {
+        db.close()
+      } catch {
+        // 关闭失败不掩盖断言错误。
+      }
+      fs.rmSync(workspace, { recursive: true, force: true })
+      fs.rmSync(repoRoot, { recursive: true, force: true })
+    }
+  },
+)
+
+test(
   'PATH 首位是不可执行的 python 时插件仍能创建真实任务',
   { skip: !hasPython3() || process.platform === 'win32' },
   async () => {

@@ -163,4 +163,19 @@ test('Team 发布边界不再依赖服务端 Git，命令成功前不生成正�
     })
     assert.equal(response.status, 404, pathname)
   }
+
+  const pendingProjection = runtime.services.taskSpaceIndex.enqueue(attached.taskSpace.id)
+  let projectionSettled = false
+  void pendingProjection.then(
+    () => {
+      projectionSettled = true
+    },
+    () => {
+      projectionSettled = true
+    },
+  )
+  await runtime.services.taskSpaceIndex.close()
+  assert.equal(projectionSettled, true)
+  await runtime.stop()
+  await new Promise((resolve) => setTimeout(resolve, 20))
 })

@@ -309,6 +309,10 @@ export function createAdminRoutes(ctx) {
       const teamId = requireTeamAdmin(db, actor, requestedTeamId)
       const events = listAuditEvents(db, {
         teamIds: manageableTeamIds(actor, teamId),
+        correlationId:
+          String(
+            url.searchParams.get('requestId') || url.searchParams.get('correlationId') || '',
+          ).trim() || null,
         limit: parseInteger(url.searchParams.get('limit'), 'limit', 100),
         beforeId: parseInteger(url.searchParams.get('beforeId'), 'beforeId', null),
       })

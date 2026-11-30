@@ -346,7 +346,10 @@ test('desktop local plugin commands stay board-only and lazy', () => {
   // 每个命令先校验调用方 origin，再触碰宿主状态。
   assert.match(host, /caller\(&app, &window\)\?;/)
   assert.match(host, /ensure_board_caller/)
-  assert.match(host, /if !entries\.any_enabled\(\) \{\s+return Ok\(false\);/)
+  assert.match(
+    host,
+    /if !entries\.any_enabled\(\) \{[\s\S]{0,600}?plugin-agent-api\.json[\s\S]{0,300}?audit-upload\.json[\s\S]{0,300}?return Ok\(false\);/,
+  )
   assert.match(host, /desktop-plugins/)
   assert.match(host, /kill_process_tree/)
   assert.match(boardPage, /isClient \? \[DESKTOP_PLUGIN_NAV\] : \[\]/)

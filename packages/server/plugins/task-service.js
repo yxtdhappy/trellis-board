@@ -225,6 +225,65 @@ export function createTaskService({
     return task.meta
   }
 
+  /**
+   * 受控合并 task.json.meta。WitOps 的平台身份字段一旦写入就不能被另一条记录覆盖，
+   * 其它关联元数据允许增量更新（例如 linkPending -> linked）。
+   */
+  function updateMeta(params = {}) {
+    const split = params.taskKey ? splitTaskKey(params.taskKey) : null
+    const project = findRepository(params.repositoryId || split?.projectId)
+    const relativeDir = params.relativeDir || split?.relativeDir
+    if (!relativeDir) throw invalidParams('updateMeta 缺少 relativeDir 或 taskKey')
+    const { full, task } = readTask(project, relativeDir)
+    if (!task || typeof task !== 'object' || Array.isArray(task)) {
+      throw appError(ERROR_CODES.TASK_REJECTED, 'task.json 不可读')
+    }
+    const patch =
+      params.meta && typeof params.meta === 'object' && !Array.isArray(params.meta)
+        ? params.meta
+        : null
+    if (!patch) throw invalidParams('updateMeta 缺少 meta 对象')
+
+    const previousMeta = task.meta && typeof task.meta === 'object' ? task.meta : {}
+    const nextMeta = { ...previousMeta }
+    for (const [key, value] of Object.entries(patch)) {
+      if (key === 'witops') continue
+      nextMeta[key] = value
+    }
+    if (patch.witops !== undefined) {
+      if (!patch.witops || typeof patch.witops !== 'object' || Array.isArray(patch.witops)) {
+        throw invalidParams('meta.witops 必须是对象')
+      }
+      const previousWitops =
+        previousMeta.witops &&
+        typeof previousMeta.witops === 'object' &&
+        !Array.isArray(previousMeta.witops)
+          ? previousMeta.witops
+          : {}
+      for (const key of ['type', 'businessId', 'code', 'storyId', 'storyCode']) {
+        const before = previousWitops[key]
+        const after = patch.witops[key]
+        if (
+          before !== undefined &&
+          before !== null &&
+          String(before) !== '' &&
+          after !== undefined &&
+          (after === null || String(after) === '' || String(before) !== String(after))
+        ) {
+          throw appError(ERROR_CODES.TASK_REJECTED, `meta.witops.${key} 与现有平台关联冲突`)
+        }
+      }
+      nextMeta.witops = { ...previousWitops, ...patch.witops }
+    }
+
+    task.meta = nextMeta
+    writeJsonAtomic(path.join(full, 'task.json'), task)
+    return {
+      ...get({ repositoryId: project.id, relativeDir }),
+      previousMeta,
+    }
+  }
+
   async function assign(params = {}) {
     const project = findRepository(params.repositoryId)
     const relativeDir = params.relativeDir || splitTaskKey(params.taskKey).relativeDir
@@ -377,6 +436,7 @@ export function createTaskService({
     setPlan,
     assign,
     setStage,
+    updateMeta,
     get,
     list,
     getByTaskKey,

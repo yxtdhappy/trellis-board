@@ -1,0 +1,6 @@
+{"file":".trellis/tasks/11-30-witops-agent-skill/prd.md","reason":"核对平台无关 skill、CLI 命令、跨 Agent 分发和冲突验收"}
+{"file":".trellis/tasks/11-30-witops-agent-skill/design.md","reason":"核对受管安装、路径安全、CLI 发现和 7 个 Agent 映射"}
+{"file":".trellis/spec/backend/plugin-testing.md","reason":"检查路径越界、用户修改冲突、幂等更新和真实入口测试"}
+{"file":".trellis/spec/guides/cross-layer-thinking-guide.md","reason":"检查 skill、CLI、宿主、插件与 API 的跨层契约一致性"}
+{"file":"C:/Users/yuhaojie/.agents/skills/wit-witops/references/receive-and-start.md","reason":"核对需求号必填、派生上下文和 storyId 关联"}
+{"file":"C:/Users/yuhaojie/.agents/skills/wit-witops/references/bug-create.md","reason":"核对缺陷产品模式限制和正文模板"}

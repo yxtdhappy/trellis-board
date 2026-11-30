@@ -10,6 +10,8 @@ const DEFAULT_PATHS = {
   nodeTaskDetail: '/nodeTask/detail',
   childTask: '/task/childTask',
   storyDetail: '/story/detail',
+  taskSave: '/task/save',
+  bugSave: '/bug/save',
   treeChild: '/task/removeAllSiblings',
   workHourList: '/workHourExamine/taskWorkHourList',
   dictionary: '/api/sysDicConfig/getListByKey',
@@ -23,15 +25,18 @@ const DEFAULT_PATHS = {
   statusBulletin: '/bulletin/statusBulletin',
   userPage: '/api/sysUser/page',
   iterationList: '/iteration/list',
+  projectModuleList: '/projectModule/listModule',
+  systemConfigQuery: '/systemConfig/query',
 }
 
 export class ApiError extends Error {
-  constructor(message, { code = null, status = null, detail = null } = {}) {
+  constructor(message, { code = null, status = null, detail = null, uncertain = false } = {}) {
     super(message)
     this.name = 'ApiError'
     this.code = code
     this.status = status
     this.detail = detail
+    this.uncertain = uncertain
   }
 
   get authExpired() {
@@ -51,6 +56,7 @@ export function resolvePaths(config = {}) {
   const gateway = config.gatewayPrefix ?? '/appgw'
   const taskService = config.taskServicePrefix ?? '/weint-witops-service'
   const adminService = config.adminServicePrefix ?? '/system-mng'
+  const commonFlowService = config.commonFlowServicePrefix ?? '/common-flow-service'
   const paths = config.paths ?? {}
   return {
     login: joinPath(gateway, adminService, paths.login ?? DEFAULT_PATHS.login),
@@ -65,6 +71,8 @@ export function resolvePaths(config = {}) {
     ),
     childTask: joinPath(gateway, taskService, paths.childTask ?? DEFAULT_PATHS.childTask),
     storyDetail: joinPath(gateway, taskService, paths.storyDetail ?? DEFAULT_PATHS.storyDetail),
+    taskSave: joinPath(gateway, taskService, paths.taskSave ?? DEFAULT_PATHS.taskSave),
+    bugSave: joinPath(gateway, taskService, paths.bugSave ?? DEFAULT_PATHS.bugSave),
     treeChild: joinPath(gateway, taskService, paths.treeChild ?? DEFAULT_PATHS.treeChild),
     workHourList: joinPath(gateway, taskService, paths.workHourList ?? DEFAULT_PATHS.workHourList),
     dictionary: joinPath(gateway, adminService, paths.dictionary ?? DEFAULT_PATHS.dictionary),
@@ -101,6 +109,26 @@ export function resolvePaths(config = {}) {
       gateway,
       taskService,
       paths.iterationList ?? DEFAULT_PATHS.iterationList,
+    ),
+    projectModuleList: joinPath(
+      gateway,
+      taskService,
+      paths.projectModuleList ?? DEFAULT_PATHS.projectModuleList,
+    ),
+    systemConfigQuery: joinPath(
+      gateway,
+      taskService,
+      paths.systemConfigQuery ?? DEFAULT_PATHS.systemConfigQuery,
+    ),
+    flowDefinitions: joinPath(
+      gateway,
+      commonFlowService,
+      paths.flowDefinitions ?? '/openapi/flowDef/findProcessDefinitions',
+    ),
+    startFlow: joinPath(
+      gateway,
+      commonFlowService,
+      paths.startFlow ?? '/api/flowDef/startProcessInstanceById',
     ),
   }
 }
@@ -140,7 +168,7 @@ export function createWitopsClient(
 
   async function request(
     routePath,
-    { method = 'POST', body, query, token = '', headers = {} } = {},
+    { method = 'POST', body, query, token = '', headers = {}, retry = true } = {},
   ) {
     if (!baseUrl) throw new ApiError('witops-core 缺少 baseUrl 配置')
     const url = buildUrl(baseUrl, routePath)
@@ -164,7 +192,10 @@ export function createWitopsClient(
           signal: AbortSignal.timeout(timeoutMs),
         })
         if (response.status >= 500) {
-          throw new ApiError(`平台返回 HTTP ${response.status}`, { status: response.status })
+          throw new ApiError(`平台返回 HTTP ${response.status}`, {
+            status: response.status,
+            uncertain: true,
+          })
         }
         const text = await response.text()
         let payload
@@ -173,6 +204,7 @@ export function createWitopsClient(
         } catch {
           throw new ApiError(`平台返回非 JSON 内容: ${text.slice(0, 120)}`, {
             status: response.status,
+            uncertain: true,
           })
         }
         if (payload?.code !== SUCCESS_CODE) {
@@ -184,15 +216,21 @@ export function createWitopsClient(
         }
         return payload.data
       } catch (error) {
-        lastError = error
-        const retryable = !(error instanceof ApiError) || error.status >= 500 || error.code === null
-        if (!retryable || attempt === retries || error.authExpired) break
+        lastError =
+          error instanceof ApiError
+            ? error
+            : new ApiError(error?.message || '平台请求失败', {
+                detail: String(error),
+                uncertain: true,
+              })
+        const retryable =
+          retry &&
+          (!(lastError instanceof ApiError) || lastError.status >= 500 || lastError.code === null)
+        if (!retryable || attempt === retries || lastError.authExpired) break
         await sleep(backoffMs * 2 ** attempt)
       }
     }
-    throw lastError instanceof ApiError
-      ? lastError
-      : new ApiError(lastError?.message || '平台请求失败', { detail: String(lastError) })
+    throw lastError
   }
 
   return {
@@ -216,6 +254,19 @@ export function createWitopsClient(
       request(paths.childTask, { ...options, method: 'POST', body: params }),
     story: (params, options) =>
       request(paths.storyDetail, { ...options, method: 'POST', body: params }),
+    storyByCode: (code, options) => {
+      const match = /^R?(\d+)$/i.exec(String(code || '').trim())
+      if (!match) throw new ApiError(`需求号格式无效: ${code}`)
+      return request(paths.storyDetail, {
+        ...options,
+        method: 'POST',
+        body: { id: Number(match[1]), type: 3 },
+      })
+    },
+    taskSave: (params, options) =>
+      request(paths.taskSave, { ...options, retry: false, method: 'POST', body: params }),
+    bugSave: (params, options) =>
+      request(paths.bugSave, { ...options, retry: false, method: 'POST', body: params }),
     tree: (params, options) =>
       request(paths.treeChild, { ...options, method: 'POST', body: params }),
     workHours: (params, options) =>
@@ -244,5 +295,13 @@ export function createWitopsClient(
       request(paths.userPage, { ...options, method: 'POST', body: params }),
     iterations: (params, options) =>
       request(paths.iterationList, { ...options, method: 'POST', body: params }),
+    projectModules: (params, options) =>
+      request(paths.projectModuleList, { ...options, method: 'POST', body: params }),
+    systemConfig: (params, options) =>
+      request(paths.systemConfigQuery, { ...options, method: 'POST', body: params }),
+    flowDefinitions: (params = {}, options) =>
+      request(paths.flowDefinitions, { ...options, method: 'POST', body: params }),
+    startFlow: (params, options) =>
+      request(paths.startFlow, { ...options, retry: false, method: 'POST', body: params }),
   }
 }

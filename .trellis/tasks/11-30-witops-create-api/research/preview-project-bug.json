@@ -1,0 +1,14 @@
+{
+  "kind": "bug",
+  "requirementCode": "R37095",
+  "taskKey": "repo::11-30-witops-agent-e2e-project-bug",
+  "fields": {
+    "name": "[Trellis Agent E2E] 项目模式 Bug",
+    "priorityDicConfigCode": "3",
+    "envDicConfigCode": "1",
+    "categoryDicConfigCode": "001",
+    "assignedToUserId": 161,
+    "expectCompleteTime": "2026-12-04",
+    "description": "<p><strong>1、问题现象</strong></p><p>E2E 测试记录，用于验证项目模式 Bug 创建链路。</p><p><strong>2、截图或Log</strong></p><p>无</p><p><strong>3、前置条件</strong></p><p>本地 Board 已登录 WitOps。</p><p><strong>4、操作步骤</strong></p><p>调用 witops-core Agent API 创建 Bug。</p><p><strong>5、问题发生时模块数据</strong></p><p>测试数据</p><p><strong>6、预期结果</strong></p><p>返回真实 B 编号并通过详情核验。</p>"
+  }
+}

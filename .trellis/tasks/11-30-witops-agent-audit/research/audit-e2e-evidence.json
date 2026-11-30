@@ -1,0 +1,26 @@
+{
+  "onlineRequestId": "audit-e2e-online-1",
+  "offlineRequestId": "audit-e2e-offline-1",
+  "onlineStatus": 200,
+  "offlineStatus": 401,
+  "onlineAudit": {
+    "actorUserIdMatches": true,
+    "actorAgentIdMatches": true,
+    "endpoint": "/agent/status",
+    "stage": "status"
+  },
+  "offlineAudit": {
+    "actorUserIdMatches": true,
+    "actorAgentIdMatches": true,
+    "endpoint": "/agent/preview",
+    "stage": "preview"
+  },
+  "retention": {
+    "cutoff": "2026-10-31T08:13:48.908Z",
+    "deleted": 1
+  },
+  "databaseSchemaVersion": "20",
+  "queueBytes": 0,
+  "hostLogHasUploadSuccess": true,
+  "secretValuesInLogs": false
+}

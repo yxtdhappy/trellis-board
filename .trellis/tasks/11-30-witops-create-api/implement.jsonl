@@ -1,0 +1,7 @@
+{"file":".trellis/spec/backend/plugin-runtime.md","reason":"新增任务 meta RPC、Agent API 发现文件和插件权限的运行时约束"}
+{"file":".trellis/spec/backend/plugin-testing.md","reason":"创建 API 需要 L2 宿主契约、L3 插件功能与 L4 真实接口验证"}
+{"file":".trellis/spec/guides/cross-layer-thinking-guide.md","reason":"改动涉及 host、SDK、supervisor、task.json 与 WitOps HTTP 契约"}
+{"file":".trellis/tasks/11-30-witops-create-api/design.md","reason":"实现本机创建 API、状态机、鉴权和关联写回的技术设计"}
+{"file":"C:/Users/yuhaojie/.agents/skills/wit-witops/references/api.md","reason":"需求、任务、缺陷保存及流程启动的已验证字段与错误阶段"}
+{"file":"C:/Users/yuhaojie/.agents/skills/wit-witops/references/receive-and-start.md","reason":"需求号解析、任务 storyId 关联、派生字段和核验规则"}
+{"file":"C:/Users/yuhaojie/.agents/skills/wit-witops/references/bug-create.md","reason":"产品模式缺陷 storyId 关联、必填字段和正文限制"}

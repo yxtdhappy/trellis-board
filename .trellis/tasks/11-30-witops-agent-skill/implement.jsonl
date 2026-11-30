@@ -1,0 +1,7 @@
+{"file":".trellis/spec/backend/plugin-runtime.md","reason":"新增 agent-skills:write 权限、SDK 方法和宿主受控文件写入"}
+{"file":".trellis/spec/backend/plugin-testing.md","reason":"技能安装服务、CLI 和插件事件需要分层测试与冲突安全证据"}
+{"file":".agents/skills/trellis-meta/references/local-architecture/bundled-skills.md","reason":"Board 支持 Agent 的技能根与跨平台技能分发依据"}
+{"file":".trellis/tasks/11-30-witops-agent-skill/design.md","reason":"skill、CLI、路径映射、受管 marker 和仓库事件设计"}
+{"file":".trellis/tasks/11-30-witops-create-api/design.md","reason":"下游 CLI 必须遵循已冻结的发现文件、API 契约和错误模型"}
+{"file":"C:/Users/yuhaojie/.agents/skills/wit-witops/references/receive-and-start.md","reason":"skill 必须要求 R... 需求号并用详情派生任务上下文"}
+{"file":"C:/Users/yuhaojie/.agents/skills/wit-witops/references/bug-create.md","reason":"skill 必须只支持产品模式缺陷并补齐六段问题描述"}

@@ -83,6 +83,15 @@
 - 当前登录账号的 approved、非只读、非待移除 `localAssociations` 会作为 `trellis.projects` 注入宿主；
   插件读写本地 `.trellis/tasks/**` 后仍由 Rust `TaskSync` 负责上行同步。
 
+### 3.2.1 Agent API 审计
+
+- Rust 只为当前 Agent 设备生成 `<scope>/audit-upload.json`，内容包含 Board 基址和设备凭据；宿主启动时同步读入内存并立即删除，Rust ready 后兜底删除。凭据不得进入 argv 或日志。
+- Agent API 的 HTTP `202` 表示可恢复 pending，顶层必须返回 `ok=false`、`pending=true` 和真实 `operation.stage`；只有 `operation.ok=true` 代表创建、流程、核验与 Trellis 关联全部完成。
+- 宿主为 `/agent/*` 请求生成白名单摘要并写入 `<dataDir>/agent-audit-queue.jsonl`；stage 依次取 `operation.stage`、`detail.stage`、响应头/顶层 stage，成功读取不得误记为 pending，只有 202 或明确恢复阶段记为 pending。队列上限 10,000 条或 10 MiB，溢出优先保留 `/agent/create`、`/agent/link` 的失败记录。
+- 上传使用 `Authorization: Bearer <Agent 设备凭据>`，不阻塞业务响应；2xx 后按 requestId ack，401/403 等不可重试 4xx 进入 blocked，429、网络与 5xx 保留并退避；超过 30 天的本地摘要在上传前丢弃。队列写盘失败只降级审计并继续返回业务结果。`/internal/health` 与 `/agent/status` 暴露 `{state, backlog, lastAttemptAt, lastSuccessAt, lastErrorCode}`。
+- Team Board `POST /api/agent/witops-audit` 必须复用 `agentService.authenticate()`，每个设备每分钟最多 30 次上传；只接收 requestId、插件版本、端点、kind/stage/result、HTTP/平台码、耗时、需求号、T/B 编号和幂等键前缀，不接收正文或凭据。
+- 数据库 schema v20 为 `audit_event(action='witops_agent_api_call', correlation_id)` 建部分唯一索引；管理员审计接口可按 requestId 查询。每日只清理该 action 且早于 30 天的记录。
+
 ### 3.3 内置插件零配置
 
 - 六个内置插件的 `plugin.json` 只保留 `id/name/version/apiVersion/targets/permissions/panels/provides`
@@ -110,10 +119,23 @@
 
 ## 5. 任务写入
 
-- 插件写任务只能走 `ctx.tasks.create/assign/setStage`；宿主复用 `packages/server/actions.js` 与 `packages/server/metadata.js`。
+- 插件写任务只能走 `ctx.tasks.create/assign/setStage/updateMeta`；宿主复用 `packages/server/actions.js` 与 `packages/server/metadata.js`。
+- `ctx.tasks.updateMeta` 只合并 `task.json.meta`，其中 `meta.witops` 按对象合并；已存在的平台身份字段冲突时拒绝覆盖，并由宿主原子替换 `task.json`。
 - `taskKey` 固定为 `<repositoryId>::<relativeDir>`；`relativeDir` 形如 `11-04-<slug>`。
 - 文件写入必须走原子替换；`task/create` 的 `extraFiles` 只允许任务目录内的相对路径。
-- 事件：宿主发布 `scan.completed`、`task.assigned`、`task.stage.changed`；`event/emit` 会回送到所有订阅者。
+- 事件：宿主发布 `scan.completed`、`task.assigned`、`task.stage.changed`、`task.meta.changed`；`event/emit` 会回送到所有订阅者。
+
+### 5.1 Agent skill 分发
+
+- `ctx.agentSkills.reconcile({skill, files})` 只允许声明 `agent-skills:write` 的插件调用。
+- 该能力只服务桌面本机插件；team 模式必须拒绝，不能借团队插件写服务端工作区。
+- 宿主用共享映射 `TRELLIS_AGENT_SKILL_TARGETS` 安装到 Claude Code、Codex、OpenCode、Pi、OMP、Antigravity、DSH 的实际 Agent 根；
+  Codex/Pi/DSH 共享 `.agents/skills`，DSH 额外写 `.dsh/skills`。
+- 每个受管 skill 目录用 `.witops-managed.json` 保存插件、版本和文件哈希。目录无 marker、marker 非法、
+  provider 不一致或用户修改过受管文件时必须返回 conflict，不能覆盖。
+- 写入必须拒绝绝对路径、`..`、Windows ADS/冒号、符号链接和越界目标；单文件、文件数、总大小都有上限。
+- 仓库列表变化发布 `repositories.changed`。插件可在启动、仓库事件和定时器上做幂等 reconcile；停用插件期间不得写项目文件。
+- 插件停止时必须先停止新 reconcile 并取消排队任务；宿主侧的 reconcile 在仓库、文件和 marker 写入前检查插件停止状态，不得在停用后继续产生 late write。
 
 ## 6. 配置与敏感信息
 
@@ -251,7 +273,8 @@ rows.render(await bridge.get('/accounts').then((p) => p.accounts))
 | --- | --- | --- | --- |
 | 生命周期 | `onStart` / `onStop` | 无 | 宿主启动/停止子进程；`onStop` 必须释放资源 |
 | 任务读取 | `ctx.tasks.get` / `ctx.tasks.list` | `tasks:read` | 只返回任务 DTO，不暴露仓库文件句柄 |
-| 任务写入 | `ctx.tasks.create` / `assign` / `setStage` | `tasks:write` | `create` 接受 slug 候选，最终命名由宿主决定 |
+| 任务写入 | `ctx.tasks.create` / `assign` / `setStage` / `updateMeta` | `tasks:write` | `create` 接受 slug 候选，最终命名由宿主决定；`updateMeta` 冲突不覆盖 |
+| Agent skill | `ctx.agentSkills.reconcile` | `agent-skills:write` | 只写已存在 Agent 根下的受管 skill；用户修改冲突不覆盖 |
 | 运行记录 | `ctx.runs.start` / `progress` / `finish` / `list` | `runs:write` / `runs:read` | 同一任务同一插件最多一条活动 run |
 | 事件 | `ctx.events.on` / `emit` | `events` / `events:emit` | at-least-once；插件必须幂等 |
 | 键值存储 | `ctx.store.get` / `set` / `delete` / `list` | `store` | 按插件隔离；值必须是 JSON |
