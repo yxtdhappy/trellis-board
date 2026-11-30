@@ -17,7 +17,7 @@
   "branch": "main",
   "base_branch": "team-board",
   "worktree_path": null,
-  "commit": "9bbd3330c7977189fb387ec6e47fedb0e799afbb",
+  "commit": "8c613cc02d35eb0efa16a88997916a9a8fa2b7b6",
   "pr_url": null,
   "subtasks": [],
   "children": [],
@@ -30,19 +30,20 @@
     "commits": [
       "673ad3c664a2467efd1eb77844fc1cb602cc4ca0",
       "4f9858a8a79cc9d577fee1c7aafc2515edc7fc68",
-      "9bbd3330c7977189fb387ec6e47fedb0e799afbb"
+      "9bbd3330c7977189fb387ec6e47fedb0e799afbb",
+      "8c613cc02d35eb0efa16a88997916a9a8fa2b7b6"
     ],
-    "commit_set_at": "2026-11-30T17:17:07",
+    "commit_set_at": "2026-11-30T17:29:00",
     "check_binding": {
-      "commit": "9bbd3330c7977189fb387ec6e47fedb0e799afbb",
+      "commit": "8c613cc02d35eb0efa16a88997916a9a8fa2b7b6",
       "base": "d2b45ade8869f6958204b64fa820f72d689aec07",
       "scope": [
         ".trellis/spec",
         "packages",
         "plugins"
       ],
-      "diff": "sha256:94d3a7d1bcca8847ef7a9807ac884cf52efa380768a62c7a3c0d335c7790a9d9",
-      "report_sha256": "a422989114141f33d9e981cb9ac7a09ceef227a53f22e2a7ea109234cdeffb6c"
+      "diff": "sha256:9b571f2257422ff2afe9545f797803c4547c2052c90856e9fdb206b66edb0b4e",
+      "report_sha256": "b179b98e6cb97a7049873adcf63e474cb0d7e13bb833b50538f2244c68870cdd"
     }
   }
 }

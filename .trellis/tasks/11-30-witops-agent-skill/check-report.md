@@ -4,7 +4,7 @@ agent: trellis-check
 session: 01a22b6a-95b2-7c51-a74f-51e840d7b5d4
 base: d2b45ade8869f6958204b64fa820f72d689aec07
 scope: .trellis/spec,packages,plugins
-diff: sha256:94d3a7d1bcca8847ef7a9807ac884cf52efa380768a62c7a3c0d335c7790a9d9
+diff: sha256:9b571f2257422ff2afe9545f797803c4547c2052c90856e9fdb206b66edb0b4e
 ---
 # WitOps Agent Skill 独立检查报告
 
