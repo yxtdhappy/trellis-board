@@ -1,0 +1,2 @@
+{"file": ".trellis/spec/backend/desktop-agent-runtime.md", "reason": "桌面端 TaskSync 生命周期、ownership 投影 epoch 隔离与锁约束"}
+{"file": ".trellis/spec/backend/desktop-realtime-sync.md", "reason": "桌面端 pull、ownership 索引与分支守卫规范"}

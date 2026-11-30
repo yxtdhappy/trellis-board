@@ -1,0 +1,31 @@
+{
+  "id": "fix-pull-ownership-epoch-race",
+  "name": "fix-pull-ownership-epoch-race",
+  "title": "修复 pull 同步期间 ownership 校验失效竞态报错",
+  "description": "修复桌面端 pull 同步扫描本地任务索引期间，因 Git/文件 watcher 或其他绑定更新推进 projection_epoch 导致误报「任务同步失败：ownership 校验已失效」的系统通知问题。",
+  "status": "planning",
+  "dev_type": null,
+  "task_type": "complex",
+  "work_type": "backend",
+  "scope": "desktop",
+  "package": "server",
+  "priority": "P2",
+  "creator": "flyfly6",
+  "assignee": "flyfly6",
+  "createdAt": "2026-11-30",
+  "completedAt": null,
+  "branch": "main",
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "label_source": "user-explicit",
+    "task_type_updated_at": "2026-11-30T17:56:08"
+  }
+}
