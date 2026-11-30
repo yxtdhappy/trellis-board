@@ -3,7 +3,7 @@
   "name": "fix-pull-ownership-epoch-race",
   "title": "修复 pull 同步期间 ownership 校验失效竞态报错",
   "description": "修复桌面端 pull 同步扫描本地任务索引期间，因 Git/文件 watcher 或其他绑定更新推进 projection_epoch 导致误报「任务同步失败：ownership 校验已失效」的系统通知问题。",
-  "status": "planning",
+  "status": "in_progress",
   "dev_type": null,
   "task_type": "complex",
   "work_type": "backend",
