@@ -28,3 +28,26 @@
 ### Status
 
 [OK] **Completed**
+
+
+## Session 65: 服务端统一托管客户端更新源并移除构建期更新地址
+<!-- trellis-session: v=2 fp=20d0dddbed6ec8b0 -->
+
+**Date**: 2026-11-30
+**Task**: 服务端统一托管客户端更新源并移除构建期更新地址
+**Package**: server
+**Branch**: `main`
+
+### Summary
+
+移除构建期 TRELLIS_UPDATE_SERVER，客户端统一走所连 Team 服务端 /client-updates；服务端新增 schema v19 与仅系统管理员可见的「客户端更新」页面热配置，支持本地目录与在线源（如 MinIO OSS）透明流式代理；并在 MinIO comm-fat 桶配置 weint-spec-board/ 匿名只读前缀。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `8c24c76d` | feat(updates): 服务端支持管理员页面热配置客户端更新源并移除构建期更新地址 |
+
+### Status
+
+[OK] **Completed**
