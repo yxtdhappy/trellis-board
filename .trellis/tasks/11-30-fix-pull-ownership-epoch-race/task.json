@@ -17,7 +17,7 @@
   "branch": "main",
   "base_branch": "main",
   "worktree_path": null,
-  "commit": null,
+  "commit": "132f0a189c1ebe032929275fbf9d9a2887ea7b79",
   "pr_url": null,
   "subtasks": [],
   "children": [],
@@ -26,6 +26,24 @@
   "notes": "",
   "meta": {
     "label_source": "user-explicit",
-    "task_type_updated_at": "2026-11-30T17:56:08"
+    "task_type_updated_at": "2026-11-30T17:56:08",
+    "check_binding": {
+      "commit": "132f0a189c1ebe032929275fbf9d9a2887ea7b79",
+      "base": "a3d88948cd50638f6dda6f3024cd613354c3b80f",
+      "scope": [
+        "packages/desktop/src-tauri/src/agent/task_sync.rs",
+        "packages/desktop/src-tauri/src/agent/task_sync/ownership.rs",
+        "packages/desktop/src-tauri/src/agent/task_sync/pull.rs",
+        "packages/desktop/src-tauri/src/agent/task_sync/watch.rs",
+        "packages/desktop/src-tauri/src/agent/task_sync/tests/ownership_projection.rs",
+        ".trellis/spec/backend/desktop-agent-runtime.md"
+      ],
+      "diff": "sha256:e9c250c32ec6031394070f449775ed827ba773acd1a4ce4ec7a5e04767c3137f",
+      "report_sha256": "3d1ef858ee0810cbf7cc5cdbb64c938ad36233574d2e3d01e912a088267bf83e"
+    },
+    "commits": [
+      "132f0a189c1ebe032929275fbf9d9a2887ea7b79"
+    ],
+    "commit_set_at": "2026-11-30T21:55:00"
   }
 }
