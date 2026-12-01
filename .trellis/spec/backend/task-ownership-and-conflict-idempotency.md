@@ -386,3 +386,15 @@ assertCanAssign(actor, indexed, assigneeUserId, projectId)
 - `team-task-control.test.js`：无任务行时他人负责人上传被拒且不写入任何行；无负责人仍可建行；
   已有他人行仍是 409。
 - `team-task-commands.test.js`：自取、当前负责人、lead 改派成功；其他成员 403 且无命令行。
+
+## 场景：任务稳定身份 `task.json.uid`
+
+- `task.py create` 在 `task_data` 里写 `uid`（uuidv7，时间有序）。`uid` 与目录名解耦：
+  改名、归档、跨 worktree 拷贝都保持不变，服务端「任务 ↔ 外部内容」关联只认 `uid`。
+- 读取契约：`common.task_store.task_uid(data)` 返回 `data["uid"]`；缺失时返回
+  `legacy:<id>`，供派生层标记 `legacy` 并触发迁移，不允许在代码里另造身份。
+- 迁移：`task.py migrate-uid [--dry-run] [--all]` 为存量任务补写（幂等，逐任务写
+  `uid_assigned` 状态事件）；`task.py migrate-external [--namespace NS]` 把旧的
+  `meta.witops` 转写为 `meta.external=[{namespace, ref, payload}]`，只追加不删除。
+- 不得把 `projectId::relativeDir`（`taskKey`）当稳定身份用于跨机器关联；`taskKey` 只用于展示与
+  同机定位。
