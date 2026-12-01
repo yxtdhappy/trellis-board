@@ -397,17 +397,8 @@ function render() {
     const code = document.createElement('div')
     code.className = 'code-line'
     const codeText = item.code || item.id || '—'
-    if (item.id) {
-      const codeButton = document.createElement('button')
-      codeButton.type = 'button'
-      codeButton.className = 'code linklike'
-      codeButton.textContent = codeText
-      codeButton.title = '查看详情'
-      codeButton.addEventListener('click', () => openItemDetail(item))
-      code.append(codeButton)
-    } else {
-      code.append(span('code', codeText))
-    }
+    // 编号只是标识，不再重复做详情入口；一行里只有「标题」和「需求」两处可点。
+    code.append(span('code', codeText))
     const line = metaLine(item)
     if (line) code.append(span('code-meta', line))
     codeCell.append(code)

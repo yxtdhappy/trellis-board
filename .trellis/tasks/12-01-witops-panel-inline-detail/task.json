@@ -17,7 +17,7 @@
   "branch": "main",
   "base_branch": "team-board",
   "worktree_path": null,
-  "commit": "dd60c3271c6ff048c7a75476e5fd6a9050a3cd83",
+  "commit": "7ec635cc1d683bb6eb8f824d43995fc1a5e4f09e",
   "pr_url": null,
   "subtasks": [],
   "children": [],
@@ -28,9 +28,10 @@
     "label_source": "user-explicit",
     "commits": [
       "975969c16a82e6e64a85ff3e0eb7745a36ed47eb",
-      "dd60c3271c6ff048c7a75476e5fd6a9050a3cd83"
+      "dd60c3271c6ff048c7a75476e5fd6a9050a3cd83",
+      "7ec635cc1d683bb6eb8f824d43995fc1a5e4f09e"
     ],
-    "commit_set_at": "2026-12-01T15:27:21",
+    "commit_set_at": "2026-12-01T15:33:04",
     "frontend_evidence": [
       {
         "type": "e2e",
@@ -48,7 +49,7 @@
     ],
     "frontend_evidence_at": "2026-12-01T15:21:36",
     "check_binding": {
-      "commit": "dd60c3271c6ff048c7a75476e5fd6a9050a3cd83",
+      "commit": "7ec635cc1d683bb6eb8f824d43995fc1a5e4f09e",
       "base": "e6b0560f673e9034fdb48dcf3283a0f661864bc6",
       "scope": [
         "plugins/witops-core/detail.js",
@@ -57,18 +58,19 @@
         "plugins/witops-core/panel/sanitize-html.js",
         "plugins/witops-core/panel/detail.js",
         "plugins/witops-core/panel/detail.css",
-        "plugins/witops-core/panel/detail.js",
         "plugins/witops-core/panel/index.html",
         "plugins/witops-core/panel/app.js",
         "plugins/witops-core/panel/app.css",
+        "plugins/witops-core/panel/team.html",
+        "plugins/witops-core/panel/team.js",
         "plugins/witops-core/test/detail-routes.test.js",
         "plugins/witops-core/test/sanitize-html.test.js",
         "plugins/witops-core/test/panel-detail.test.js",
         "plugins/witops-core/README.md",
         ".trellis/spec/backend/plugin-runtime.md"
       ],
-      "diff": "sha256:6d1b108b6d8e3d47ac6c1f12659b2e138aa2fa7705b90d0f00ff1e8062d26e4c",
-      "report_sha256": "471b615047b874352f417776ba565c413a879dc6fe81706f7356ecd984d1877a"
+      "diff": "sha256:cd47fa94394bc3869be9c0ece2d5b11a4dec9e8ad42fc0ae05306a75bac99fbf",
+      "report_sha256": "67bc1daf6aeaf66fd3bf60106cfe13416b7810642d882a45ad34289c09b2f863"
     }
   }
 }

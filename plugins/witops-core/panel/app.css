@@ -170,6 +170,17 @@ td.title {
   width: 100%;
 }
 
+/* 一行里只有「标题」和「需求」可点：两者都用链接色 + hover 下划线，避免用户猜哪里能点。 */
+td.title .title-button,
+td.story .story-link {
+  color: var(--tb-accent);
+}
+
+td.title .title-button:hover .title-text,
+td.story .story-link:hover {
+  text-decoration: underline;
+}
+
 .title-text {
   display: -webkit-box;
   overflow: hidden;

@@ -4,8 +4,8 @@ agent: main-session
 session: 01a22f3b-c46f-725f-82c6-9920233233e7
 commit: ""
 base: e6b0560f673e9034fdb48dcf3283a0f661864bc6
-scope: plugins/witops-core/detail.js,plugins/witops-core/dispatch.js,plugins/witops-core/index.js,plugins/witops-core/panel/sanitize-html.js,plugins/witops-core/panel/detail.js,plugins/witops-core/panel/detail.css,plugins/witops-core/panel/detail.js,plugins/witops-core/panel/index.html,plugins/witops-core/panel/app.js,plugins/witops-core/panel/app.css,plugins/witops-core/test/detail-routes.test.js,plugins/witops-core/test/sanitize-html.test.js,plugins/witops-core/test/panel-detail.test.js,plugins/witops-core/README.md,.trellis/spec/backend/plugin-runtime.md
-diff: sha256:6d1b108b6d8e3d47ac6c1f12659b2e138aa2fa7705b90d0f00ff1e8062d26e4c
+scope: plugins/witops-core/detail.js,plugins/witops-core/dispatch.js,plugins/witops-core/index.js,plugins/witops-core/panel/sanitize-html.js,plugins/witops-core/panel/detail.js,plugins/witops-core/panel/detail.css,plugins/witops-core/panel/index.html,plugins/witops-core/panel/app.js,plugins/witops-core/panel/app.css,plugins/witops-core/panel/team.html,plugins/witops-core/panel/team.js,plugins/witops-core/test/detail-routes.test.js,plugins/witops-core/test/sanitize-html.test.js,plugins/witops-core/test/panel-detail.test.js,plugins/witops-core/README.md,.trellis/spec/backend/plugin-runtime.md
+diff: sha256:cd47fa94394bc3869be9c0ece2d5b11a4dec9e8ad42fc0ae05306a75bac99fbf
 ---
 # Check Report: 12-01-witops-panel-inline-detail
 
@@ -176,3 +176,23 @@ panel 弹窗内渲染，描述按白名单重建 DOM，外链与修饰键点击�
 `npx oxfmt --check` 对 `panel/app.js`、`panel/detail.js`、`panel/team.js` 干净。
 说明：团队面板的端到端验证需要在 team server（4402）的插件面板里跑，本轮只做了与独立面板一致的
 结构/脚本接线，未在该模式下实机点过。
+## 交互再收敛：编号不再做详情入口
+
+用户反馈「编号可点、标题也可点」是重复，要求视觉上明确表达「能点」。据此：
+
+- 编号恢复纯文本（`span.code`，等宽、次要色），不再绑定点击；
+- 每行只剩两处可点：标题（条目详情）与需求列（需求详情）；
+- 两处都用链接色 + hover 下划线（`td.title .title-button`、`td.story .story-link` 统一 `var(--tb-accent)`），
+  与普通文本一眼可分。
+
+实测（本地 + ego 均读取面板 DOM）：
+
+| 断言 | 本地 | ego |
+|---|---|---|
+| 编号列按钮数 | 0 | 0 |
+| 行内 `button.linklike` | `快速建模开发（前端）`、`R35872` | 同左 |
+| 标题/需求色 | `--tb-accent`（`#2563eb`） | `rgb(37, 99, 235)` |
+| hover 标题 | `text-decoration: underline`、`cursor: pointer` | — |
+| 操作列按钮 | `预览`、`创建` | 同左 |
+| `a[target="_blank"]` | 0 | 0 |
+| 点标题 | 弹窗 `T173768 快速建模开发（前端）` | 同左 |
