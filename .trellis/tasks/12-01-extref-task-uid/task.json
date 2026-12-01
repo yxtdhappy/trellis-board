@@ -3,7 +3,7 @@
   "name": "extref-task-uid",
   "title": "task.py uid 与存量迁移（meta.external 回填）",
   "description": "task.json 引入 uid（uuidv7）+ migrate-uid 命令；把存量 meta.witops 转写为通用 meta.external；冲突清单报表与人工裁决流程。",
-  "status": "planning",
+  "status": "in_progress",
   "dev_type": null,
   "task_type": "complex",
   "work_type": "backend",
