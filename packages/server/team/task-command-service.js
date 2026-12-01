@@ -47,6 +47,17 @@ function taskIdFromContent(value) {
   }
 }
 
+/** 失败命令需要回滚认领时，从 payload 里取回任务执行身份。 */
+function commandExecutionTaskKey(row) {
+  try {
+    const payload = JSON.parse(String(row?.payload_json || ''))
+    const key = payload?.executionTaskKey
+    return typeof key === 'string' && key.trim() ? key.trim() : null
+  } catch {
+    return null
+  }
+}
+
 function safeId(value, label) {
   const text = String(value || '').trim()
   if (!SAFE_ID.test(text)) {
@@ -412,11 +423,29 @@ export function createTaskCommandService({
     if (new Set(['succeeded', 'cancelled']).has(row.status)) {
       return { operation: operationPublic(row), idempotent: true }
     }
-    db.prepare(`
-      UPDATE sync_task_command
-      SET status = 'cancelled', error_text = '用户已取消', updated_at = ?
-      WHERE id = ?
-    `).run(now().toISOString(), row.id)
+    const timestamp = now().toISOString()
+    const executionTaskKey = commandExecutionTaskKey(row)
+    // 只有真正被 Agent 领取过的命令才可能留下认领副作用；pending 队列命令直接取消不回滚。
+    const claimable =
+      Boolean(row.agent_id) && new Set(['delivered', 'running', 'failed']).has(row.status)
+    const rollback =
+      claimable &&
+      executionTaskKey &&
+      !hasOtherActiveCommand(row.task_space_id, executionTaskKey, row.id)
+    withTransaction(db, () => {
+      db.prepare(`
+        UPDATE sync_task_command
+        SET status = 'cancelled', error_text = '用户已取消', updated_at = ?
+        WHERE id = ?
+      `).run(timestamp, row.id)
+      // 取消一个已认领的运行中命令时，与失败路径一样回滚 claim，避免卡在「目标正在接管」。
+      if (rollback) {
+        taskControl?.rollbackCommandClaim?.(executionTaskKey, {
+          agentId: row.agent_id,
+          timestamp,
+        })
+      }
+    })
     return {
       operation: operationPublic(
         db.prepare('SELECT * FROM sync_task_command WHERE id = ?').get(row.id),
@@ -548,6 +577,24 @@ export function createTaskCommandService({
     }
   }
 
+  /**
+   * 同一任务是否还有别的进行中命令。
+   * 只有唯一失败命令时才回滚认领，否则会把并发重试刚认领的状态改回 pending。
+   */
+  function hasOtherActiveCommand(taskSpaceId, executionTaskKey, commandId) {
+    const row = db
+      .prepare(`
+        SELECT 1 AS found
+        FROM sync_task_command
+        WHERE task_space_id = ? AND id <> ?
+          AND status IN ('pending', 'delivered', 'running')
+          AND json_extract(payload_json, '$.executionTaskKey') = ?
+        LIMIT 1
+      `)
+      .get(taskSpaceId, commandId, executionTaskKey)
+    return Boolean(row)
+  }
+
   function complete(agent, commandId, input = {}) {
     const row = db
       .prepare(`
@@ -567,11 +614,25 @@ export function createTaskCommandService({
     const success = input.status === 'succeeded'
     if (!success) {
       const timestamp = now().toISOString()
-      db.prepare(`
-        UPDATE sync_task_command
-        SET status = 'failed', error_text = ?, updated_at = ?
-        WHERE id = ?
-      `).run(String(input.error || 'Agent 执行任务命令失败').slice(0, 1000), timestamp, row.id)
+      const error = String(input.error || 'Agent 执行任务命令失败').slice(0, 1000)
+      // 失败也必须回滚 claim 副作用，否则任务会永久停在「目标正在接管」。
+      withTransaction(db, () => {
+        db.prepare(`
+          UPDATE sync_task_command
+          SET status = 'failed', error_text = ?, updated_at = ?
+          WHERE id = ?
+        `).run(error, timestamp, row.id)
+        const executionTaskKey = commandExecutionTaskKey(row)
+        if (
+          executionTaskKey &&
+          !hasOtherActiveCommand(row.task_space_id, executionTaskKey, row.id)
+        ) {
+          taskControl?.rollbackCommandClaim?.(executionTaskKey, {
+            agentId: row.agent_id,
+            timestamp,
+          })
+        }
+      })
       return {
         operation: operationPublic(
           db.prepare('SELECT * FROM sync_task_command WHERE id = ?').get(row.id),

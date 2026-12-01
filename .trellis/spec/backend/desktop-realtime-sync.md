@@ -68,6 +68,14 @@ Team Board 查询行必须携带 `materializationState`、`controlTaskVersion`�
 `claim`、`lease release` 和 `handoff-ack` 改变控制面后必须推进查询版本并发布 `tasks.changed`；
 Board 仍通过普通 REST 查询刷新，不从 SSE 接收任务正文。
 
+命令失败与取消必须回滚 `claim` 写下的控制状态：`materialization_state` 从 `claimed` 回到
+`pending`（已有物化轮次时回到 `materialized`），`handoff_state` 从 `target_materializing` 回到
+`handoff_pending`（`created_by_user_id === assignee_user_id` 时为 `none`），并释放该任务的活跃租约。
+否则一次失败请求就让任务永久停在「目标正在接管」，既不能重试也不能清理。
+回滚有三道守卫：同一 `executionTaskKey` 不得还有其他 `pending/delivered/running` 命令；
+必须带实际执行该命令的 `agent_id`（未投递的队列命令取消不回滚，避免误清客户端自己合法获得的认领）；
+活跃租约若在别的 Agent 手上则一律不动。
+
 Web 端 Team 模式创建/改派不要求当前 taskSpace 有在线监听，只在任务空间停用或账号只读时提前阻止；
 最终写权限仍由服务端校验。`pending_delivery`、`claimed`、`lease_expired`、`version_stale`、
 `migration_conflict`、改派和 handoff 状态必须显示为可读控制状态。正文尚未 materialize 时，
@@ -984,7 +992,8 @@ taskControl.completeCommand(agent, taskSpaceId, {
   `control.changed` 广播到指定 taskSpace 的所有绑定 Agent。
 - `team-task-control.test.js`：真实 claim + 上传后，`create_task` 完成不清理，
   `assign_task` 完成才清理。
-- `team-task-commands.test.js`：命令完成推进控制事件、Board revision，并写入 materialization。
+- `team-task-commands.test.js`：命令完成推进控制事件、Board revision，并写入 materialization；
+  命令失败或取消时回滚 `claimed`/`target_materializing` 并释放租约，可再次重试。
 - `team-task-index-v10.test.js`：内容 revision 不变但负责人变化时索引仍刷新。
 - `runtime.rs`：标准嵌套 command、旧顶层 command 均可解析；真实创建 E2E 必须验证
   `/start`、`/claim`、`/changes`、`/result`、索引和 `handoff_state=none`。

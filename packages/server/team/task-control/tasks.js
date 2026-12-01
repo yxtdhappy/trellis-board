@@ -155,5 +155,37 @@ export function createTasks({ statements, views, leases, now = () => new Date() 
     return views.publicTask(statements.readTask.get(row.execution_task_key))
   }
 
-  return { resolveAssignee, createPendingTask, assignPendingTask, completeCommand }
+  /**
+   * 任务命令失败或取消时回滚认领副作用。
+   * claim() 会把 pending 改成 claimed、把 handoff_state 写成 target_materializing，
+   * 失败路径不回滚就会让任务永久停在「目标正在接管」，既不能重试也不能清理。
+   * 必须由实际认领的 Agent 调用：没有 agentId、或活跃租约在别的 Agent 手上时一律不动，
+   * 避免取消一条从未被领取的队列命令时误清掉其他客户端的认领。
+   */
+  function rollbackCommandClaim(
+    executionTaskKey,
+    { agentId = null, timestamp = now().toISOString() } = {},
+  ) {
+    if (!executionTaskKey || !agentId) return { rolledBack: false, leaseReleased: false }
+    const lease = views.activeLease(executionTaskKey)
+    if (lease && lease.agent_id !== agentId) {
+      return { rolledBack: false, leaseReleased: false }
+    }
+    let leaseReleased = false
+    if (lease) {
+      statements.releaseLease.run(timestamp, lease.id)
+      statements.clearTaskLease.run(timestamp, executionTaskKey)
+      leaseReleased = true
+    }
+    const result = statements.resetFailedClaim.run(timestamp, executionTaskKey)
+    return { rolledBack: Number(result.changes) === 1, leaseReleased }
+  }
+
+  return {
+    resolveAssignee,
+    createPendingTask,
+    assignPendingTask,
+    completeCommand,
+    rollbackCommandClaim,
+  }
 }

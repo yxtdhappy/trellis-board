@@ -395,7 +395,8 @@ test('未进入 running 的命令不能提交执行结果', () => {
 })
 
 test('成功结果必须等待索引命中；失败后可重试并重新绑定当前有效 Agent', () => {
-  const { db, taskSpaces, commands, actor, taskSpaceId, controlEvents, taskControlChanges } = setup()
+  const { db, taskSpaces, commands, actor, taskSpaceId, controlEvents, taskControlChanges } =
+    setup()
   try {
     const queued = commands.enqueue(actor, createInput(taskSpaceId))
     const payload = queued.operation.payload
@@ -545,6 +546,76 @@ test('命令成功状态与权威任务 materialization 在同一事务提交', 
         .get(payload.executionTaskKey).materialization_state,
       'pending',
     )
+  } finally {
+    db.close()
+  }
+})
+
+test('命令失败或取消时回滚认领副作用，任务不会永久停在目标正在接管', () => {
+  const { db, commands, taskControl, actor, taskSpaceId } = setup()
+  const readTask = (executionTaskKey) => {
+    const row = db
+      .prepare(
+        'SELECT materialization_state, handoff_state FROM sync_task WHERE execution_task_key = ?',
+      )
+      .get(executionTaskKey)
+    // node:sqlite 返回 null 原型对象，转成普通对象再比较字段。
+    return {
+      materialization_state: row?.materialization_state,
+      handoff_state: row?.handoff_state,
+    }
+  }
+  try {
+    const queued = commands.enqueue(
+      actor,
+      createInput(taskSpaceId, { slug: 'claim-rollback', idempotencyKey: 'claim-rollback' }),
+    )
+    const payload = queued.operation.payload
+    commands.markDelivered('agent-b', queued.operation.id)
+    assert.equal(commands.start('agent-b', queued.operation.id).execute, true)
+
+    // 真实客户端在 apply 前先认领；claim 会把 pending 推进到 claimed + target_materializing。
+    taskControl.claim({ id: 'agent-b', userId: 'user-b' }, taskSpaceId, payload.executionTaskKey)
+    assert.deepEqual(readTask(payload.executionTaskKey), {
+      materialization_state: 'claimed',
+      handoff_state: 'target_materializing',
+    })
+
+    commands.complete({ id: 'agent-b', userId: 'user-b' }, queued.operation.id, {
+      status: 'failed',
+      error: 'LOCAL_DIRTY: 目标任务目录有未提交修改',
+    })
+    // 失败必须回滚 claimed 与 target_materializing，否则任务既不能重试也不能清理。
+    assert.deepEqual(readTask(payload.executionTaskKey), {
+      materialization_state: 'pending',
+      handoff_state: 'handoff_pending',
+    })
+    assert.equal(
+      db
+        .prepare(
+          'SELECT COUNT(*) AS count FROM sync_task_lease WHERE execution_task_key = ? AND status = ?',
+        )
+        .get(payload.executionTaskKey, 'active').count,
+      0,
+    )
+
+    // 回滚后仍可重试：命令回到 pending，且目标可以重新拿到租约。
+    const retried = commands.retry(actor, queued.operation.id)
+    assert.equal(retried.operation.status, 'pending')
+    commands.markDelivered('agent-b', queued.operation.id)
+    assert.equal(commands.start('agent-b', queued.operation.id).execute, true)
+    taskControl.claim({ id: 'agent-b', userId: 'user-b' }, taskSpaceId, payload.executionTaskKey)
+    assert.deepEqual(readTask(payload.executionTaskKey), {
+      materialization_state: 'claimed',
+      handoff_state: 'target_materializing',
+    })
+
+    // 取消运行中的命令走同一套回滚。
+    commands.cancel(actor, queued.operation.id)
+    assert.deepEqual(readTask(payload.executionTaskKey), {
+      materialization_state: 'pending',
+      handoff_state: 'handoff_pending',
+    })
   } finally {
     db.close()
   }

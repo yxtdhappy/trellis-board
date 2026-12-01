@@ -333,6 +333,12 @@ test('Team HTTP 使用任务空间快照和在线 Agent 命令，不暴露旧 Gi
     { method: 'POST', cookie: session, body: {} },
   )
   assert.equal(canceledWithoutListener.status, 200)
+  // 该命令从未投递给 Agent（agent_id 为空），取消它不得回滚客户端自己合法获得的认领。
+  const canceledTaskRow = runtime.db
+    .prepare('SELECT materialization_state, handoff_state FROM sync_task WHERE task_id = ?')
+    .get('without-listener')
+  assert.equal(canceledTaskRow.materialization_state, 'claimed')
+  assert.equal(canceledTaskRow.handoff_state, 'none')
   runtime.db
     .prepare('DELETE FROM sync_task_command WHERE id = ?')
     .run(withoutListener.body.operation.id)

@@ -1809,3 +1809,56 @@ test('改派只允许当前负责人、项目负责人或自取', () => {
     db.close()
   }
 })
+
+test('回滚认领只由实际认领的 Agent 触发，不会误清他人认领或他人租约', () => {
+  const { db, taskControl, agentA, agentB, taskSpaceId } = setup()
+  try {
+    const created = taskControl.createPendingTask('user-a', {
+      taskSpaceId,
+      assigneeUserId: 'user-b',
+      title: '回滚守卫',
+      slug: 'rollback-guard',
+      idempotencyKey: 'rollback-guard',
+    })
+    const key = created.executionTaskKey
+    taskControl.claim(agentB, taskSpaceId, key)
+    assert.equal(syncTaskRow(db, key).materialization_state, 'claimed')
+    assert.equal(syncTaskRow(db, key).handoff_state, 'target_materializing')
+
+    // 缺 agentId / 非持租约的 Agent 一律不动，避免取消队列命令时误清他人认领。
+    assert.deepEqual(taskControl.rollbackCommandClaim(key), {
+      rolledBack: false,
+      leaseReleased: false,
+    })
+    assert.deepEqual(taskControl.rollbackCommandClaim(key, { agentId: agentA.id }), {
+      rolledBack: false,
+      leaseReleased: false,
+    })
+    assert.equal(syncTaskRow(db, key).materialization_state, 'claimed')
+    assert.equal(syncTaskRow(db, key).handoff_state, 'target_materializing')
+
+    // 认证认领者回滚：状态回到 claim 之前，租约同时释放。
+    assert.deepEqual(taskControl.rollbackCommandClaim(key, { agentId: agentB.id }), {
+      rolledBack: true,
+      leaseReleased: true,
+    })
+    assert.equal(syncTaskRow(db, key).materialization_state, 'pending')
+    assert.equal(syncTaskRow(db, key).handoff_state, 'handoff_pending')
+    assert.equal(syncTaskRow(db, key).lease_id, null)
+    assert.equal(
+      db
+        .prepare(
+          "SELECT COUNT(*) AS count FROM sync_task_lease WHERE execution_task_key = ? AND status = 'active'",
+        )
+        .get(key).count,
+      0,
+    )
+    // 幂等：重复回滚不再有可回滚行。
+    assert.deepEqual(taskControl.rollbackCommandClaim(key, { agentId: agentB.id }), {
+      rolledBack: false,
+      leaseReleased: false,
+    })
+  } finally {
+    db.close()
+  }
+})

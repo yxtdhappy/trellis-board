@@ -399,6 +399,28 @@ export function createStatements(db) {
         updated_at = ?
       WHERE execution_task_key = ?
     `),
+    /**
+     * 命令失败时回滚 claim 写下的认领与 handoff 状态。
+     * claim 只在 materialization_state='pending' 时调用 markTaskClaimed，因此回滚只把
+     * claimed 恢复到 pending（已有物化轮次时回到 materialized），
+     * target_materializing 也只在 created_by ≠ assignee 时产生，回滚到 handoff_pending。
+     */
+    resetFailedClaim: db.prepare(`
+      UPDATE sync_task
+      SET materialization_state = CASE
+            WHEN materialization_state = 'claimed' THEN
+              CASE WHEN materialized_at IS NOT NULL OR materialized_revision IS NOT NULL
+                   THEN 'materialized' ELSE 'pending' END
+            ELSE materialization_state END,
+          handoff_state = CASE
+            WHEN handoff_state = 'target_materializing' THEN
+              CASE WHEN created_by_user_id IS NOT NULL AND created_by_user_id <> assignee_user_id
+                   THEN 'handoff_pending' ELSE 'none' END
+            ELSE handoff_state END,
+          updated_at = ?
+      WHERE execution_task_key = ?
+        AND (materialization_state = 'claimed' OR handoff_state = 'target_materializing')
+    `),
     readLastHandoffAudit: db.prepare(`
       SELECT detail_json FROM audit_event
       WHERE actor_user_id = ? AND action = 'task_handoff_cleanup_ack'
