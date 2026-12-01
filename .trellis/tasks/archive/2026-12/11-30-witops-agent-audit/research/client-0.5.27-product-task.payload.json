@@ -1,0 +1,11 @@
+{
+  "kind": "task",
+  "requirementCode": "R37097",
+  "fields": {
+    "name": "[Trellis Agent E2E] 0.5.27 产品模式任务",
+    "categoryDicConfigCode": "1",
+    "assignedToUserId": 161,
+    "dateRange": ["2026-12-01", "2026-12-19"],
+    "description": "<p>Trellis Board 0.5.27 客户端 Agent API E2E 产品模式任务。</p>"
+  }
+}
