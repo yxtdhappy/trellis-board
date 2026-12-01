@@ -65,6 +65,7 @@ function buildArtifactSummary(files, includeContent = false) {
       implementationReport: normalize(files.implementationReport),
       checkReport: normalize(files.checkReport),
       e2eReport: normalize(files.e2eReport),
+      markdownFiles: files.markdownFiles.map(normalize),
     },
   }
 }
@@ -80,37 +81,28 @@ function buildTask(
   const taskJson = readJson(taskJsonPath)
   if (!taskJson) return null
   const archivedAt = archived ? modifiedAt(taskJsonPath) : null
-  const sourcePath = path.join(taskDir, 'task.md')
-  const prdPath = path.join(taskDir, 'prd.md')
-  const designPath = path.join(taskDir, 'design.md')
-  const implementPath = path.join(taskDir, 'implement.md')
-  const implementationReportPath = path.join(taskDir, 'implementation-report.md')
-  const checkReportPath = path.join(taskDir, 'check-report.md')
-  const e2eReportPath = path.join(taskDir, 'e2e-report.md')
-  const sourceContent = safeRead(sourcePath)
-  const prdContent = safeRead(prdPath)
-  const implementContent = safeRead(implementPath)
-  const designContent = safeRead(designPath)
-  const implementationReportContent = safeRead(implementationReportPath)
-  const checkReportContent = safeRead(checkReportPath)
-  const e2eReportContent = safeRead(e2eReportPath)
+  const rootMarkdownFiles = new Map(
+    fs
+      .readdirSync(taskDir, { withFileTypes: true })
+      .filter((entry) => entry.isFile() && entry.name.endsWith('.md'))
+      .map((entry) => {
+        const filePath = path.join(taskDir, entry.name)
+        return [entry.name, { path: filePath, content: safeRead(filePath) }]
+      }),
+  )
   const researchDir = path.join(taskDir, 'research')
   const files = {
-    source: fs.existsSync(sourcePath) ? { path: sourcePath, content: sourceContent } : null,
-    prd: fs.existsSync(prdPath) ? { path: prdPath, content: prdContent } : null,
-    design: fs.existsSync(designPath) ? { path: designPath, content: designContent } : null,
-    implement: fs.existsSync(implementPath)
-      ? { path: implementPath, content: implementContent }
-      : null,
-    implementationReport: fs.existsSync(implementationReportPath)
-      ? { path: implementationReportPath, content: implementationReportContent }
-      : null,
-    checkReport: fs.existsSync(checkReportPath)
-      ? { path: checkReportPath, content: checkReportContent }
-      : null,
-    e2eReport: fs.existsSync(e2eReportPath)
-      ? { path: e2eReportPath, content: e2eReportContent }
-      : null,
+    source: rootMarkdownFiles.get('task.md') || null,
+    prd: rootMarkdownFiles.get('prd.md') || null,
+    design: rootMarkdownFiles.get('design.md') || null,
+    implement: rootMarkdownFiles.get('implement.md') || null,
+    implementationReport: rootMarkdownFiles.get('implementation-report.md') || null,
+    checkReport: rootMarkdownFiles.get('check-report.md') || null,
+    e2eReport:
+      rootMarkdownFiles.get('e2e-report.md') || rootMarkdownFiles.get('api-e2e-report.md') || null,
+    markdownFiles: [...rootMarkdownFiles.values()].sort((left, right) =>
+      path.basename(left.path).localeCompare(path.basename(right.path), 'en'),
+    ),
     researchFiles: listDirectories(path.dirname(researchDir)).includes(researchDir)
       ? fs.readdirSync(researchDir).filter((name) => name.endsWith('.md'))
       : [],

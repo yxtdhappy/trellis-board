@@ -49,9 +49,32 @@ export function dependencyStateText(task: BoardTask) {
 export function readArtifacts(task: BoardTask | null) {
   const source = task?.artifacts
   if (!source || typeof source !== 'object') return []
-  const record = source as Record<string, ArtifactEntry>
-  return ARTIFACTS.map((definition) => ({
-    ...definition,
-    artifact: record[definition.key],
-  })).filter((item) => item.artifact?.path)
+  const record = source as Record<string, ArtifactEntry | ArtifactEntry[] | undefined>
+  const knownArtifacts = ARTIFACTS.flatMap((definition) => {
+    const artifact = record[definition.key]
+    return artifact && !Array.isArray(artifact) && artifact.path
+      ? [{ ...definition, artifact }]
+      : []
+  })
+  const seenPaths = new Set(
+    knownArtifacts.map(({ artifact }) => artifact.path!.replaceAll('\\', '/')),
+  )
+  const markdownFiles = Array.isArray(record.markdownFiles) ? record.markdownFiles : []
+  const extras = markdownFiles
+    .flatMap((artifact) => {
+      const artifactPath = artifact.path?.replaceAll('\\', '/')
+      if (!artifactPath || seenPaths.has(artifactPath)) return []
+      seenPaths.add(artifactPath)
+      const fileName = artifactPath.split('/').pop() || artifactPath
+      return [
+        {
+          key: `markdown:${artifactPath}`,
+          label: fileName.replace(/\.md$/i, ''),
+          hint: '任务根目录 Markdown 文档',
+          artifact: { ...artifact, path: artifactPath },
+        },
+      ]
+    })
+    .sort((left, right) => left.label.localeCompare(right.label, 'zh-CN'))
+  return [...knownArtifacts, ...extras]
 }

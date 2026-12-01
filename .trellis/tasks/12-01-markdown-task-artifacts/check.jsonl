@@ -1,0 +1,2 @@
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "检查服务端扫描、缓存版本、团队物化、详情接口和前端展示是否同步"}
+{"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "检查是否复用现有扫描与 Markdown 渲染能力，未复制规则或引入无谓抽象"}
