@@ -1,0 +1,62 @@
+{
+  "id": "extref-p0-plugin-boundary",
+  "name": "extref-p0-plugin-boundary",
+  "title": "P0 插件边界收窄：env 白名单 / store 配额 / tasks.list scope / meta 校验",
+  "description": "按 manifest 声明收窄 ctx.env（内置插件零使用）、给 ctx.store 加配额、ctx.tasks.list 改显式 scope（默认 repo，all 需 tasks:read:all + 审计）、给 ctx.tasks.updateMeta 的 meta 加 schema 校验。",
+  "status": "completed",
+  "dev_type": null,
+  "task_type": "complex",
+  "work_type": "backend",
+  "scope": null,
+  "package": "server",
+  "priority": "P1",
+  "creator": "kanyifei",
+  "assignee": "kanyifei",
+  "createdAt": "2026-12-01",
+  "completedAt": "2026-12-01",
+  "branch": "main",
+  "base_branch": "team-board",
+  "worktree_path": null,
+  "commit": "f20df2557a635516d0be54be547efae58c2cbe45",
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": "12-01-external-ref-primitive",
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "label_source": "user-explicit",
+    "commits": [
+      "f20df2557a635516d0be54be547efae58c2cbe45"
+    ],
+    "commit_set_at": "2026-12-01T17:46:49",
+    "check_binding": {
+      "commit": "f20df2557a635516d0be54be547efae58c2cbe45",
+      "base": "6cbfff4e628e39960d1fdce3585983e841c31f3e",
+      "scope": [
+        "packages/server/plugins/protocol.js",
+        "packages/server/plugins/store.js",
+        "packages/server/plugins/task-service.js",
+        "packages/server/plugins/supervisor.js",
+        "packages/server/test/plugin-boundary.test.js",
+        "packages/test-support/fixtures/plugins/echo/index.js",
+        "packages/test-support/fixtures/plugins/echo/plugin.json",
+        "plugins/witops-core/links.js",
+        "plugins/witops-core/plugin.json",
+        "plugins/scenario-copilot/index.js",
+        "plugins/scenario-copilot/plugin.json",
+        "plugins/acp-dispatch/index.js",
+        "plugins/acp-dispatch/plugin.json",
+        ".trellis/spec/backend/plugin-runtime.md"
+      ],
+      "diff": "sha256:879716d1751b7dc075c6ae56642ae6b6c903e733d5ff2aa0806c1296505617e6",
+      "report_sha256": "70b240989cc06e7542ca58422c804be385c4b87c7bc797e7ff12d8c1f0c41059"
+    },
+    "check_override": {
+      "by": "kanyifei",
+      "reason": "用户整批授权 inline 自检 override（m02291 后确认）；服务端 588 项 + 插件 178 项测试全绿",
+      "commit": "f20df2557a635516d0be54be547efae58c2cbe45",
+      "at": "2026-12-01T17:47:15"
+    }
+  }
+}

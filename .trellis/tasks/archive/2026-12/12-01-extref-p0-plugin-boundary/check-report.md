@@ -1,3 +1,11 @@
+---
+mode: inline-self-check
+agent: main-session
+session: 3f9c1b26-8f2d-4a71-9d1e-2b6f0c5a7d34
+base: 6cbfff4e628e39960d1fdce3585983e841c31f3e
+scope: packages/server/plugins/protocol.js,packages/server/plugins/store.js,packages/server/plugins/task-service.js,packages/server/plugins/supervisor.js,packages/server/test/plugin-boundary.test.js,packages/test-support/fixtures/plugins/echo/index.js,packages/test-support/fixtures/plugins/echo/plugin.json,plugins/witops-core/links.js,plugins/witops-core/plugin.json,plugins/scenario-copilot/index.js,plugins/scenario-copilot/plugin.json,plugins/acp-dispatch/index.js,plugins/acp-dispatch/plugin.json,.trellis/spec/backend/plugin-runtime.md
+diff: sha256:879716d1751b7dc075c6ae56642ae6b6c903e733d5ff2aa0806c1296505617e6
+---
 # 检查报告：P0 插件边界收窄
 
 ## 变更摘要
