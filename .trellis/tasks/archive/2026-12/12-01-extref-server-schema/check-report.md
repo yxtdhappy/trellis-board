@@ -2,6 +2,9 @@
 mode: inline-self-check
 agent: main-session
 session: 3f9c1b26-8f2d-4a71-9d1e-2b6f0c5a7d34
+base: 215f263e01622f87924b9a16d98fbee09ddf61e3
+scope: packages/server/database-sql/v21.js,packages/server/database-sql/index.js,packages/server/database-migrations.js,packages/server/database.js,packages/server/team/external-refs/derive.js,packages/server/team/snapshot/apply.js,packages/server/test/external-refs-derive.test.js,packages/server/test/database.test.js,packages/server/test/database-v10.test.js,packages/server/test/plugin-store.test.js,packages/server/test/fixtures/database-v9-upgrade.js,.trellis/spec/backend/desktop-realtime-sync.md
+diff: sha256:9ab3dca8b9c4887f5e0cd7374cac92e9b5cc1772ea54330d39210ba55c348744
 ---
 # 检查报告：服务端外部引用表与派生索引（v21）
 
