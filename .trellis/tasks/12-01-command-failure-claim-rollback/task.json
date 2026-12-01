@@ -17,7 +17,7 @@
   "branch": "main",
   "base_branch": "team-board",
   "worktree_path": null,
-  "commit": null,
+  "commit": "cca13403b5bd8ccdaa85e0c791fffa4445305b33",
   "pr_url": null,
   "subtasks": [],
   "children": [],
@@ -25,6 +25,32 @@
   "relatedFiles": [],
   "notes": "",
   "meta": {
-    "label_source": "user-explicit"
+    "label_source": "user-explicit",
+    "commits": [
+      "cca13403b5bd8ccdaa85e0c791fffa4445305b33"
+    ],
+    "commit_set_at": "2026-12-01T12:26:49",
+    "check_binding": {
+      "commit": "cca13403b5bd8ccdaa85e0c791fffa4445305b33",
+      "base": "b5d8ff5f333896140c227d7270d46c1d39ae2f9f",
+      "scope": [
+        "packages/server/team/task-control/shared.js",
+        "packages/server/team/task-control/tasks.js",
+        "packages/server/team/task-control-service.js",
+        "packages/server/team/task-command-service.js",
+        "packages/server/test/team-task-commands.test.js",
+        "packages/server/test/team-task-control.test.js",
+        "packages/server/test/team-gitless-http.test.js",
+        ".trellis/spec/backend/desktop-realtime-sync.md"
+      ],
+      "diff": "sha256:040581428e6291b1ebdcca0078cc0b3ae18b2fa4e2f011633f164ea99227e87f",
+      "report_sha256": "f3ff494e5b07fcf445fbf5b3671c67940e17568615a4c8cebd49582a84e3188e"
+    },
+    "check_override": {
+      "by": "kanyifei",
+      "reason": "主会话 inline 自检：服务端 581 项用例全绿，全量测试剩余 16 条失败均为既有 Trellis CLI 环境问题，owner 已确认放行",
+      "commit": "cca13403b5bd8ccdaa85e0c791fffa4445305b33",
+      "at": "2026-12-01T13:31:45"
+    }
   }
 }
