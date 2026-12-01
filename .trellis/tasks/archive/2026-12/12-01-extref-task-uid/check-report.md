@@ -2,6 +2,9 @@
 mode: inline-self-check
 agent: main-session
 session: 3f9c1b26-8f2d-4a71-9d1e-2b6f0c5a7d34
+base: 4f2621fc5d0496d065f9fec1731c7f0463986c41
+scope: .trellis/scripts/common/task_store.py,.trellis/scripts/task.py,scripts/test/task-uid.test.js,.trellis/spec/backend/task-ownership-and-conflict-idempotency.md
+diff: sha256:bad0d65d07dbcb814e09201bd80dbeaab94c86947371f9a75b5abe809f3632cb
 ---
 # 检查报告：task.py uid 与存量迁移
 
