@@ -134,3 +134,44 @@ Added trellis.user.current and trellis.projects.developers core capabilities, re
 ### Next Steps
 
 - 0.5.18 已安装 runtime 需随新版客户端更新后生效
+
+
+## Session 5: 修复任务命令失败后任务永久停在「目标正在接管」
+<!-- trellis-session: v=2 fp=e970f442eb22c499 -->
+
+**Date**: 2026-12-01
+**Task**: 修复任务命令失败后任务永久停在「目标正在接管」
+**Package**: server
+**Branch**: `main`
+
+### Summary
+
+服务端任务命令失败/取消时回滚 claim 写下的 materialization_state 与 handoff_state，并定向释放租约；补三道守卫、三类回归用例与 spec 契约。
+
+### Main Changes
+
+- task-control 新增 resetFailedClaim 与 rollbackCommandClaim，按 claim 之前状态回滚
+- task-command-service 失败/取消路径事务化回滚，带并发命令、agentId、租约三道守卫
+- 服务层、守卫、HTTP 取消路径三类回归用例；spec 补写回滚契约
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `cca13403` | fix(server): 回滚失败任务命令的认领状态 |
+| `39817653` | chore(task): record 12-01-command-failure-claim-rollback check evidence |
+| `44184636` | chore(task): archive 12-01-command-failure-claim-rollback |
+
+### Testing
+
+- [OK] node --test packages/server/test/*.test.js → 581 passed / 0 failed
+- [OK] npx oxfmt --check 改动文件 → 无告警
+- [OK] 全量 node scripts/test.mjs → 843 passed / 16 failed（均为既有 Trellis CLI 环境问题）
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 发布到 spec-board.weintdata.cn 后对历史卡住任务的失败命令执行一次 cancel 收敛
