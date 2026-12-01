@@ -17,7 +17,7 @@
   "branch": "main",
   "base_branch": "team-board",
   "worktree_path": null,
-  "commit": null,
+  "commit": "00807a58d91e9b86c7ee78320857b820ab5595a8",
   "pr_url": null,
   "subtasks": [],
   "children": [],
@@ -26,6 +26,23 @@
   "notes": "",
   "meta": {
     "label_source": "user-explicit",
-    "task_type_updated_at": "2026-12-01T20:55:25"
+    "task_type_updated_at": "2026-12-01T20:55:25",
+    "check_binding": {
+      "commit": "00807a58d91e9b86c7ee78320857b820ab5595a8",
+      "base": "b577cb46cc3eb2c8a4d8ae87ce08125cdf20e2c5",
+      "scope": [
+        "packages/server/loader.js",
+        "packages/server/loader-cache.js",
+        "packages/server/test/loader.test.js",
+        "packages/web/src/features/board/dialogs/task-detail-artifacts.ts",
+        "packages/web/test/task-detail-artifacts.test.js"
+      ],
+      "diff": "sha256:888acdb00b38694983100ac99a2dce00fcd1be8ecfe542cb4ddefb1df0bc8537",
+      "report_sha256": "0a4c56f7e0ebfbb4bfc13fbca73a49c0291c935c85b5990a8adfa22473d8ce47"
+    },
+    "commits": [
+      "00807a58d91e9b86c7ee78320857b820ab5595a8"
+    ],
+    "commit_set_at": "2026-12-01T22:41:28"
   }
 }
