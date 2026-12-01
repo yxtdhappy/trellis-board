@@ -5,7 +5,7 @@ session: 01a22f3b-c46f-725f-82c6-9920233233e7
 commit: ""
 base: e6b0560f673e9034fdb48dcf3283a0f661864bc6
 scope: plugins/witops-core/detail.js,plugins/witops-core/dispatch.js,plugins/witops-core/index.js,plugins/witops-core/panel/sanitize-html.js,plugins/witops-core/panel/detail.js,plugins/witops-core/panel/detail.css,plugins/witops-core/panel/index.html,plugins/witops-core/panel/app.js,plugins/witops-core/panel/app.css,plugins/witops-core/panel/team.html,plugins/witops-core/panel/team.js,plugins/witops-core/test/detail-routes.test.js,plugins/witops-core/test/sanitize-html.test.js,plugins/witops-core/test/panel-detail.test.js,plugins/witops-core/README.md,.trellis/spec/backend/plugin-runtime.md
-diff: sha256:cd47fa94394bc3869be9c0ece2d5b11a4dec9e8ad42fc0ae05306a75bac99fbf
+diff: sha256:8396a11e78fbf148d9714335513dd95a7bfa0ddbcb5b3988f87e53c0e453f487
 ---
 # Check Report: 12-01-witops-panel-inline-detail
 

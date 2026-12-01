@@ -17,7 +17,7 @@
   "branch": "main",
   "base_branch": "team-board",
   "worktree_path": null,
-  "commit": "7ec635cc1d683bb6eb8f824d43995fc1a5e4f09e",
+  "commit": "4031a1fa3fdbac94203d7e90794fe1876f7ccf6a",
   "pr_url": null,
   "subtasks": [],
   "children": [],
@@ -29,9 +29,10 @@
     "commits": [
       "975969c16a82e6e64a85ff3e0eb7745a36ed47eb",
       "dd60c3271c6ff048c7a75476e5fd6a9050a3cd83",
-      "7ec635cc1d683bb6eb8f824d43995fc1a5e4f09e"
+      "7ec635cc1d683bb6eb8f824d43995fc1a5e4f09e",
+      "4031a1fa3fdbac94203d7e90794fe1876f7ccf6a"
     ],
-    "commit_set_at": "2026-12-01T15:33:04",
+    "commit_set_at": "2026-12-01T15:36:58",
     "frontend_evidence": [
       {
         "type": "e2e",
@@ -49,7 +50,7 @@
     ],
     "frontend_evidence_at": "2026-12-01T15:21:36",
     "check_binding": {
-      "commit": "7ec635cc1d683bb6eb8f824d43995fc1a5e4f09e",
+      "commit": "4031a1fa3fdbac94203d7e90794fe1876f7ccf6a",
       "base": "e6b0560f673e9034fdb48dcf3283a0f661864bc6",
       "scope": [
         "plugins/witops-core/detail.js",
@@ -69,8 +70,14 @@
         "plugins/witops-core/README.md",
         ".trellis/spec/backend/plugin-runtime.md"
       ],
-      "diff": "sha256:cd47fa94394bc3869be9c0ece2d5b11a4dec9e8ad42fc0ae05306a75bac99fbf",
-      "report_sha256": "67bc1daf6aeaf66fd3bf60106cfe13416b7810642d882a45ad34289c09b2f863"
+      "diff": "sha256:8396a11e78fbf148d9714335513dd95a7bfa0ddbcb5b3988f87e53c0e453f487",
+      "report_sha256": "e9fe9fe94fa8828da7967cbb7d8268585b5c10c67b31fa0b53ff3dc969f0748f"
+    },
+    "check_override": {
+      "by": "kanyifei",
+      "reason": "用户指示「你继续trellis流程，提交代码」，确认主会话 inline 自检结论（插件 179 用例 178 通过 / 0 失败；4403 与 ego 实机均验证）",
+      "commit": "4031a1fa3fdbac94203d7e90794fe1876f7ccf6a",
+      "at": "2026-12-01T15:38:25"
     }
   }
 }
