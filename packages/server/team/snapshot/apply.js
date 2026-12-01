@@ -4,6 +4,7 @@ import { deleteTaskOwnershipInboxRows } from '../task-ownership-inbox.js'
 import { ERROR_CODES, teamError } from '../errors.js'
 import { archivedActiveTaskDirs } from './archive-files.js'
 import { createWriteConflict } from './conflicts.js'
+import { deriveTaskExternalRefs, revokeTaskExternalRefs } from '../external-refs/derive.js'
 import {
   affectedDirectoryRows,
   currentPathRows,
@@ -190,6 +191,21 @@ export function createApply({
           agent.id,
           timestamp,
         )
+        if (file.path.endsWith('/task.json')) {
+          const taskUid = complete.taskId || before?.task_id || null
+          if (file.deleted) {
+            revokeTaskExternalRefs(db, { taskUid, timestamp })
+          } else {
+            deriveTaskExternalRefs(db, {
+              taskUid,
+              projectId: space.project_id,
+              taskSpaceId,
+              taskKey: `${space.project_id}::${file.taskDir}`,
+              contentText: file.content,
+              timestamp,
+            })
+          }
+        }
       }
       const control = taskControl?.commitUpload({
         agent,

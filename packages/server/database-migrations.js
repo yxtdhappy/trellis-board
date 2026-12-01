@@ -17,6 +17,7 @@ import {
   SCHEMA_V18_TASK_OWNERSHIP_INBOX_COLUMNS,
   SCHEMA_V19_TASK_SPACE_COLUMNS,
   SCHEMA_V20_SQL,
+  SCHEMA_V21_SQL,
   hasColumn,
   rebuildTaskCommandTableForV16,
 } from './database-sql/index.js'
@@ -508,6 +509,10 @@ export function ensureV20Schema(db) {
       id, upstream_url, updated_by_user_id, updated_at
     ) VALUES (1, '', NULL, ?)
   `).run(now)
+}
+
+export function ensureV21Schema(db) {
+  db.exec(SCHEMA_V21_SQL)
 }
 
 export function backupBeforeUpgrade(db, databaseFile) {
