@@ -9,6 +9,7 @@ import { createLinkIndex } from './links.js'
 import { createDispatch } from './dispatch.js'
 import { createAgentWorkitemApi } from './create-workitems.js'
 import { createAgentSkillSync } from './agent-skill-sync.js'
+import { DETAIL_TYPES, ITEM_KINDS, detailExtras, detailType, fetchDetail } from './detail.js'
 import { resolveRequirement } from './mapper.js'
 import {
   buildTaskFilters,
@@ -267,14 +268,7 @@ export default createPlugin({
     })
 
     // 与 witops-web 的 detailTypes 一致：0 工单 / 2 缺陷 / 3 需求 / 4 任务。
-    const ITEM_KINDS = {
-      0: { kind: 'workOrder', label: '工单' },
-      1: { kind: 'release', label: '发版单' },
-      2: { kind: 'bug', label: '缺陷' },
-      3: { kind: 'requirement', label: '需求' },
-      4: { kind: 'task', label: '任务' },
-    }
-    const ALLOWED_TYPES = [0, 2, 3, 4]
+    const ALLOWED_TYPES = DETAIL_TYPES
     const PRIORITY_LABELS = { 1: 'P0', 2: 'P1', 3: 'P2', 4: 'P3' }
 
     function itemKind(type) {
@@ -1078,12 +1072,17 @@ export default createPlugin({
     ctx.http.route('GET', '/panel', () =>
       asset(teamMode ? 'team.html' : 'index.html', 'text/html; charset=utf-8'),
     )
-    ctx.http.route('GET', '/panel/app.js', () => asset('app.js', 'text/javascript; charset=utf-8'))
-    ctx.http.route('GET', '/panel/app.css', () => asset('app.css', 'text/css; charset=utf-8'))
-    if (teamMode) {
-      ctx.http.route('GET', '/panel/team.js', () =>
-        asset('team.js', 'text/javascript; charset=utf-8'),
-      )
+    // 面板资源白名单：新增文件必须登记，asset() 只读 panel/ 目录内的固定文件名。
+    const panelAssets = {
+      'app.js': 'text/javascript; charset=utf-8',
+      'app.css': 'text/css; charset=utf-8',
+      'detail.js': 'text/javascript; charset=utf-8',
+      'detail.css': 'text/css; charset=utf-8',
+      'sanitize-html.js': 'text/javascript; charset=utf-8',
+    }
+    if (teamMode) panelAssets['team.js'] = 'text/javascript; charset=utf-8'
+    for (const [name, type] of Object.entries(panelAssets)) {
+      ctx.http.route('GET', `/panel/${name}`, () => asset(name, type))
     }
 
     if (teamMode) {
@@ -1237,6 +1236,41 @@ export default createPlugin({
         }
       })
     }
+
+    // 面板内联详情：只读。列表字段复用 normalizeItem，这里只补描述/附件/预计工时。
+    ctx.http.route('GET', '/item-detail', async (request) => {
+      const type = detailType(request.query.type)
+      const id = text(request.query.id)
+      if (type === null) return respond(400, { error: 'type 必须是 0/2/3/4 之一' })
+      if (!id) return respond(400, { error: '缺少 id' })
+      try {
+        const found = await fetchDetail({ session, client, type, id })
+        if (!found) return respond(404, { error: `平台任务不存在: ${id}` })
+        // 需求详情页同时给出已拆分子任务，省掉面板的第二次请求。
+        let children = []
+        let childrenError = null
+        if (type === 3) {
+          try {
+            const data = await session.authorized((token) =>
+              client.childTask({ id: numericId(id), type: 3 }, { token }),
+            )
+            children = normalizeProjectTasks(data, { flatten: true }).map(withPanelLink)
+          } catch (error) {
+            if (error?.authExpired || error?.code === 1001) throw error
+            childrenError = error.message
+          }
+        }
+        return respond(200, {
+          item: { ...normalizeItem({ ...found.detail, type }), ...detailExtras(found.detail) },
+          children,
+          childrenError,
+          source: found.source,
+          fetchedAt: new Date().toISOString(),
+        })
+      } catch (error) {
+        return failure(error)
+      }
+    })
 
     // 面板偏好：team 下 ctx.store 已按用户分区（user:<id>:<key>），
     // 面板 iframe 是 sandbox 无 same-origin，localStorage 会抛 SecurityError，所以落服务端。

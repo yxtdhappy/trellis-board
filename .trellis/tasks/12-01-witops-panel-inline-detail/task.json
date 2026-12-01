@@ -1,0 +1,64 @@
+{
+  "id": "witops-panel-inline-detail",
+  "name": "witops-panel-inline-detail",
+  "title": "witops-core 面板内联渲染工作项详情",
+  "description": "witops-core 面板里点需求/编号/标题时不再跳转浏览器 WitOps 详情页，改为在面板弹窗中调用平台接口渲染：需求/缺陷/任务/工单统一走 nodeTask/detail，描述按白名单消毒后渲染 HTML，需求附子任务、附件与工时；保留在 WitOps 打开作为兜底。解决插件与浏览器共用唯一有效 token、互相挤占导致查看详情必须离开面板的问题。",
+  "status": "in_progress",
+  "dev_type": null,
+  "task_type": "complex",
+  "work_type": "fullstack",
+  "scope": null,
+  "package": "server",
+  "priority": "P1",
+  "creator": "kanyifei",
+  "assignee": "kanyifei",
+  "createdAt": "2026-12-01",
+  "completedAt": null,
+  "branch": "main",
+  "base_branch": "team-board",
+  "worktree_path": null,
+  "commit": "975969c16a82e6e64a85ff3e0eb7745a36ed47eb",
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "label_source": "user-explicit",
+    "check_binding": {
+      "commit": "975969c16a82e6e64a85ff3e0eb7745a36ed47eb",
+      "base": "e6b0560f673e9034fdb48dcf3283a0f661864bc6",
+      "scope": [
+        "plugins/witops-core/detail.js",
+        "plugins/witops-core/dispatch.js",
+        "plugins/witops-core/index.js",
+        "plugins/witops-core/panel/sanitize-html.js",
+        "plugins/witops-core/panel/detail.js",
+        "plugins/witops-core/panel/detail.css",
+        "plugins/witops-core/panel/index.html",
+        "plugins/witops-core/panel/app.js",
+        "plugins/witops-core/test/detail-routes.test.js",
+        "plugins/witops-core/test/sanitize-html.test.js",
+        "plugins/witops-core/test/panel-detail.test.js",
+        "plugins/witops-core/README.md",
+        ".trellis/spec/backend/plugin-runtime.md"
+      ],
+      "diff": "sha256:1cf1931f53ea610c809906cc47fb1201b0d01980dd92827349fe43afdd866851",
+      "report_sha256": "4781b06c6eac756e82cf1dc849fce61ae077edd5ad97b3bee4ac21b4d063eb24"
+    },
+    "commits": [
+      "975969c16a82e6e64a85ff3e0eb7745a36ed47eb"
+    ],
+    "commit_set_at": "2026-12-01T15:01:42",
+    "frontend_evidence": [
+      {
+        "type": "e2e",
+        "artifact": ".trellis/tasks/12-01-witops-panel-inline-detail/evidence/detail-requirement.png",
+        "at": "2026-12-01T15:01:42",
+        "commit": "975969c16a82e6e64a85ff3e0eb7745a36ed47eb"
+      }
+    ],
+    "frontend_evidence_at": "2026-12-01T15:01:42"
+  }
+}

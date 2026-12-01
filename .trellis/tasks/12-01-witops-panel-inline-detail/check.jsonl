@@ -1,0 +1,2 @@
+{"file": ".trellis/spec/backend/plugin-testing.md", "reason": "验收依据：插件 L3 用例与 harness 入口"}
+{"file": ".trellis/spec/backend/plugin-runtime.md", "reason": "验收依据：面板组件/令牌/桥接约束"}

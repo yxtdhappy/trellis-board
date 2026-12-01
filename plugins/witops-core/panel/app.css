@@ -85,7 +85,7 @@ body {
 
 .tb-table {
   table-layout: fixed;
-  min-width: 1080px;
+  min-width: 940px;
 }
 
 /*
@@ -95,25 +95,25 @@ body {
  * 于是出现"优先级列特别宽、标题被挤没"的现象。团队表改用 colgroup 显式定宽。
  */
 body:not(.team-panel) .tb-table th:nth-child(1) {
-  width: 48px;
+  width: 40px;
 }
 body:not(.team-panel) .tb-table th:nth-child(2) {
   width: 56px;
 }
 body:not(.team-panel) .tb-table th:nth-child(3) {
-  width: 96px;
+  width: 92px;
 }
 body:not(.team-panel) .tb-table th:nth-child(5) {
-  width: 54px;
+  width: 52px;
 }
 body:not(.team-panel) .tb-table th:nth-child(6) {
-  width: 60px;
+  width: 58px;
 }
 body:not(.team-panel) .tb-table th:nth-child(7) {
   width: 60px;
 }
 body:not(.team-panel) .tb-table th:nth-child(8) {
-  width: 76px;
+  width: 72px;
 }
 
 td.code-col {
@@ -135,6 +135,39 @@ td.code-col .code-meta {
 
 td.title {
   font-weight: 500;
+}
+
+/*
+ * 单元格里的可点击文本（编号/标题/需求兜底）统一用 .linklike 去掉按钮外观，
+ * 否则 <button> 会带回默认边框、底色、居中与 13px 字号，标题列看起来像贴了个按钮。
+ */
+.linklike {
+  display: inline;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.linklike:hover {
+  color: var(--tb-accent);
+  text-decoration: underline;
+}
+
+.linklike:focus-visible {
+  outline: 2px solid var(--tb-accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.title-button {
+  display: block;
+  width: 100%;
 }
 
 .title-text {
@@ -245,12 +278,16 @@ td.title {
 
 th.ops,
 td.ops {
-  width: 120px;
-  white-space: nowrap;
+  width: 152px;
+  white-space: normal;
+}
+
+td.ops {
+  vertical-align: top;
 }
 
 td.ops .tb-btn {
-  margin-right: 4px;
+  margin: 0 4px 4px 0;
 }
 
 .filters {
@@ -516,12 +553,12 @@ td.ops .tb-btn {
 
 th.trellis,
 td.trellis {
-  width: 160px;
+  width: 104px;
 }
 
 th.story,
 td.story {
-  width: 96px;
+  width: 88px;
   overflow: hidden;
 }
 

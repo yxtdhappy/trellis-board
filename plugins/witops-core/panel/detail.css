@@ -1,0 +1,194 @@
+/* 内联详情弹窗：布局与排版只针对本面板，颜色一律用 --tb-* 令牌。 */
+
+#detail-dialog {
+  width: min(920px, calc(100vw - 32px));
+  max-height: 86vh;
+}
+
+#detail-dialog .detail-head {
+  padding: 16px 18px 10px;
+  border-bottom: 1px solid var(--tb-border);
+}
+
+#detail-dialog .detail-head h2 {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+#detail-dialog .detail-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--tb-muted-fg);
+}
+
+#detail-dialog .detail-parent:empty {
+  display: none;
+}
+
+#detail-dialog .detail-parent {
+  margin-top: 6px;
+  font-size: 12px;
+}
+
+.detail-linkish {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--tb-accent);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.detail-linkish:hover {
+  text-decoration: underline;
+}
+
+#detail-dialog .detail-body {
+  max-height: 62vh;
+  padding: 12px 18px;
+  overflow: auto;
+}
+
+#detail-dialog .detail-desc {
+  font-size: 13px;
+  line-height: 1.72;
+  word-break: break-word;
+}
+
+#detail-dialog .detail-desc:empty {
+  display: none;
+}
+
+#detail-dialog .detail-desc :is(h1, h2, h3, h4, h5, h6) {
+  margin: 14px 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+#detail-dialog .detail-desc p {
+  margin: 6px 0;
+}
+
+#detail-dialog .detail-desc :is(ul, ol) {
+  margin: 6px 0 6px 20px;
+  list-style: revert;
+}
+
+#detail-dialog .detail-desc blockquote {
+  margin: 8px 0;
+  padding: 4px 12px;
+  border-left: 2px solid var(--tb-border);
+  color: var(--tb-muted-fg);
+}
+
+#detail-dialog .detail-desc pre {
+  margin: 8px 0;
+  padding: 10px 12px;
+  overflow: auto;
+  border-radius: var(--tb-radius);
+  background: color-mix(in srgb, var(--tb-muted) 70%, transparent);
+}
+
+#detail-dialog .detail-desc :is(code, pre) {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+}
+
+#detail-dialog .detail-desc img {
+  max-width: 100%;
+  height: auto;
+}
+
+#detail-dialog .detail-desc table {
+  display: block;
+  max-width: 100%;
+  margin: 8px 0;
+  overflow-x: auto;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+#detail-dialog .detail-desc :is(th, td) {
+  padding: 4px 8px;
+  border: 1px solid var(--tb-border);
+  text-align: left;
+}
+
+#detail-dialog .detail-desc th {
+  background: color-mix(in srgb, var(--tb-muted) 55%, transparent);
+  font-weight: 600;
+}
+
+#detail-dialog .detail-section:empty {
+  display: none;
+}
+
+#detail-dialog .detail-section {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--tb-border);
+  font-size: 12px;
+}
+
+#detail-dialog .detail-section-title {
+  display: block;
+  margin-bottom: 6px;
+  font-weight: 600;
+}
+
+#detail-dialog .detail-children-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+#detail-dialog .detail-children-table :is(th, td) {
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--tb-border);
+  text-align: left;
+  font-size: 12px;
+}
+
+#detail-dialog .detail-children-table th {
+  color: var(--tb-muted-fg);
+  font-weight: 500;
+}
+
+.detail-attachment-list {
+  margin: 0 0 0 16px;
+  list-style: disc;
+}
+
+.detail-attachment-list a {
+  color: var(--tb-accent);
+  text-decoration: none;
+}
+
+.detail-attachment-list a:hover {
+  text-decoration: underline;
+}
+
+#detail-dialog .detail-error {
+  margin: 0 0 10px;
+  padding: 6px 10px;
+  border-radius: var(--tb-radius);
+  background: color-mix(in srgb, var(--tb-danger) 14%, transparent);
+  color: var(--tb-danger);
+  font-size: 12px;
+}
+
+#detail-dialog .detail-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 10px 18px 14px;
+  border-top: 1px solid var(--tb-border);
+}
+
+#detail-dialog[data-loading='1'] .detail-body {
+  opacity: 0.6;
+}

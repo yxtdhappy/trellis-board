@@ -8,6 +8,7 @@
     <link rel="stylesheet" href="/plugin-ui/v1/base.css" />
     <link rel="stylesheet" href="/plugin-ui/v1/ui.css" />
     <link rel="stylesheet" href="/api/plugins/witops-core/panel/app.css" />
+    <link rel="stylesheet" href="/api/plugins/witops-core/panel/detail.css" />
   </head>
   <body>
     <header class="head">
@@ -120,6 +121,32 @@
     </div>
     <p id="empty" class="tb-muted tb-small empty" hidden>暂无工作项</p>
 
+    <dialog id="detail-dialog" class="tb-dialog">
+      <div class="detail-head">
+        <h2 id="detail-title" tabindex="-1">工作项详情</h2>
+        <p id="detail-meta" class="tb-muted tb-small"></p>
+        <p id="detail-parent" class="detail-parent"></p>
+      </div>
+      <div class="detail-body">
+        <p id="detail-error" class="detail-error" hidden></p>
+        <div id="detail-desc" class="detail-desc"></div>
+        <div id="detail-attachments" class="detail-section"></div>
+        <div id="detail-children" class="detail-section"></div>
+      </div>
+      <div class="detail-actions">
+        <a
+          id="detail-link"
+          class="tb-btn tb-btn-ghost tb-btn-sm"
+          target="_blank"
+          rel="noopener noreferrer"
+          hidden
+          >在 WitOps 打开</a
+        >
+        <button id="detail-refresh" class="tb-btn tb-btn-ghost tb-btn-sm" type="button">刷新</button>
+        <button id="detail-close" class="tb-btn tb-btn-sm" type="button">关闭</button>
+      </div>
+    </dialog>
+
     <tb-dialog id="preview-dialog" title="任务内容预览" ok-text="去创建">
       <div id="preview-body" class="preview-body"></div>
     </tb-dialog>
@@ -190,6 +217,8 @@
     <script src="/api/plugins/accounts-core/panel/widget/credentials-widget.js"></script>
     <script src="/plugin-ui/v1/bridge.js"></script>
     <script src="/plugin-ui/v1/ui.js"></script>
+    <script src="/api/plugins/witops-core/panel/sanitize-html.js"></script>
+    <script src="/api/plugins/witops-core/panel/detail.js"></script>
     <script src="/api/plugins/witops-core/panel/app.js"></script>
   </body>
 </html>

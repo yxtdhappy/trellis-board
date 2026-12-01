@@ -36,6 +36,21 @@
 - 需求创建时先建父任务，再用 `--parent` 建子任务；已存在父任务时只补建缺失的子任务，单次上限 30 个。
 - 本地分支列表来自宿主的 `trellis.projects.branches`（只读 `refs/heads`，15s 缓存）。
 
+## 面板内联详情
+
+- `GET /item-detail?type=<0|2|3|4>&id=<businessId>` 返回
+  `{ item, children, childrenError, source, fetchedAt }`：`item` 与列表同源（`normalizeItem`）再补
+  `description`、`attachments`、`expectHour`、`creator`、`createdAt`、`env`；`type=3` 附带
+  `children`（`task/childTask` 拍平，子任务标题在 `name` 上）。
+- 读取顺序与下发一致：`nodeTask/detail` → 需求回退 `story/detail`、其余回退 `task/detail`，
+  `source` 标明实际命中的接口。会话失效回 401、工作项不存在回 404、参数非法回 400，
+  面板据此提示「重新登录 / 不存在 / 重试」。
+- 面板弹窗在 iframe 内渲染，不再跳浏览器 WitOps 页面，因此不会和浏览器会话争抢同一个 token。
+  描述 HTML 由 `panel/sanitize-html.js` 白名单解析成节点树后逐节点 `createElement`，
+  **不要新增 `innerHTML` 路径**，也不要为它放宽 sandbox。
+- 需求列、编号、标题与操作列「查看」都开同一弹窗；`Ctrl/⌘/Shift/Alt` 或中键点击仍按原生链接
+  在浏览器新标签打开，保留跳转兜底。
+
 ## Agent 创建 API
 
 桌面插件宿主在 `plugin-agent-api.json` 暴露 `witops-core` 的短生命周期 API 地址和 Bearer token。API 复用插件现有 WitOps 登录态，不接受密码或 WitOps token：
@@ -115,7 +130,9 @@ WitOps 同步下来的任务目录包含：
 
 ```bash
 node --test tests/witops-plugins.test.js
-node --test plugins/witops-core/test/index.test.js
+node --test plugins/witops-core/test/index.test.js \
+  plugins/witops-core/test/detail-routes.test.js \
+  plugins/witops-core/test/sanitize-html.test.js
 ```
 
 ## 零配置

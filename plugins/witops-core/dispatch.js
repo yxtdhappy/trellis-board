@@ -17,6 +17,7 @@ import {
   summarizeRecord,
   typeLabel,
 } from './mapper.js'
+import { fetchDetail as fetchDetailFor } from './detail.js'
 import { asPositiveInt, detailOf, pick, stripAnsi, text } from './util.js'
 
 const DICTIONARY_TYPES = ['priority', 'taskStatus', 'taskCategory', 'systemEnv']
@@ -480,26 +481,11 @@ export function createDispatch({ ctx, config, client, session, links, onChanged 
   /**
    * 统一详情接口 nodeTask/detail 覆盖需求/任务/缺陷/工单；
    * 旧环境没有这个接口时回退到 task/detail、story/detail。
+   * 回退顺序与错误吞并规则在 `detail.js`，面板弹窗复用同一实现。
    */
   async function fetchDetail(type, businessId) {
-    const typeCode = Number(type)
-    const attempts = [
-      (token) => client.nodeTaskDetail({ id: businessId, type: typeCode }, { token }),
-      ...(typeCode === 3
-        ? [(token) => client.story({ id: businessId, type: 3 }, { token })]
-        : [(token) => client.detail({ id: businessId, type: typeCode }, { token })]),
-    ]
-    for (const attempt of attempts) {
-      try {
-        const raw = await session.authorized(attempt)
-        const detail = detailOf(raw)
-        if (detail && Object.keys(detail).length) return detail
-      } catch (error) {
-        if (error?.authExpired || error?.code === 1001) throw error
-        // 继续尝试下一个详情接口。
-      }
-    }
-    return null
+    const found = await fetchDetailFor({ session, client, type, id: businessId })
+    return found?.detail ?? null
   }
 
   /** 拉详情 + 字典 + 父需求回退，产出完整 draft（不落盘）。 */

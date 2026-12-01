@@ -52,6 +52,25 @@ const state = {
 }
 const bridge = window.TrellisBridge.create()
 const { chip, confirm } = window.TrellisUI
+// 详情弹窗走插件自己的 /item-detail，不再依赖浏览器 WitOps 会话。
+const detailDialog = window.WitopsDetail?.create({ bridge }) ?? null
+
+function openItemDetail(item) {
+  if (!detailDialog || !item?.id) return
+  void detailDialog.open(item.type ?? 4, item.id)
+}
+
+function openStoryDetail(item, linked) {
+  if (!detailDialog) return
+  const id = item.storyId || (item.type === 3 ? item.id : '') || linked?.storyId || ''
+  if (!id) return
+  void detailDialog.open(3, id)
+}
+
+/** Ctrl/⌘/Shift/Alt 与中键保留浏览器默认行为（新标签页打开 WitOps）。 */
+function plainClick(event) {
+  return event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey
+}
 
 function byId(id) {
   return document.getElementById(id)
@@ -314,9 +333,22 @@ function storyCell(item) {
     link.rel = 'noreferrer'
     link.textContent = label
     if (name) link.title = `${label} ${name}`
+    if (detailDialog) {
+      link.addEventListener('click', (event) => {
+        if (!plainClick(event)) return
+        event.preventDefault()
+        openStoryDetail(item, linked)
+      })
+    }
     node.append(link)
   } else {
-    node.append(span('code', label))
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.className = 'code linklike'
+    button.textContent = label
+    button.title = '查看需求详情'
+    button.addEventListener('click', () => openStoryDetail(item, linked))
+    node.append(button)
   }
   if (name) {
     const sub = span('story-name', name)
@@ -382,7 +414,18 @@ function render() {
     codeCell.className = 'code-col'
     const code = document.createElement('div')
     code.className = 'code-line'
-    code.append(span('code', item.code || item.id || '—'))
+    const codeText = item.code || item.id || '—'
+    if (item.id) {
+      const codeButton = document.createElement('button')
+      codeButton.type = 'button'
+      codeButton.className = 'code linklike'
+      codeButton.textContent = codeText
+      codeButton.title = '查看详情'
+      codeButton.addEventListener('click', () => openItemDetail(item))
+      code.append(codeButton)
+    } else {
+      code.append(span('code', codeText))
+    }
     const line = metaLine(item)
     if (line) code.append(span('code-meta', line))
     codeCell.append(code)
@@ -390,11 +433,21 @@ function render() {
 
     const title = document.createElement('td')
     title.className = 'title'
-    const titleText = document.createElement('div')
-    titleText.className = 'title-text'
-    titleText.textContent = item.title || '—'
     title.title = item.title || ''
-    title.append(titleText)
+    if (item.id) {
+      const titleButton = document.createElement('button')
+      titleButton.type = 'button'
+      titleButton.className = 'linklike title-button'
+      titleButton.title = '查看详情'
+      titleButton.append(span('title-text', item.title || '—'))
+      titleButton.addEventListener('click', () => openItemDetail(item))
+      title.append(titleButton)
+    } else {
+      const titleText = document.createElement('div')
+      titleText.className = 'title-text'
+      titleText.textContent = item.title || '—'
+      title.append(titleText)
+    }
     tr.append(title)
     tr.append(cell('', priorityChip(item.priority)))
     tr.append(cell('', item.status || '—'))
@@ -422,6 +475,14 @@ function render() {
 
     const ops = document.createElement('td')
     ops.className = 'ops'
+    if (item.id) {
+      const detailButton = document.createElement('button')
+      detailButton.type = 'button'
+      detailButton.className = 'tb-btn tb-btn-ghost tb-btn-sm'
+      detailButton.textContent = '查看'
+      detailButton.addEventListener('click', () => openItemDetail(item))
+      ops.append(detailButton)
+    }
     const previewButton = document.createElement('button')
     previewButton.type = 'button'
     previewButton.className = 'tb-btn tb-btn-ghost tb-btn-sm'

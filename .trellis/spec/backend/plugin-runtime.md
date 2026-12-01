@@ -197,13 +197,18 @@
 
 ### 7.1 面板在 sandbox iframe 里
 
-面板由 `packages/web/src/features/plugins/PluginPanel.tsx` 以 `sandbox="allow-scripts allow-forms"` 嵌入，
+面板由 `packages/web/src/features/plugins/PluginPanel.tsx:234` 以
+`sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox"` 嵌入，
 没有 `allow-same-origin`、`allow-modals`：
 
 - 面板脚本里 `window.confirm()` / `alert()` / `prompt()` 被浏览器静默忽略，`confirm()` 直接返回 `false`。
   需要二次确认时用 `TrellisUI.confirm()`（宿主提供），或面板内自己的 `<dialog>`。
-- 宿主不能 `iframe.contentDocument` 读面板 DOM；面板也不能读宿主 `window.parent.document`。
-  面板里做 E2E 断言要靠无障碍快照/截图，不能 `page.evaluate` 进去。
+- 宿主不能 `iframe.contentDocument` 读面板 DOM；面板也不能读宿主 `window.parent.document`
+  （跨源，`contentDocument` 恒为 `null`）。但 Playwright 可以 `page.frames()` 找到 iframe 后
+  `frame.evaluate()` 进去断言；找 frame 用 URL 里的 `/local-plugin/` 前缀，宿主的 URL 重写会把
+  `/api/plugins/<id>/panel` 换成 `/<prefix>/s/<secret>/<id>/panel`，按 `/api/plugins/` 匹配会找不到。
+- 面板要新开浏览器的外链依赖 `allow-popups`：`<a target="_blank">` 能打开新标签，但脚本里
+  `window.open` 之外的自定义弹窗仍受 `allow-modals` 缺失限制。
 - 所有请求走 postMessage 桥：`{ type: 'trellis:request', id, method, path, body }` →
   `fetch('/api/plugins/<pluginId>' + path)`，插件面板只能访问自己的命名空间。
 
@@ -259,6 +264,22 @@ rows.render(await bridge.get('/accounts').then((p) => p.accounts))
 - 仓库内面板（accounts-core / acp-dispatch / jenkins-ops / scenario-copilot / witops-core）已统一用 v1：
   页面只引 `tokens/base/ui/combo` 与 `bridge/ui/combo` 脚本，`panel/app.css` 只保留本面板布局，
   不再定义颜色变量、按钮、表格、对话框、提示条这些通用样式。新面板照此写，不要回退成自带一份。
+
+### 7.3 第三方富文本（平台描述/评论）的渲染契约
+
+`innerHTML` 只允许写死常量。平台返回的 HTML（任务描述、需求描述、评论）必须先解析成节点树、
+按白名单重建 DOM：
+
+- 预览实现：`plugins/witops-core/panel/sanitize-html.js`（零依赖经典脚本，
+  `parseSafeHtml()` → `{type:'text'|'element',tag,attrs,children}`，`toFragment(doc,tree)` 逐节点
+  `createElement/createTextNode`）。标签/属性白名单、URL 协议白名单、`script/style/iframe` 连同内容丢弃，
+  未知标签拆壳，`img` 无可用 `src` 整节点丢弃。
+- 样式不走平台 HTML（丢弃 `style` 与 `class`，仅保留 `code.language-*`），只用 `--tb-*` 令牌排版。
+- `sandbox` 不允许放宽到 `allow-same-origin`，也不要为了渲染富文本引入 `dangerouslySetInnerHTML` 或第三方
+  sanitizer 依赖——白名单解析器是纯字符串处理，可直接用 `node:test` 覆盖（见
+  `plugins/witops-core/test/sanitize-html.test.js`）。
+- 面板新增静态资源必须登记到插件的 `panelAssets` 白名单表（`plugins/witops-core/index.js`），
+  `asset()` 只读 `panel/` 目录内的固定文件名；漏登记会得到 404 而不是静默加载失败。
 
 ### 5.1 命名边界
 
