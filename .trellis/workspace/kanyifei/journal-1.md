@@ -175,3 +175,44 @@ Added trellis.user.current and trellis.projects.developers core capabilities, re
 ### Next Steps
 
 - 发布到 spec-board.weintdata.cn 后对历史卡住任务的失败命令执行一次 cancel 收敛
+
+
+## Session 6: 面板内联渲染 WitOps 工作项详情（witops-core）
+<!-- trellis-session: v=2 fp=2fb1996d0d0a429b -->
+
+**Date**: 2026-12-01
+**Task**: 面板内联渲染 WitOps 工作项详情（witops-core）
+**Package**: server
+**Branch**: `main`
+
+### Summary
+
+面板内弹窗渲染需求/缺陷/任务/工单详情，白名单消毒富文本，取消一切跳转 WitOps 的外链
+
+### Main Changes
+
+- 新增 /item-detail 路由与 detail.js 取详情回退链，需求附带子任务表
+- 新增零依赖 HTML 白名单消毒器，描述按消毒后 DOM 渲染
+- 面板与团队面板统一 <dialog> 内联详情，删除操作列「查看」与外跳兜底
+- 交互收敛：编号纯文本，每行只留标题与需求列可点并使用链接色
+- 修复操作列溢出与标题列样式：补 .linklike、列宽重排、表格 min-width 940
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `dd60c327` | fix(witops-core): 修正面板表格标题列样式与操作列溢出 |
+| `7ec635cc` | feat(witops-core): 收敛详情入口，面板内不再跳转 WitOps |
+| `4031a1fa` | fix(witops-core): 编号不再做详情入口，点击态更明确 |
+| `9c789f5c` | chore(task): record 12-01-witops-panel-inline-detail check evidence |
+| `b48ed760` | chore(task): archive 12-01-witops-panel-inline-detail |
+
+### Testing
+
+- [OK] node scripts/test.mjs --scope=plugins（179 tests / 178 pass / 0 fail / 1 skipped）
+- [OK] 4403 本地 Chromium + ego lite 实机：弹窗打开、子任务表、消毒生效、无 target=_blank
+- [OK] task.py verify --strict → No findings
+
+### Status
+
+[OK] **Completed**
