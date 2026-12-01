@@ -364,3 +364,29 @@ Board 创建任务始终显示分支下拉并自动匹配当前 Git 分支；未
 ### Status
 
 [OK] **Completed**
+
+
+## Session 94: WitOps Agent 审计与 0.5.27 实机验收
+<!-- trellis-session: v=2 fp=ab7ca1109b418f16 -->
+
+**Date**: 2026-12-01
+**Task**: WitOps Agent 审计与 0.5.27 实机验收
+**Package**: server
+**Branch**: `main`
+
+### Summary
+
+完成 witops-core Agent 调用审计与 30 天保留；在 0.5.27 实机客户端验证产品需求 R37097 创建任务 T174350、项目需求 R37095 创建 Bug B73020，详情回读和幂等查询通过。确认登录状态仍可能误报，Team Board 502 期间服务端审计回读未完成。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `673ad3c664a2467efd1eb77844fc1cb602cc4ca0` | feat(witops): add agent work item creation and audit |
+| `4f9858a8a79cc9d577fee1c7aafc2515edc7fc68` | feat(witops): add agent work item creation and audit |
+| `9bbd3330c7977189fb387ec6e47fedb0e799afbb` | test: bound node test concurrency |
+| `8c613cc02d35eb0efa16a88997916a9a8fa2b7b6` | test: stabilize CI fixtures |
+
+### Status
+
+[OK] **Completed**
