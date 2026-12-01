@@ -21,6 +21,7 @@ export const ERROR_CODES = Object.freeze({
   VERSION_MISMATCH: 1008,
   CAPABILITY_UNAVAILABLE: 1009,
   CAPABILITY_METHOD_DENIED: 1010,
+  STORE_QUOTA_EXCEEDED: 1011,
 })
 
 export const RPC = Object.freeze({

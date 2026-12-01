@@ -31,7 +31,7 @@ export default createPlugin({
     })
     ctx.http.route('GET', '/tasks', async () => ({
       status: 200,
-      body: { tasks: await ctx.tasks.list({}) },
+      body: { tasks: await ctx.tasks.list({ scope: 'all' }) },
     }))
     ctx.http.public('POST', '/fixtures/echo', async (request) => ({
       status: 200,

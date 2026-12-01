@@ -12,6 +12,7 @@
   },
   "permissions": [
     "tasks:read",
+    "tasks:read:all",
     "store",
     "events",
     "events:emit",

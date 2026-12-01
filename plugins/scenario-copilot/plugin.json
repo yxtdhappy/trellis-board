@@ -19,7 +19,8 @@
     "http:route",
     "panels",
     "capabilities:call",
-    "projects:read"
+    "projects:read",
+    "tasks:read:all"
   ],
   "provides": [
     {

@@ -86,7 +86,9 @@ function splitTaskKey(taskKey) {
 }
 
 function executableExtensions() {
-  const exts = String(process.env.PATHEXT || '').split(';').filter(Boolean)
+  const exts = String(process.env.PATHEXT || '')
+    .split(';')
+    .filter(Boolean)
   if (process.platform !== 'win32') return ['']
   return ['', ...new Set([...exts, '.EXE', '.CMD', '.BAT'].map((ext) => ext.toLowerCase()))]
 }
@@ -98,7 +100,10 @@ function findExecutable(name) {
     .filter(Boolean)
   for (const directory of directories) {
     for (const extension of executableExtensions()) {
-      const candidate = path.join(directory, name.endsWith(extension) ? name : `${name}${extension}`)
+      const candidate = path.join(
+        directory,
+        name.endsWith(extension) ? name : `${name}${extension}`,
+      )
       try {
         const stat = fs.statSync(candidate)
         if (stat.isFile()) return candidate
@@ -260,10 +265,10 @@ export default createPlugin({
     async function discover() {
       ensureCommand()
       if (!config.command) return { dispatched: 0, skipped: 'no-command' }
-      const tasks = await ctx.tasks.list({
-        repositoryId: config.repositoryId ?? undefined,
-        status: 'in_progress',
-      })
+      const params = { status: 'in_progress' }
+      if (config.repositoryId) params.repositoryId = config.repositoryId
+      else params.scope = 'all'
+      const tasks = await ctx.tasks.list(params)
       let dispatched = 0
       let skippedOtherAgent = 0
       let skippedUnbound = 0

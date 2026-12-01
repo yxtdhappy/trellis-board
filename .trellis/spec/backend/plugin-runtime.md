@@ -120,7 +120,7 @@
 ## 5. 任务写入
 
 - 插件写任务只能走 `ctx.tasks.create/assign/setStage/updateMeta`；宿主复用 `packages/server/actions.js` 与 `packages/server/metadata.js`。
-- `ctx.tasks.updateMeta` 只合并 `task.json.meta`，其中 `meta.witops` 按对象合并；已存在的平台身份字段冲突时拒绝覆盖，并由宿主原子替换 `task.json`。
+- `ctx.tasks.updateMeta` 只合并 `task.json.meta`，键白名单为 `witops` / `external` / `agent`，其它键抛 `TASK_REJECTED`；`meta.witops` 按对象合并，已存在的平台身份字段冲突时拒绝覆盖；`meta.external` 必须是 `[{ namespace, ref }]`（平台只校验形状，不解释语义），由宿主原子替换 `task.json`。
 - `taskKey` 固定为 `<repositoryId>::<relativeDir>`；`relativeDir` 形如 `11-04-<slug>`。
 - 文件写入必须走原子替换；`task/create` 的 `extraFiles` 只允许任务目录内的相对路径。
 - 事件：宿主发布 `scan.completed`、`task.assigned`、`task.stage.changed`、`task.meta.changed`；`event/emit` 会回送到所有订阅者。
@@ -293,12 +293,12 @@ rows.render(await bridge.get('/accounts').then((p) => p.accounts))
 | 能力 | 入口 | 权限 | 边界 |
 | --- | --- | --- | --- |
 | 生命周期 | `onStart` / `onStop` | 无 | 宿主启动/停止子进程；`onStop` 必须释放资源 |
-| 任务读取 | `ctx.tasks.get` / `ctx.tasks.list` | `tasks:read` | 只返回任务 DTO，不暴露仓库文件句柄 |
+| 任务读取 | `ctx.tasks.get` / `ctx.tasks.list` | `tasks:read`（跨仓库另需 `tasks:read:all`） | `list` 必须带 `repositoryId`；跨仓库要显式 `scope: 'all'`，宿主写 `task_list_all` 审计 |
 | 任务写入 | `ctx.tasks.create` / `assign` / `setStage` / `updateMeta` | `tasks:write` | `create` 接受 slug 候选，最终命名由宿主决定；`updateMeta` 冲突不覆盖 |
 | Agent skill | `ctx.agentSkills.reconcile` | `agent-skills:write` | 只写已存在 Agent 根下的受管 skill；用户修改冲突不覆盖 |
 | 运行记录 | `ctx.runs.start` / `progress` / `finish` / `list` | `runs:write` / `runs:read` | 同一任务同一插件最多一条活动 run |
 | 事件 | `ctx.events.on` / `emit` | `events` / `events:emit` | at-least-once；插件必须幂等 |
-| 键值存储 | `ctx.store.get` / `set` / `delete` / `list` | `store` | 按插件隔离；值必须是 JSON |
+| 键值存储 | `ctx.store.get` / `set` / `delete` / `list` | `store` | 按插件隔离；值必须是 JSON；单插件配额 5MB / 1000 键，超限 `STORE_QUOTA_EXCEEDED(1011)` |
 | HTTP | `ctx.http.route` / `public` | `http:route` | 命名空间 `/api/plugins/<id>`；根路径需声明 |
 | 定时器 | `ctx.schedule.every` / `cancel` | `schedule` | 宿主重启后不自动恢复，插件在 `onStart` 重新注册 |
 | 日志 | `ctx.log.*` | 无 | 写宿主日志；不得输出 token/密码 |

@@ -22,7 +22,7 @@ export function createLinkIndex({ ctx, config }) {
     if (!force && fresh()) return cache.value
     if (pending) return pending
     pending = (async () => {
-      const tasks = await ctx.tasks.list({ includeArchived: true })
+      const tasks = await ctx.tasks.list({ includeArchived: true, scope: 'all' })
       const byBusinessId = new Map()
       const byStoryId = new Map()
       for (const task of tasks) {

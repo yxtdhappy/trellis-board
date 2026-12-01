@@ -1,0 +1,39 @@
+{
+  "id": "external-ref-primitive",
+  "name": "external-ref-primitive",
+  "title": "平台级外部引用原语：任务 ↔ 外部内容关联",
+  "description": "把「Trellis 任务 ↔ 外部内容」的关联从本地 task.json 提升为平台能力：服务端用不透明 namespace/ref 原语做唯一性与仲裁，宿主以 ctx.external 能力暴露给插件，witops-core 作为第一个 provider 适配。含插件边界收窄（env/store/tasks.list）与灰度迁移。",
+  "status": "planning",
+  "dev_type": null,
+  "task_type": "complex",
+  "work_type": "fullstack",
+  "scope": null,
+  "package": "server",
+  "priority": "P1",
+  "creator": "kanyifei",
+  "assignee": "kanyifei",
+  "createdAt": "2026-12-01",
+  "completedAt": null,
+  "branch": "main",
+  "base_branch": "team-board",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [
+    "12-01-extref-p0-plugin-boundary",
+    "12-01-extref-server-schema",
+    "12-01-extref-server-api",
+    "12-01-extref-reservation",
+    "12-01-extref-task-uid",
+    "12-01-extref-host-capability",
+    "12-01-extref-witops-provider",
+    "12-01-extref-rollout"
+  ],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "label_source": "user-explicit"
+  }
+}

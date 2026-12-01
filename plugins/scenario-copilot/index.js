@@ -281,7 +281,10 @@ export default createPlugin({
       const values = []
       const configured = text(config.scenarioRoot)
       if (configured) {
-        values.push(path.resolve(configured), path.resolve(configured, 'packages', 'scenario-copilot'))
+        values.push(
+          path.resolve(configured),
+          path.resolve(configured, 'packages', 'scenario-copilot'),
+        )
       }
       const envRoot = text(process.env.MOM_SCENARIO_ROOT)
       if (envRoot) values.push(path.resolve(envRoot))
@@ -1369,7 +1372,7 @@ export default createPlugin({
     )
 
     ctx.http.route('GET', '/tasks', async () => {
-      const tasks = await ctx.tasks.list({ includeArchived: true })
+      const tasks = await ctx.tasks.list({ includeArchived: true, scope: 'all' })
       const bindings = await listBindings()
       return {
         tasks: tasks.map((task) => ({

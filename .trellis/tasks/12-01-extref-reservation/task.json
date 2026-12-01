@@ -1,0 +1,30 @@
+{
+  "id": "extref-reservation",
+  "name": "extref-reservation",
+  "title": "预占、TTL 与冲突状态机",
+  "description": "reserve 唯一索引仲裁（409 带 holder）、TTL 自动释放、派生确认后 reserved→active、第二任务声明→conflict、repoint/revoke 审计。",
+  "status": "planning",
+  "dev_type": null,
+  "task_type": "complex",
+  "work_type": "backend",
+  "scope": null,
+  "package": "server",
+  "priority": "P1",
+  "creator": "kanyifei",
+  "assignee": "kanyifei",
+  "createdAt": "2026-12-01",
+  "completedAt": null,
+  "branch": "main",
+  "base_branch": "team-board",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": "12-01-external-ref-primitive",
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "label_source": "user-explicit"
+  }
+}

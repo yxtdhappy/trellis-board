@@ -25,7 +25,8 @@
     "runs:write",
     "secrets:read",
     "secrets:write",
-    "agent-skills:write"
+    "agent-skills:write",
+    "tasks:read:all"
   ],
   "provides": [
     {

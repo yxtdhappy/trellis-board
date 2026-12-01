@@ -1175,8 +1175,16 @@ export class PluginSupervisor {
     switch (method) {
       case 'task/get':
         return this.tasks.get(params)
-      case 'task/list':
+      case 'task/list': {
+        if (params?.scope === 'all') {
+          if (!state.manifest.permissions.includes('tasks:read:all')) {
+            this.audit(state, 'permission_denied', { method, permission: 'tasks:read:all' })
+            throw appError(ERROR_CODES.PERMISSION_DENIED, '插件未声明权限 tasks:read:all')
+          }
+          this.audit(state, 'task_list_all', { scope: 'all' })
+        }
         return this.tasks.list(params)
+      }
       case 'task/create': {
         const task = await this.tasks.create(params)
         this.publish('task.created', {

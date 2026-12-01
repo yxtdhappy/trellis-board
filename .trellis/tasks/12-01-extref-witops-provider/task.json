@@ -1,0 +1,30 @@
+{
+  "id": "extref-witops-provider",
+  "name": "extref-witops-provider",
+  "title": "witops-core provider 适配与面板关联 UI",
+  "description": "links.js 增加 file|shadow|server 三源；导入改为 find→claim→create→updateMeta(meta.external)；面板徽标（已承接/冲突/待同步）与解绑/重指入口；离线 pendingSync 降级。",
+  "status": "planning",
+  "dev_type": null,
+  "task_type": "complex",
+  "work_type": "fullstack",
+  "scope": null,
+  "package": "server",
+  "priority": "P1",
+  "creator": "kanyifei",
+  "assignee": "kanyifei",
+  "createdAt": "2026-12-01",
+  "completedAt": null,
+  "branch": "main",
+  "base_branch": "team-board",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": "12-01-external-ref-primitive",
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "label_source": "user-explicit"
+  }
+}
