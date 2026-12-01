@@ -3,7 +3,7 @@
   "name": "witops-workitem-create",
   "title": "witops-core 新增运营平台工作项创建能力",
   "description": "让本机编码 Agent 在创建 Trellis 任务时，可通过服务模式插件同步创建 WitOps 任务、Bug 或需求。",
-  "status": "planning",
+  "status": "completed",
   "dev_type": null,
   "task_type": "complex",
   "work_type": "backend",
@@ -13,11 +13,11 @@
   "creator": "yhj",
   "assignee": "yhj",
   "createdAt": "2026-11-30",
-  "completedAt": null,
+  "completedAt": "2026-12-01",
   "branch": "main",
   "base_branch": "team-board",
   "worktree_path": null,
-  "commit": null,
+  "commit": "855d200f77dc3049ccd05bf8436eaa5f86b7aa6c",
   "pr_url": null,
   "subtasks": [],
   "children": [
@@ -30,6 +30,16 @@
   "notes": "",
   "meta": {
     "label_source": "user-explicit",
-    "task_type_updated_at": "2026-11-30T10:52:06"
+    "task_type_updated_at": "2026-11-30T10:52:06",
+    "commits": [
+      "855d200f77dc3049ccd05bf8436eaa5f86b7aa6c"
+    ],
+    "commit_set_at": "2026-12-01T12:09:27",
+    "check_override": {
+      "by": "yhj",
+      "reason": "用户明确要求归档；交付由三个已完成子任务组成，并已在 0.5.27 客户端完成真实平台 E2E。",
+      "commit": "855d200f77dc3049ccd05bf8436eaa5f86b7aa6c",
+      "at": "2026-12-01T12:09:32"
+    }
   }
 }
