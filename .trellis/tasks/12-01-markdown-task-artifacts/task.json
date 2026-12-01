@@ -1,0 +1,31 @@
+{
+  "id": "markdown-task-artifacts",
+  "name": "markdown-task-artifacts",
+  "title": "看板展示任务根目录全部 Markdown 产物",
+  "description": "兼容读取 api-e2e-report.md，并让任务根目录下所有 .md 文件进入任务产物列表",
+  "status": "in_progress",
+  "dev_type": null,
+  "task_type": "complex",
+  "work_type": "fullstack",
+  "scope": null,
+  "package": "server",
+  "priority": "P2",
+  "creator": "yhj",
+  "assignee": "yhj",
+  "createdAt": "2026-12-01",
+  "completedAt": null,
+  "branch": "main",
+  "base_branch": "team-board",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "label_source": "user-explicit",
+    "task_type_updated_at": "2026-12-01T20:55:25"
+  }
+}
