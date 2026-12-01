@@ -1,0 +1,30 @@
+{
+  "id": "extref-p0-plugin-boundary",
+  "name": "extref-p0-plugin-boundary",
+  "title": "P0 插件边界收窄：env 白名单 / store 配额 / tasks.list scope / meta 校验",
+  "description": "按 manifest 声明收窄 ctx.env（内置插件零使用）、给 ctx.store 加配额、ctx.tasks.list 改显式 scope（默认 repo，all 需 tasks:read:all + 审计）、给 ctx.tasks.updateMeta 的 meta 加 schema 校验。",
+  "status": "in_progress",
+  "dev_type": null,
+  "task_type": "complex",
+  "work_type": "backend",
+  "scope": null,
+  "package": "server",
+  "priority": "P1",
+  "creator": "kanyifei",
+  "assignee": "kanyifei",
+  "createdAt": "2026-12-01",
+  "completedAt": null,
+  "branch": "main",
+  "base_branch": "team-board",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": "12-01-external-ref-primitive",
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "label_source": "user-explicit"
+  }
+}
