@@ -7,6 +7,8 @@
  * 所以"上次查询的项目/筛选条件"落服务端 /app/prefs（team 下按用户分区）。
  */
 const bridge = TrellisBridge.create()
+/** 团队表也走同一个内联详情弹窗，不再跳浏览器 WitOps。 */
+const detailDialog = window.WitopsDetail?.create({ bridge }) ?? null
 
 const STATUS_OPTIONS = [
   { value: '1', label: '待处理' },
@@ -611,14 +613,21 @@ function buildChildRow(item, group) {
   const wrap = document.createElement('div')
   wrap.className = 'title-wrap'
   wrap.style.paddingLeft = `${indent * CHILD_INDENT}px`
-  const link = document.createElement('a')
-  link.className = 'title-link'
-  link.href = item.url ? item.url : '#'
-  link.target = '_blank'
-  link.rel = 'noopener noreferrer'
-  link.textContent = item.name || item.code || item.id
-  if (item.code) link.title = `${item.code} · ${item.name}`
-  wrap.append(link)
+  const label = item.name || item.code || item.id
+  if (item.id && detailDialog) {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.className = 'linklike title-link'
+    button.textContent = label
+    button.title = item.code ? `查看详情 ${item.code}` : '查看详情'
+    button.addEventListener('click', () => void detailDialog.open(item.type ?? 4, item.id))
+    wrap.append(button)
+  } else {
+    const plain = document.createElement('span')
+    plain.className = 'title-link is-plain'
+    plain.textContent = label
+    wrap.append(plain)
+  }
   title.append(wrap)
 
   row.append(
@@ -669,9 +678,16 @@ function buildGroupRow(group) {
   const titleCell = cell('title col-title')
   const titleWrap = document.createElement('div')
   titleWrap.className = 'title-wrap'
-  const name = document.createElement('span')
-  name.className = 'group-title'
-  name.textContent = requirement.name || requirement.code || '未命名需求'
+  const groupLabel = requirement.name || requirement.code || '未命名需求'
+  const canOpenGroup = Boolean(requirement.id) && !requirement.synthetic && Boolean(detailDialog)
+  const name = document.createElement(canOpenGroup ? 'button' : 'span')
+  name.className = canOpenGroup ? 'linklike group-title' : 'group-title'
+  if (canOpenGroup) {
+    name.type = 'button'
+    name.title = `查看需求详情 ${requirement.code || requirement.id}`
+    name.addEventListener('click', () => void detailDialog.open(3, requirement.id))
+  }
+  name.textContent = groupLabel
   if (requirement.name && requirement.name.length > 40) name.title = requirement.name
   titleWrap.append(name)
   if (count) {

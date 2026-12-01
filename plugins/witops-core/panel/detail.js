@@ -207,9 +207,6 @@
       byId('detail-desc').replaceChildren()
       byId('detail-children').replaceChildren()
       byId('detail-attachments').replaceChildren()
-      const link = byId('detail-link')
-      link.hidden = true
-      link.removeAttribute('href')
       renderError('')
       setLoading(true)
       if (!dialog.open) dialog.showModal()
@@ -239,10 +236,6 @@
       renderMeta(item)
       renderDescription(item)
       renderAttachments(item)
-      if (item.url) {
-        link.href = item.url
-        link.hidden = false
-      }
       renderChildren(data?.children, data?.childrenError, item.type ?? itemType)
       setLoading(false)
     }

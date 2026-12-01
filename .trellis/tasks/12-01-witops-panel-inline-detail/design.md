@@ -99,7 +99,7 @@ panel/app.js 点击 → bridge.get('/item-detail?type&id')
 ### 弹窗
 
 - 结构：`panel/index.html` 新增 `<dialog id="detail-dialog" class="tb-dialog">`，含标题行、元信息行、
-  描述区、子任务表、附件、工时、错误行、底部按钮（`在 WitOps 打开` / `刷新` / `关闭`）。
+  描述区、子任务表、附件、工时、错误行、底部按钮（`刷新` / `关闭`；不再有外跳入口）。
 - 尺寸：`panel/app.css` 新增
 
 ```css
@@ -112,7 +112,7 @@ panel/app.js 点击 → bridge.get('/item-detail?type&id')
 - 入口：
   - `storyCell()` 的 `<a>` 保留 `href`，点击时若非「带修饰键/中键」则 `preventDefault()` 并 `openItemDetail(3, storyId)`；
   - 编号、标题渲染为可点击元素（`<button class="linklike">`），同样走 `openItemDetail(item.type, item.id)`；
-  - 「操作」列在「预览」前加「查看」按钮。
+  - 「操作」列保持「预览」「创建」，不再加「查看」（入口已由编号/标题/需求列承担）。
 - 状态：`state.detail = { loading, error, cache: Map }`；缓存 key `${type}:${id}`，TTL 30s。
 - 键盘：`Esc` 关闭由原生 `<dialog>` 提供；打开时聚焦弹窗标题（`tabindex="-1"`）。
 
@@ -122,7 +122,7 @@ panel/app.js 点击 → bridge.get('/item-detail?type&id')
 | --- | --- |
 | 平台无 `nodeTaskDetail` | 回退 `story/detail`（type 3）或 `task/detail`，`source` 字段标明来源 |
 | 插件未登录 / token 失效 | 现有 `authorized()` 重登；仍失败则弹窗显示「平台会话失效，请重新登录面板」 |
-| 无权查看（403） | 显示「无权查看该工作项」+ 外跳兜底按钮 |
+| 无权查看（403） | 显示「无权查看该工作项」+ 重新登录提示（不外跳） |
 | 面板高度很小 | 弹窗 `max-height: 86vh` + 描述区内部滚动，子任务表横向滚动 |
 | 平台返回字段缺失 | 统一 `pick()` 兜底，缺失字段整行不渲染，不显示 `undefined` |
 

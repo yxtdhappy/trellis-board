@@ -4,8 +4,8 @@ agent: main-session
 session: 01a22f3b-c46f-725f-82c6-9920233233e7
 commit: ""
 base: e6b0560f673e9034fdb48dcf3283a0f661864bc6
-scope: plugins/witops-core/detail.js,plugins/witops-core/dispatch.js,plugins/witops-core/index.js,plugins/witops-core/panel/sanitize-html.js,plugins/witops-core/panel/detail.js,plugins/witops-core/panel/detail.css,plugins/witops-core/panel/index.html,plugins/witops-core/panel/app.js,plugins/witops-core/test/detail-routes.test.js,plugins/witops-core/test/sanitize-html.test.js,plugins/witops-core/test/panel-detail.test.js,plugins/witops-core/README.md,.trellis/spec/backend/plugin-runtime.md
-diff: sha256:1cf1931f53ea610c809906cc47fb1201b0d01980dd92827349fe43afdd866851
+scope: plugins/witops-core/detail.js,plugins/witops-core/dispatch.js,plugins/witops-core/index.js,plugins/witops-core/panel/sanitize-html.js,plugins/witops-core/panel/detail.js,plugins/witops-core/panel/detail.css,plugins/witops-core/panel/detail.js,plugins/witops-core/panel/index.html,plugins/witops-core/panel/app.js,plugins/witops-core/panel/app.css,plugins/witops-core/test/detail-routes.test.js,plugins/witops-core/test/sanitize-html.test.js,plugins/witops-core/test/panel-detail.test.js,plugins/witops-core/README.md,.trellis/spec/backend/plugin-runtime.md
+diff: sha256:6d1b108b6d8e3d47ac6c1f12659b2e138aa2fa7705b90d0f00ff1e8062d26e4c
 ---
 # Check Report: 12-01-witops-panel-inline-detail
 
@@ -145,3 +145,34 @@ panel 弹窗内渲染，描述按白名单重建 DOM，外链与修饰键点击�
   `td.ops 152/152`，标题按钮与内层样式同本地，点击标题打开同一详情弹窗。
 - `node scripts/test.mjs --scope=plugins` → 179 tests / 178 pass / 0 fail / 1 skipped；
   `npx oxfmt --check plugins/witops-core/panel/app.{js,css}` 干净。
+## 交互收敛（用户反馈：需求列可点又有「查看」，且不应再跳 WitOps）
+
+原则：面板里已经能看详情，再跳 WitOps 是多余的。于是把入口收敛到「点文本」，并清掉所有外跳。
+
+改动：
+
+- 操作列删掉「查看」按钮，只留「预览」「创建」（`panel/app.js`）。
+- 需求列由 `<a target="_blank">` 改为 `button.linklike.story-link`，点击开需求详情弹窗；
+  拿不到需求 ID 时退化纯文本（`story-name is-plain`），不再提供外链。
+- 弹窗底部删掉「在 WitOps 打开」（`panel/index.html`、`panel/detail.js`），只留「刷新」「关闭」。
+- 团队面板同步：`team.html` 引入 `detail.css`/`sanitize-html.js`/`detail.js` 与同款弹窗结构，
+  `team.js` 的需求分组标题与子项标题改为 `button.linklike` 打开同一内联弹窗（原来都是 `target=_blank`）。
+- 删除不再使用的 `plainClick()`（保留 Ctrl/⌘ 新标签的外跳语义已无意义）。
+- `prd.md` R4/R5、AC2/AC3/AC10 按新交互改写并加「变更记录」；`design.md` 与
+  `plugins/witops-core/README.md` 同步。
+
+验证（本地 Chromium + ego lite 实测，均读取面板 DOM）：
+
+| 断言 | 本地 | ego |
+|---|---|---|
+| 面板内 `a[target="_blank"]` 数量 | **0** | **0** |
+| 需求列元素 | `button.linklike.story-link` | 同左 |
+| 操作列按钮 | `预览`、`创建`（无「查看」） | 同左 |
+| 弹窗底部按钮 | `刷新`、`关闭` | 同左 |
+| 点需求列 | 弹窗 `R35872 快速建模开发` + `已拆分子任务（2）` | 同左 |
+| `td.ops` 宽/内容宽 | 152 / 152 | 152 / 152 |
+
+回归：`node scripts/test.mjs --scope=plugins` → 179 tests / 178 pass / 0 fail / 1 skipped；
+`npx oxfmt --check` 对 `panel/app.js`、`panel/detail.js`、`panel/team.js` 干净。
+说明：团队面板的端到端验证需要在 team server（4402）的插件面板里跑，本轮只做了与独立面板一致的
+结构/脚本接线，未在该模式下实机点过。

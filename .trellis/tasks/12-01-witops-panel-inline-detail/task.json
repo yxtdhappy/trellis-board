@@ -17,7 +17,7 @@
   "branch": "main",
   "base_branch": "team-board",
   "worktree_path": null,
-  "commit": "975969c16a82e6e64a85ff3e0eb7745a36ed47eb",
+  "commit": "dd60c3271c6ff048c7a75476e5fd6a9050a3cd83",
   "pr_url": null,
   "subtasks": [],
   "children": [],
@@ -26,8 +26,29 @@
   "notes": "",
   "meta": {
     "label_source": "user-explicit",
+    "commits": [
+      "975969c16a82e6e64a85ff3e0eb7745a36ed47eb",
+      "dd60c3271c6ff048c7a75476e5fd6a9050a3cd83"
+    ],
+    "commit_set_at": "2026-12-01T15:27:21",
+    "frontend_evidence": [
+      {
+        "type": "e2e",
+        "artifact": ".trellis/tasks/12-01-witops-panel-inline-detail/evidence/detail-requirement.png",
+        "at": "2026-12-01T15:01:42",
+        "commit": "975969c16a82e6e64a85ff3e0eb7745a36ed47eb"
+      },
+      {
+        "type": "manual",
+        "artifact": "ego lite 实机：需求 R35872 弹窗含子任务表 + 编号 T173768 任务详情含父需求 + Ctrl 点击新标签",
+        "at": "2026-12-01T15:21:36",
+        "commit": "975969c16a82e6e64a85ff3e0eb7745a36ed47eb",
+        "confirmed_by": "kanyifei"
+      }
+    ],
+    "frontend_evidence_at": "2026-12-01T15:21:36",
     "check_binding": {
-      "commit": "975969c16a82e6e64a85ff3e0eb7745a36ed47eb",
+      "commit": "dd60c3271c6ff048c7a75476e5fd6a9050a3cd83",
       "base": "e6b0560f673e9034fdb48dcf3283a0f661864bc6",
       "scope": [
         "plugins/witops-core/detail.js",
@@ -36,29 +57,18 @@
         "plugins/witops-core/panel/sanitize-html.js",
         "plugins/witops-core/panel/detail.js",
         "plugins/witops-core/panel/detail.css",
+        "plugins/witops-core/panel/detail.js",
         "plugins/witops-core/panel/index.html",
         "plugins/witops-core/panel/app.js",
+        "plugins/witops-core/panel/app.css",
         "plugins/witops-core/test/detail-routes.test.js",
         "plugins/witops-core/test/sanitize-html.test.js",
         "plugins/witops-core/test/panel-detail.test.js",
         "plugins/witops-core/README.md",
         ".trellis/spec/backend/plugin-runtime.md"
       ],
-      "diff": "sha256:1cf1931f53ea610c809906cc47fb1201b0d01980dd92827349fe43afdd866851",
-      "report_sha256": "4781b06c6eac756e82cf1dc849fce61ae077edd5ad97b3bee4ac21b4d063eb24"
-    },
-    "commits": [
-      "975969c16a82e6e64a85ff3e0eb7745a36ed47eb"
-    ],
-    "commit_set_at": "2026-12-01T15:01:42",
-    "frontend_evidence": [
-      {
-        "type": "e2e",
-        "artifact": ".trellis/tasks/12-01-witops-panel-inline-detail/evidence/detail-requirement.png",
-        "at": "2026-12-01T15:01:42",
-        "commit": "975969c16a82e6e64a85ff3e0eb7745a36ed47eb"
-      }
-    ],
-    "frontend_evidence_at": "2026-12-01T15:01:42"
+      "diff": "sha256:6d1b108b6d8e3d47ac6c1f12659b2e138aa2fa7705b90d0f00ff1e8062d26e4c",
+      "report_sha256": "471b615047b874352f417776ba565c413a879dc6fe81706f7356ecd984d1877a"
+    }
   }
 }

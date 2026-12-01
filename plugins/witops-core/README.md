@@ -48,8 +48,8 @@
 - 面板弹窗在 iframe 内渲染，不再跳浏览器 WitOps 页面，因此不会和浏览器会话争抢同一个 token。
   描述 HTML 由 `panel/sanitize-html.js` 白名单解析成节点树后逐节点 `createElement`，
   **不要新增 `innerHTML` 路径**，也不要为它放宽 sandbox。
-- 需求列、编号、标题与操作列「查看」都开同一弹窗；`Ctrl/⌘/Shift/Alt` 或中键点击仍按原生链接
-  在浏览器新标签打开，保留跳转兜底。
+- 需求列、编号、标题三处都打开同一弹窗（操作列不再放「查看」，避免同一行出现两个入口）；
+  面板与弹窗里没有任何跳转 WitOps 的链接，`Ctrl/⌘/Shift` 点击与中键点击也不会新开标签。
 
 ## Agent 创建 API
 

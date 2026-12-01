@@ -67,11 +67,6 @@ function openStoryDetail(item, linked) {
   void detailDialog.open(3, id)
 }
 
-/** Ctrl/⌘/Shift/Alt 与中键保留浏览器默认行为（新标签页打开 WitOps）。 */
-function plainClick(event) {
-  return event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey
-}
-
 function byId(id) {
   return document.getElementById(id)
 }
@@ -318,35 +313,22 @@ function storyCell(item) {
   const linked = linkedTasks(item)[0] ?? null
   const code = item.storyCode || linked?.storyCode || ''
   const name = item.storyName || linked?.storyName || ''
-  const url = item.storyUrl || linked?.storyUrl || ''
   const node = cell('story', '')
   if (!code && !url) {
     node.textContent = '—'
     return node
   }
   const label = code || '需求'
-  if (url) {
-    const link = document.createElement('a')
-    link.className = 'story-link'
-    link.href = url
-    link.target = '_blank'
-    link.rel = 'noreferrer'
-    link.textContent = label
-    if (name) link.title = `${label} ${name}`
-    if (detailDialog) {
-      link.addEventListener('click', (event) => {
-        if (!plainClick(event)) return
-        event.preventDefault()
-        openStoryDetail(item, linked)
-      })
-    }
-    node.append(link)
+  const storyId = item.storyId || linked?.storyId || ''
+  if (!storyId || !detailDialog) {
+    // 拿不到需求 ID 时退化成纯文本，不再提供跳浏览器 WitOps 的链接。
+    node.append(span('story-name is-plain', label))
   } else {
     const button = document.createElement('button')
     button.type = 'button'
-    button.className = 'code linklike'
+    button.className = 'linklike story-link'
     button.textContent = label
-    button.title = '查看需求详情'
+    button.title = name ? `查看需求 ${label} ${name}` : '查看需求详情'
     button.addEventListener('click', () => openStoryDetail(item, linked))
     node.append(button)
   }
@@ -475,14 +457,6 @@ function render() {
 
     const ops = document.createElement('td')
     ops.className = 'ops'
-    if (item.id) {
-      const detailButton = document.createElement('button')
-      detailButton.type = 'button'
-      detailButton.className = 'tb-btn tb-btn-ghost tb-btn-sm'
-      detailButton.textContent = '查看'
-      detailButton.addEventListener('click', () => openItemDetail(item))
-      ops.append(detailButton)
-    }
     const previewButton = document.createElement('button')
     previewButton.type = 'button'
     previewButton.className = 'tb-btn tb-btn-ghost tb-btn-sm'
