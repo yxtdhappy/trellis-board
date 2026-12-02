@@ -390,3 +390,28 @@ Board 创建任务始终显示分支下拉并自动匹配当前 Git 分支；未
 ### Status
 
 [OK] **Completed**
+
+
+## Session 95: 展示任务根目录 Markdown 产物
+<!-- trellis-session: v=2 fp=8f247ce6486de69a -->
+
+**Date**: 2026-12-02
+**Task**: 展示任务根目录 Markdown 产物
+**Package**: server
+**Branch**: `main`
+
+### Summary
+
+任务详情支持展示根目录全部 Markdown；e2eReport 兼容 e2e-report.md 与 api-e2e-report.md；补充缓存失效、前后端测试、规范与 E2E 证据，并合并到 main。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `00807a58` | feat(board): 展示任务根目录全部 Markdown 产物 |
+| `6b195f40` | chore(task): record commit 00807a5 |
+| `d9f6bca1` | Merge branch 'codex/markdown-task-artifacts' into 'main' |
+
+### Status
+
+[OK] **Completed**
