@@ -714,7 +714,12 @@ impl WorktreeService {
             entry.last_visibility_error = None;
             return;
         }
-        entry.active_task_count = local_active_count(tasks, &entry.branch_name);
+        entry.active_task_count = local_active_count(
+            tasks,
+            &entry.branch_name,
+            &entry.baseline_task_dirs,
+            &entry.tracked_task_dirs,
+        );
         if entry.active_task_count > 0 {
             entry.visibility = WorktreeVisibility::Visible;
             entry.archive_sync_pending = false;
@@ -820,7 +825,7 @@ impl WorktreeService {
 fn retain_active_pending(entry: &mut WorktreeEntry, tasks: &[discovery::LocalTask]) {
     let active: HashSet<&str> = tasks
         .iter()
-        .filter(|task| task.branch == entry.branch_name)
+        .filter(|task| discovery::branch_matches_worktree(&task.branch, &entry.branch_name))
         .map(|task| task.task_dir.as_str())
         .collect();
     entry
@@ -828,8 +833,26 @@ fn retain_active_pending(entry: &mut WorktreeEntry, tasks: &[discovery::LocalTas
         .retain(|task_dir| active.contains(task_dir.as_str()));
 }
 
-fn local_active_count(tasks: &[discovery::LocalTask], branch: &str) -> usize {
-    tasks.iter().filter(|task| task.branch == branch).count()
+fn local_active_count(
+    tasks: &[discovery::LocalTask],
+    branch: &str,
+    baseline_task_dirs: &[String],
+    tracked_task_dirs: &[String],
+) -> usize {
+    if branch.is_empty() {
+        return 0;
+    }
+    let baseline: HashSet<&str> = baseline_task_dirs.iter().map(String::as_str).collect();
+    let tracked: HashSet<&str> = tracked_task_dirs.iter().map(String::as_str).collect();
+    tasks
+        .iter()
+        .filter(|task| {
+            task.branch == branch
+                || (task.branch.is_empty()
+                    && (!baseline.contains(task.task_dir.as_str())
+                        || tracked.contains(task.task_dir.as_str())))
+        })
+        .count()
 }
 
 fn resolved_visibility(active: usize, server_active: usize) -> (WorktreeVisibility, bool) {
@@ -1053,8 +1076,49 @@ mod tests {
                 branch: "main".into(),
             },
         ];
-        assert_eq!(local_active_count(&tasks, "feature"), 2);
-        assert_eq!(local_active_count(&tasks, "main"), 1);
+        assert_eq!(local_active_count(&tasks, "feature", &[], &[]), 2);
+        assert_eq!(local_active_count(&tasks, "main", &[], &[]), 1);
+    }
+
+    #[test]
+    fn visibility_counts_new_and_tracked_empty_branch_tasks_but_not_untracked_baseline() {
+        let tasks = vec![
+            discovery::LocalTask {
+                task_dir: ".trellis/tasks/planning-new".into(),
+                id: "planning-new".into(),
+                branch: String::new(),
+            },
+            discovery::LocalTask {
+                task_dir: ".trellis/tasks/planning-baseline-untracked".into(),
+                id: "planning-baseline-untracked".into(),
+                branch: String::new(),
+            },
+            discovery::LocalTask {
+                task_dir: ".trellis/tasks/planning-baseline-tracked".into(),
+                id: "planning-baseline-tracked".into(),
+                branch: String::new(),
+            },
+            discovery::LocalTask {
+                task_dir: ".trellis/tasks/other".into(),
+                id: "other".into(),
+                branch: "main".into(),
+            },
+        ];
+        let baseline = vec![
+            ".trellis/tasks/planning-baseline-untracked".to_string(),
+            ".trellis/tasks/planning-baseline-tracked".to_string(),
+        ];
+        let tracked = vec![".trellis/tasks/planning-baseline-tracked".to_string()];
+
+        assert_eq!(
+            local_active_count(&tasks, "feature", &baseline, &tracked),
+            2
+        );
+        assert_eq!(
+            local_active_count(&tasks[1..2], "feature", &baseline, &[]),
+            0
+        );
+        assert_eq!(local_active_count(&tasks, "", &baseline, &tracked), 0);
     }
 
     #[test]
@@ -1079,19 +1143,35 @@ mod tests {
     }
 
     #[test]
-    fn pending_upload_drops_archived_and_other_branch_tasks() {
+    fn pending_upload_keeps_same_or_empty_branch_and_drops_archived_or_other_branch_tasks() {
         let mut entry = WorktreeEntry::new("/tmp/feature".into(), "feature".into());
         entry.pending_task_dirs = vec![
             ".trellis/tasks/active".into(),
+            ".trellis/tasks/planning-empty".into(),
             ".trellis/tasks/archived".into(),
             ".trellis/tasks/other".into(),
         ];
-        let tasks = vec![discovery::LocalTask {
-            task_dir: ".trellis/tasks/active".into(),
-            id: "active".into(),
-            branch: "feature".into(),
-        }];
+        let tasks = vec![
+            discovery::LocalTask {
+                task_dir: ".trellis/tasks/active".into(),
+                id: "active".into(),
+                branch: "feature".into(),
+            },
+            discovery::LocalTask {
+                task_dir: ".trellis/tasks/planning-empty".into(),
+                id: "planning-empty".into(),
+                branch: String::new(),
+            },
+            discovery::LocalTask {
+                task_dir: ".trellis/tasks/other".into(),
+                id: "other".into(),
+                branch: "main".into(),
+            },
+        ];
         retain_active_pending(&mut entry, &tasks);
-        assert_eq!(entry.pending_task_dirs, vec![".trellis/tasks/active"]);
+        assert_eq!(
+            entry.pending_task_dirs,
+            vec![".trellis/tasks/active", ".trellis/tasks/planning-empty"]
+        );
     }
 }

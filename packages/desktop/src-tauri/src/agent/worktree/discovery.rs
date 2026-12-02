@@ -166,10 +166,14 @@ pub async fn scan_active_tasks(root: &Path) -> Vec<LocalTask> {
     tasks
 }
 
+pub fn branch_matches_worktree(task_branch: &str, worktree_branch: &str) -> bool {
+    !worktree_branch.is_empty() && (task_branch.is_empty() || task_branch == worktree_branch)
+}
+
 pub fn matching_task_dirs(tasks: &[LocalTask], branch_name: &str) -> BTreeSet<String> {
     tasks
         .iter()
-        .filter(|task| task.branch == branch_name)
+        .filter(|task| branch_matches_worktree(&task.branch, branch_name))
         .map(|task| task.task_dir.clone())
         .collect()
 }
@@ -251,9 +255,11 @@ mod tests {
     }
 
     #[test]
-    fn candidates_require_branch_match_and_skip_baseline_and_tracked() {
+    fn candidates_accept_same_or_empty_branch_and_skip_baseline_tracked_and_other_branches() {
         let tasks = vec![
             task("new", "feature"),
+            task("planning-empty-branch", ""),
+            task("baseline-empty-branch", ""),
             task("other-branch", "main"),
             task("baseline", "feature"),
             task("tracked", "feature"),
@@ -261,10 +267,29 @@ mod tests {
         let candidates = candidate_task_dirs(
             &tasks,
             "feature",
-            &[".trellis/tasks/baseline".to_string()],
+            &[
+                ".trellis/tasks/baseline".to_string(),
+                ".trellis/tasks/baseline-empty-branch".to_string(),
+            ],
             &[".trellis/tasks/tracked".to_string()],
         );
-        assert_eq!(candidates, vec![".trellis/tasks/new".to_string()]);
+        assert_eq!(
+            candidates,
+            vec![
+                ".trellis/tasks/new".to_string(),
+                ".trellis/tasks/planning-empty-branch".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn detached_head_never_matches_candidates_including_empty_branch_tasks() {
+        let tasks = vec![
+            task("planning-empty-branch", ""),
+            task("feature-task", "feature"),
+        ];
+        let candidates = candidate_task_dirs(&tasks, "", &[], &[]);
+        assert!(candidates.is_empty());
     }
 
     #[test]
