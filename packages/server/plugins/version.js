@@ -280,6 +280,8 @@ function validatePanels(raw) {
  * 校验 plugin.json。返回 { ok: true, manifest } 或 { ok: false, reason }。
  * 校验顺序与失败标记见设计文档 8.6。
  */
+const NAMESPACE_PATTERN = /^[a-z0-9][a-z0-9._@-]{0,119}$/
+
 export function validateManifest(
   raw,
   { configId, hostVersion, hostApiVersion, pinnedVersion } = {},
@@ -301,6 +303,17 @@ export function validateManifest(
   }
   if (raw.config !== undefined && !isPlainObject(raw.config)) {
     return { ok: false, reason: 'invalid-manifest' }
+  }
+
+  if (raw.externalNamespaces !== undefined) {
+    if (!stringArray(raw.externalNamespaces)) return { ok: false, reason: 'invalid-manifest' }
+    const seen = new Set()
+    for (const namespace of raw.externalNamespaces) {
+      if (!NAMESPACE_PATTERN.test(namespace) || seen.has(namespace)) {
+        return { ok: false, reason: 'invalid-manifest' }
+      }
+      seen.add(namespace)
+    }
   }
   if (raw.targets !== undefined) {
     const allowed = ['desktop', 'server', 'standalone']
@@ -345,6 +358,9 @@ export function validateManifest(
   const required = validateRequires(raw.requires)
   if (!required.ok) return { ok: false, reason: 'invalid-manifest' }
   const permissions = raw.permissions ?? []
+  if ((raw.externalNamespaces ?? []).length > 0 && !permissions.includes('external:read')) {
+    return { ok: false, reason: 'invalid-manifest' }
+  }
   if (provided.provides.length && !permissions.includes('capabilities:provide')) {
     return { ok: false, reason: 'invalid-manifest' }
   }

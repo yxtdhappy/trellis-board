@@ -22,6 +22,9 @@ export const ERROR_CODES = Object.freeze({
   CAPABILITY_UNAVAILABLE: 1009,
   CAPABILITY_METHOD_DENIED: 1010,
   STORE_QUOTA_EXCEEDED: 1011,
+  EXTERNAL_UNAVAILABLE: 1012,
+  EXTERNAL_NAMESPACE_DENIED: 1013,
+  EXTERNAL_REF_CONFLICT: 1014,
 })
 
 export const RPC = Object.freeze({
@@ -66,6 +69,12 @@ export const PLUGIN_TO_HOST_TIMEOUTS = Object.freeze({
   'schedule/register': 5_000,
   'schedule/unregister': 5_000,
   'capability/call': 30_000,
+  'external/find': 10_000,
+  'external/list': 10_000,
+  'external/claim': 10_000,
+  'external/release': 10_000,
+  'external/unbind': 10_000,
+  'external/repoint': 10_000,
 })
 
 export const HOST_REQUEST_METHODS = Object.freeze(Object.keys(HOST_TO_PLUGIN_TIMEOUTS))
@@ -96,6 +105,12 @@ export const PERMISSION_BY_METHOD = Object.freeze({
   'run/finish': 'runs:write',
   'run/list': 'runs:read',
   'capability/call': 'capabilities:call',
+  'external/find': 'external:read',
+  'external/list': 'external:read',
+  'external/claim': 'external:write',
+  'external/release': 'external:write',
+  'external/unbind': 'external:write',
+  'external/repoint': 'external:write',
 })
 
 export const ALWAYS_ALLOWED_METHODS = Object.freeze(['log/write'])

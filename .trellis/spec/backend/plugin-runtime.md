@@ -296,6 +296,7 @@ rows.render(await bridge.get('/accounts').then((p) => p.accounts))
 | 任务读取 | `ctx.tasks.get` / `ctx.tasks.list` | `tasks:read`（跨仓库另需 `tasks:read:all`） | `list` 必须带 `repositoryId`；跨仓库要显式 `scope: 'all'`，宿主写 `task_list_all` 审计 |
 | 任务写入 | `ctx.tasks.create` / `assign` / `setStage` / `updateMeta` | `tasks:write` | `create` 接受 slug 候选，最终命名由宿主决定；`updateMeta` 冲突不覆盖 |
 | Agent skill | `ctx.agentSkills.reconcile` | `agent-skills:write` | 只写已存在 Agent 根下的受管 skill；用户修改冲突不覆盖 |
+| 外部关联 | `ctx.external.find` / `list` / `claim` / `release` / `unbind` / `repoint` | `external:read` / `external:write`，且命名空间必须在 manifest 的 `externalNamespaces` 中声明 | 平台只存不透明 `(namespace, ref)`；越界命名空间抛 `PERMISSION_DENIED(1001)`；冲突抛 `EXTERNAL_REF_CONFLICT(1014)` 且带 `details.holder`；能力不可用抛 `EXTERNAL_UNAVAILABLE(1012)` |
 | 运行记录 | `ctx.runs.start` / `progress` / `finish` / `list` | `runs:write` / `runs:read` | 同一任务同一插件最多一条活动 run |
 | 事件 | `ctx.events.on` / `emit` | `events` / `events:emit` | at-least-once；插件必须幂等 |
 | 键值存储 | `ctx.store.get` / `set` / `delete` / `list` | `store` | 按插件隔离；值必须是 JSON；单插件配额 5MB / 1000 键，超限 `STORE_QUOTA_EXCEEDED(1011)` |
@@ -303,6 +304,14 @@ rows.render(await bridge.get('/accounts').then((p) => p.accounts))
 | 定时器 | `ctx.schedule.every` / `cancel` | `schedule` | 宿主重启后不自动恢复，插件在 `onStart` 重新注册 |
 | 日志 | `ctx.log.*` | 无 | 写宿主日志；不得输出 token/密码 |
 | 配置 | `ctx.config` | 无 | 只读；敏感值由宿主解析为 `secret:` / `env:` |
+
+### 8.1 外部关联的能力契约
+
+- `plugin.json` 必须声明 `externalNamespaces`（小写、可用 `.` `_` `@` `-`，最多 120 字符），并同时声明 `external:read`；写操作另需 `external:write`。
+- 平台不解释 `ref` 语义，插件自己保证「同一业务对象映射到同一 ref」；`payload` 是展示快照（≤8KB），不是真源。
+- 关联的唯一真源仍是 `task.json.meta.external = [{ namespace, ref, payload? }]`；服务端从同步内容派生 `task_external_ref`，派生只读通用字段，不解析 `meta.witops`。
+- 认领失败（`EXTERNAL_REF_CONFLICT`、能力不可用）不得阻断插件主流程：应降级为「待同步/冲突」状态并在面板提示。
+- 预占（`ttlSeconds`）用于「先占位再落盘」：`reserved` 超过 TTL 会被回收，`claim` 与 `release` 都要幂等。
 | 清理 | `ctx.effect(dispose)` | 无 | 插件停止或崩溃时逆序执行 |
 | 敏感信息 | `ctx.secrets` | 无 | 只读环境变量；不提供写入 API |
 

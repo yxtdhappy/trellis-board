@@ -261,6 +261,14 @@ export function startPluginRuntime(
       get: (params) => call('task/get', params),
       list: (params = {}) => call('task/list', params),
     },
+    external: {
+      find: (params = {}) => call('external/find', params),
+      list: (params = {}) => call('external/list', params),
+      claim: (params = {}) => call('external/claim', params),
+      release: (params = {}) => call('external/release', params),
+      unbind: (params = {}) => call('external/unbind', params),
+      repoint: (params = {}) => call('external/repoint', params),
+    },
     agentSkills: {
       reconcile: (params) => call('agent-skills/reconcile', params),
     },
