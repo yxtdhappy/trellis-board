@@ -1,0 +1,32 @@
+{
+  "id": "worktree-planning-task-attach",
+  "uid": "01a23605-3f4e-7e64-b375-77f973bcf88b",
+  "name": "worktree-planning-task-attach",
+  "title": "worktree 规划阶段空分支任务触发自动接入与展示",
+  "description": "允许 worktree 中基线之后新增且 task.json.branch 为空的 planning 任务触发自动接入、首次上传并计入活跃可见性，同时保持忽略其他分支与基线继承任务",
+  "status": "planning",
+  "dev_type": null,
+  "task_type": "simple",
+  "work_type": "backend",
+  "scope": null,
+  "package": "desktop",
+  "priority": "P2",
+  "creator": "flyfly6",
+  "assignee": "flyfly6",
+  "createdAt": "2026-12-02",
+  "completedAt": null,
+  "branch": "main",
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "label_source": "user-explicit",
+    "task_type_updated_at": "2026-12-02T17:11:15"
+  }
+}
