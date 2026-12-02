@@ -4,7 +4,7 @@
   "name": "worktree-planning-task-attach",
   "title": "worktree 规划阶段空分支任务触发自动接入与展示",
   "description": "允许 worktree 中基线之后新增且 task.json.branch 为空的 planning 任务触发自动接入、首次上传并计入活跃可见性，同时保持忽略其他分支与基线继承任务",
-  "status": "in_progress",
+  "status": "completed",
   "dev_type": null,
   "task_type": "simple",
   "work_type": "backend",
@@ -14,11 +14,11 @@
   "creator": "flyfly6",
   "assignee": "flyfly6",
   "createdAt": "2026-12-02",
-  "completedAt": null,
+  "completedAt": "2026-12-02",
   "branch": "main",
   "base_branch": "main",
   "worktree_path": null,
-  "commit": null,
+  "commit": "f0dd558b8565e7df1eb40daeec58e1212a6b546c",
   "pr_url": null,
   "subtasks": [],
   "children": [],
@@ -27,6 +27,19 @@
   "notes": "",
   "meta": {
     "label_source": "user-explicit",
-    "task_type_updated_at": "2026-12-02T17:11:15"
+    "task_type_updated_at": "2026-12-02T17:11:15",
+    "check_binding": {
+      "commit": "f0dd558b8565e7df1eb40daeec58e1212a6b546c",
+      "base": "3dfb399fee7c3c0b20804ddc216f7de6e3784e6f",
+      "scope": [
+        "packages/desktop/src-tauri/src/agent/worktree"
+      ],
+      "diff": "sha256:b2ec668a29f921c9ed524ec7b98406942617d153cc5262913a5574fb17a1221c",
+      "report_sha256": "6eb26ee42245048e5db07403b4d82ed153a0aa803eacf46d230411ff1156bc4a"
+    },
+    "commits": [
+      "f0dd558b8565e7df1eb40daeec58e1212a6b546c"
+    ],
+    "commit_set_at": "2026-12-02T17:32:10"
   }
 }
