@@ -216,3 +216,33 @@ Added trellis.user.current and trellis.projects.developers core capabilities, re
 ### Status
 
 [OK] **Completed**
+
+
+## Session 7: 平台级外部引用原语：8 个子任务全部归档
+<!-- trellis-session: v=2 fp=ac0504106cb1c23e -->
+
+**Date**: 2026-12-02
+**Task**: 平台级外部引用原语：8 个子任务全部归档
+**Package**: server
+**Branch**: `main`
+
+### Summary
+
+task_external_ref(v21) + /api/external-refs + ctx.external + witops provider；服务端 610 pass、插件 185 pass
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `f20df255` | feat(server): 收窄插件能力边界（store 配额 / tasks.list scope / meta 白名单） |
+| `df5b1963` | feat(task): 任务稳定身份 uid 与 meta.external 迁移命令 |
+| `89c047fc` | feat(server): 外部引用表与 task.json.meta.external 派生（schema v21） |
+| `c3603c61` | chore(task): start 12-01-extref-server-api |
+| `b85517cd` | feat(server): 外部关联预占 TTL 与冲突裁决 |
+| `7e0cd1b1` | feat(plugins): 宿主 ctx.external 能力与命名空间白名单 |
+| `b6a0e7ff` | feat(witops-core): provider 适配与面板关联状态徽标 |
+| `235c3842` | test(server): 外部关联端到端与对账脚本 |
+
+### Status
+
+[OK] **Completed**
