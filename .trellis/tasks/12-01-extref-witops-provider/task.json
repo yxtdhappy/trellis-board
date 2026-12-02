@@ -3,7 +3,7 @@
   "name": "extref-witops-provider",
   "title": "witops-core provider 适配与面板关联 UI",
   "description": "links.js 增加 file|shadow|server 三源；导入改为 find→claim→create→updateMeta(meta.external)；面板徽标（已承接/冲突/待同步）与解绑/重指入口；离线 pendingSync 降级。",
-  "status": "planning",
+  "status": "in_progress",
   "dev_type": null,
   "task_type": "complex",
   "work_type": "fullstack",
