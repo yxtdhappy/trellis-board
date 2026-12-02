@@ -1,0 +1,31 @@
+{
+  "id": "plugin-refactor-witops-core",
+  "uid": "01a234da-f11c-7969-84d3-8d7fe9c236ba",
+  "name": "plugin-refactor-witops-core",
+  "title": "插件重构：witops-core",
+  "description": "拆分 witops-core 入口与面板，保留现有领域模块与 42 条路由注册顺序，保持行为不变。",
+  "status": "in_progress",
+  "dev_type": null,
+  "task_type": "complex",
+  "work_type": "fullstack",
+  "scope": null,
+  "package": "server",
+  "priority": "P1",
+  "creator": "kanyifei",
+  "assignee": "kanyifei",
+  "createdAt": "2026-12-02",
+  "completedAt": null,
+  "branch": "main",
+  "base_branch": "team-board",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": "12-02-plugin-architecture-refactor",
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "label_source": "user-explicit"
+  }
+}
