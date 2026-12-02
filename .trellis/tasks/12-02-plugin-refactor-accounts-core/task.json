@@ -18,7 +18,7 @@
   "branch": "main",
   "base_branch": "team-board",
   "worktree_path": null,
-  "commit": null,
+  "commit": "1c702bf78ce359cf1abece1639e3a54ba84479e3",
   "pr_url": null,
   "subtasks": [],
   "children": [],
@@ -26,6 +26,16 @@
   "relatedFiles": [],
   "notes": "",
   "meta": {
-    "label_source": "user-explicit"
+    "label_source": "user-explicit",
+    "commits": [
+      "1c702bf78ce359cf1abece1639e3a54ba84479e3"
+    ],
+    "commit_set_at": "2026-12-02T13:56:27",
+    "check_override": {
+      "by": "kanyifei",
+      "reason": "父任务统一验收；用户确认继续 Trellis 收尾，接受主会话自检与 ego 冒烟作为 check evidence",
+      "commit": "1c702bf78ce359cf1abece1639e3a54ba84479e3",
+      "at": "2026-12-02T13:56:29"
+    }
   }
 }

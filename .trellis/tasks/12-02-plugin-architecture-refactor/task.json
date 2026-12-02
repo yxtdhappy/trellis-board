@@ -18,7 +18,7 @@
   "branch": "main",
   "base_branch": "team-board",
   "worktree_path": null,
-  "commit": null,
+  "commit": "375d1c599168015259e444b126de020591e87ae9",
   "pr_url": null,
   "subtasks": [],
   "children": [
@@ -36,6 +36,26 @@
   "relatedFiles": [],
   "notes": "",
   "meta": {
-    "label_source": "user-explicit"
+    "label_source": "user-explicit",
+    "check_binding": {
+      "commit": "375d1c599168015259e444b126de020591e87ae9",
+      "base": "539a39f857fd63133d29d566546593d62071fda0",
+      "scope": [
+        "plugins",
+        "packages/test-support/plugin-manifest.js"
+      ],
+      "diff": "sha256:f3be4128f9c3be6b9070eacb534edf1f6aa2d8a6d48a5e8928e04ff6cf6b5589",
+      "report_sha256": "0a6151b5914f2b7f2b8ded5449883c8be49a4a4495ab819f99b2e89f6fc57981"
+    },
+    "commits": [
+      "375d1c599168015259e444b126de020591e87ae9"
+    ],
+    "commit_set_at": "2026-12-02T13:55:14",
+    "check_override": {
+      "by": "kanyifei",
+      "reason": "用户确认继续 Trellis 收尾：接受主会话自检与 ego 冒烟作为 check evidence，按计划提交、验证并归档",
+      "commit": "375d1c599168015259e444b126de020591e87ae9",
+      "at": "2026-12-02T13:55:32"
+    }
   }
 }
