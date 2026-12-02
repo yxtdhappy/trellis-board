@@ -143,6 +143,14 @@ handoff 来源清理状态、目标 materialization revision 和 manifest 摘要
 `taskVersion`、`leaseToken` 和 `observedBranchName`；未知本地任务的首次上传仍可由认证用户建立
 权威记录并返回一次性 lease。归档、改派、非负责人、版本落后和租约无效均失败关闭。
 
+### 外部关联派生（SQLite v21）
+
+- `task_external_ref` 只存不透明 `(namespace, ref)`；部分唯一索引保证「一条外部内容同时只有一个 live 持有者」和「一个任务在一个 namespace 下只有一条 live 关联」。
+- 派生输入是同步上来的 `task.json` 的 `meta.external`；**文件没有该字段时不动数据库**，显式空数组才清空。
+- 冲突不自动裁决：双方都标 `conflict`，由 `POST /api/external-refs/resolve`（`action: keep | repoint`）或插件 `ctx.external.resolve` 处理。
+- 预占（`state='reserved'`）带 TTL，过期行在下次 `claim` 或 `POST /api/external-refs/sweep` 时回收。
+- 对账：`node scripts/extref-reconcile.mjs --db <board.sqlite>` 只读输出状态分布、遗留（`legacy=1`）与冲突数。
+
 ### 服务与 SSE
 
 ```text
