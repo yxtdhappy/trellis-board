@@ -1,6 +1,5 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createHarness, startHttpServer } from '@trellis-board/test-support/plugin-runtime.js'
 
@@ -36,6 +35,7 @@ async function setup({ presets = [] } = {}) {
 
   return {
     harness,
+    http,
     api,
     caller,
     json,
@@ -225,6 +225,34 @@ test('拒绝非法系统 id', async () => {
   try {
     const bad = await t.json('POST', '/systems', { id: 'Bad_Id!', name: 'x' })
     assert.equal(bad.status, 400)
+  } finally {
+    await t.cleanup()
+  }
+})
+
+test('面板资源返回 200 且非空', async () => {
+  const t = await setup()
+  try {
+    for (const [route, type] of [
+      ['/panel', 'text/html'],
+      ['/panel/app.js', 'javascript'],
+      ['/panel/app.css', 'text/css'],
+      ['/panel/widget/credentials-widget.js', 'javascript'],
+      ['/panel/widget/credentials-widget.css', 'text/css'],
+      ['/panel/core/dom.js', 'javascript'],
+      ['/panel/core/format.js', 'javascript'],
+      ['/panel/core/store.js', 'javascript'],
+      ['/panel/core/bridge-api.js', 'javascript'],
+      ['/panel/dialogs/account.js', 'javascript'],
+      ['/panel/dialogs/system.js', 'javascript'],
+      ['/panel/views/accounts.js', 'javascript'],
+      ['/panel/views/systems.js', 'javascript'],
+    ]) {
+      const response = await fetch(`${t.http.baseUrl}/api/plugins/accounts-core${route}`)
+      assert.equal(response.status, 200, `${route} 未返回 200`)
+      assert.match(response.headers.get('content-type') || '', new RegExp(type))
+      assert.ok((await response.text()).length > 0, `${route} 内容为空`)
+    }
   } finally {
     await t.cleanup()
   }

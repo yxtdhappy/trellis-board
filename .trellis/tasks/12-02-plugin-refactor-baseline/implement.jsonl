@@ -1,0 +1,5 @@
+{"file": ".trellis/spec/backend/plugin-testing.md", "reason": "插件 L3 测试、createHarness、执行命令与覆盖要求"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "插件测试命令、Node 测试框架与现有覆盖基线"}
+{"file": "plugins/README.md", "reason": "插件目录、panelAssets 与测试约定"}
+{"file": ".trellis/tasks/12-02-plugin-architecture-refactor/research/plugin-debt-scan.md", "reason": "重构前的重复、超大文件与超大函数指标"}
+{"file": ".trellis/tasks/12-02-plugin-architecture-refactor/research/plugin-inventory.md", "reason": "各插件当前规模与目标目录映射"}

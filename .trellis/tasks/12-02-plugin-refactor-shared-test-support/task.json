@@ -1,0 +1,31 @@
+{
+  "id": "plugin-refactor-shared-test-support",
+  "uid": "01a234b8-21c5-7dea-8bea-5ac141295a20",
+  "name": "plugin-refactor-shared-test-support",
+  "title": "插件重构：共享测试脚手架",
+  "description": "在 packages/test-support/ 增加插件 manifest 校验 helper，先把各插件重复的 manifest.test.js 样板收敛到共享实现，保留插件差异化断言。",
+  "status": "planning",
+  "dev_type": null,
+  "task_type": "simple",
+  "work_type": "backend",
+  "scope": "plugins",
+  "package": "server",
+  "priority": "P1",
+  "creator": "kanyifei",
+  "assignee": "kanyifei",
+  "createdAt": "2026-12-02",
+  "completedAt": null,
+  "branch": "main",
+  "base_branch": "team-board",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": "12-02-plugin-architecture-refactor",
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "label_source": "user-explicit"
+  }
+}

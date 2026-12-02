@@ -516,10 +516,14 @@ test('面板路由提供资源、会话与运行结果', async () => {
       (response) => response.text(),
     )
     assert.match(css, /--tb-border/)
+    const stateScript = await fetch(
+      `${context.http.baseUrl}/api/plugins/acp-dispatch/panel/core/state.js`,
+    ).then((response) => response.text())
+    assert.match(stateScript, /TrellisBridge/)
     const script = await fetch(
       `${context.http.baseUrl}/api/plugins/acp-dispatch/panel/app.js`,
     ).then((response) => response.text())
-    assert.match(script, /TrellisBridge/)
+    assert.match(script, /async function send/)
 
     const data = await fetch(`${context.http.baseUrl}/api/plugins/acp-dispatch/panel/data`).then(
       (response) => response.json(),

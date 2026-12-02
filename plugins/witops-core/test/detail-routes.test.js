@@ -166,7 +166,21 @@ test('平台异常时不崩，返回可读错误而不是 200', async () => {
 test('面板资源白名单包含内联详情脚本与样式', async () => {
   const context = await setup()
   try {
-    for (const name of ['app.js', 'app.css', 'detail.js', 'detail.css', 'sanitize-html.js']) {
+    for (const name of [
+      'app.js',
+      'app.css',
+      'views/detail.js',
+      'detail.css',
+      'sanitize-html.js',
+      'link-badge.js',
+      'core/state.js',
+      'core/helpers.js',
+      'core/events.js',
+      'views/board.js',
+      'views/projects.js',
+      'views/dispatch.js',
+      'dialogs/preview.js',
+    ]) {
       const response = await fetch(`${context.http.baseUrl}/api/plugins/${PLUGIN_ID}/panel/${name}`)
       assert.equal(response.status, 200, `${name} 未注册路由`)
       assert.ok((await response.text()).length > 0)
@@ -176,7 +190,7 @@ test('面板资源白名单包含内联详情脚本与样式', async () => {
     )
     assert.match(page, /id="detail-dialog"/)
     assert.match(page, /panel\/sanitize-html\.js/)
-    assert.match(page, /panel\/detail\.js/)
+    assert.match(page, /panel\/views\/detail\.js/)
     assert.match(page, /panel\/detail\.css/)
   } finally {
     await context.cleanup()

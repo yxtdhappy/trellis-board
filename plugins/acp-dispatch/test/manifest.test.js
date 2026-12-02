@@ -1,34 +1,24 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
-import { createHarness, startHttpServer } from '@trellis-board/test-support/plugin-runtime.js'
+import {
+  assertPluginHandshake,
+  assertPluginManifest,
+  readPluginManifest,
+} from '@trellis-board/test-support/plugin-manifest.js'
 
-const ID = 'acp-dispatch'
+const DIR = fileURLToPath(new URL('..', import.meta.url))
 const MODULE = fileURLToPath(new URL('../index.js', import.meta.url))
+const MANIFEST = readPluginManifest(DIR)
 
-test('acp-dispatch 通过真实清单校验与握手', async () => {
-  const harness = await createHarness({
-    plugins: [{ id: ID, module: MODULE, enabled: true, config: {} }],
-    hostVersion: '0.2.0',
+test('acp-dispatch 清单身份与权限完整', () => {
+  assertPluginManifest(MANIFEST, {
+    pluginDir: DIR,
+    expected: { permissions: ['panels', 'runs:write'] },
   })
-  const http = await startHttpServer(harness.runtime)
-  try {
-    const state = harness.supervisor.plugins.get(ID)
-    assert.equal(state.status, 'running', `${ID} 未运行: ${state.lastError}`)
-    assert.equal(state.manifest.id, ID)
-    assert.equal(state.manifest.apiVersion, 1)
-    assert.match(state.manifest.version, /^\d+\.\d+\.\d+/)
-    assert.ok(state.manifest.permissions.length > 0, `${ID} 没有声明权限`)
+  assert.ok(MANIFEST.permissions.length > 0, `${MANIFEST.id} 没有声明权限`)
+})
 
-    const payload = await fetch(`${http.baseUrl}/api/plugins`).then((response) => response.json())
-    const plugin = payload.plugins.find((item) => item.id === ID)
-    assert.ok(plugin, `${ID} 不在插件列表`)
-    assert.equal(plugin.compatible, true)
-    assert.equal(plugin.status, 'running')
-    assert.equal(plugin.apiVersion, 1)
-    assert.match(plugin.version, /^\d+\.\d+\.\d+/)
-  } finally {
-    await http.close()
-    await harness.cleanup()
-  }
+test('通过真实清单校验与握手', async () => {
+  await assertPluginHandshake({ id: MANIFEST.id, module: MODULE })
 })

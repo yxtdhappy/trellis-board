@@ -343,3 +343,21 @@ test('board/action 通过通用 capability 桥调用其他插件', async () => {
     await context.cleanup()
   }
 })
+
+test('面板资源返回 200 且非空', async () => {
+  const context = await setup()
+  try {
+    for (const [route, type] of [
+      ['/panel', 'text/html'],
+      ['/panel/app.js', 'javascript'],
+      ['/panel/app.css', 'text/css'],
+    ]) {
+      const response = await fetch(`${context.http.baseUrl}/api/plugins/a2a-intake${route}`)
+      assert.equal(response.status, 200, `${route} 未返回 200`)
+      assert.match(response.headers.get('content-type') || '', new RegExp(type))
+      assert.ok((await response.text()).length > 0, `${route} 内容为空`)
+    }
+  } finally {
+    await context.cleanup()
+  }
+})

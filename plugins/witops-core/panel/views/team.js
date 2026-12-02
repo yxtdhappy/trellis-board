@@ -62,7 +62,6 @@ const state = {
   loaded: false,
   error: '',
   hasStoredProjects: false,
-  projectQuery: '',
 }
 
 function byId(id) {
@@ -199,14 +198,6 @@ function renderProjectOptions(query = '') {
     }
     box.append(label)
   }
-}
-
-function toggleProject(id) {
-  if (state.selected.has(id)) state.selected.delete(id)
-  else state.selected.add(id)
-  syncProjectSummary()
-  renderProjectOptions(state.projectQuery)
-  onQueryChanged({ iterations: true })
 }
 
 function clearProjects() {

@@ -7,7 +7,7 @@ import {
   normalizeTeamTasks,
   sanitizePreferences,
   sortChildren,
-} from '../team-view.js'
+} from '../server/services/team-view.js'
 
 const requirement = {
   businessId: '3001',

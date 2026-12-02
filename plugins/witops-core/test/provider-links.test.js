@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createLinkIndex } from '../links.js'
-import { createProvider, namespaceOf, refOf } from '../provider.js'
+import { createLinkIndex } from '../server/services/links.js'
+import { createProvider, namespaceOf, refOf } from '../server/services/provider.js'
 
 function fakeExternal(overrides = {}) {
   const calls = []

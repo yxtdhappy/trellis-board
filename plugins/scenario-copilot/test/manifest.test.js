@@ -1,43 +1,49 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
-import { createHarness, startHttpServer } from '@trellis-board/test-support/plugin-runtime.js'
+import {
+  assertPluginManifest,
+  readPluginManifest,
+  startPluginTestContext,
+} from '@trellis-board/test-support/plugin-manifest.js'
 
-const ID = 'scenario-copilot'
+const DIR = fileURLToPath(new URL('..', import.meta.url))
 const MODULE = fileURLToPath(new URL('../index.js', import.meta.url))
+const MANIFEST = readPluginManifest(DIR)
 
 test('scenario-copilot 通过清单校验并提供面板与空大纲提示', async () => {
-  const harness = await createHarness({
-    plugins: [{ id: ID, module: MODULE, enabled: true, config: {} }],
+  assertPluginManifest(MANIFEST, {
+    pluginDir: DIR,
+    expected: {
+      permissions: ['panels', 'capabilities:provide'],
+      provides: ['scenario.copilot'],
+    },
+  })
+  assert.equal(MANIFEST.panels?.[0]?.id, MANIFEST.id)
+
+  const context = await startPluginTestContext({
+    id: MANIFEST.id,
+    module: MODULE,
+    config: {},
     hostVersion: '0.2.0',
   })
-  const http = await startHttpServer(harness.runtime)
   try {
-    const state = harness.supervisor.plugins.get(ID)
-    assert.equal(state.status, 'running', `${ID} 未运行: ${state.lastError}`)
-    assert.equal(state.manifest.id, ID)
-    assert.equal(state.manifest.apiVersion, 1)
-    assert.equal(state.manifest.panels?.[0]?.id, ID)
-
-    const panels = await fetch(`${http.baseUrl}/api/panels`).then((response) => response.json())
+    assert.equal(context.state.manifest.apiVersion, 1)
     assert.deepEqual(
-      panels.panels.map((panel) => panel.id),
-      [ID],
+      context.panels.map((panel) => panel.id),
+      [MANIFEST.id],
     )
 
-    const defaults = await fetch(`${http.baseUrl}/api/plugins/${ID}/defaults`).then((response) =>
-      response.json(),
-    )
-    assert.deepEqual(defaults.outlines, [])
+    const defaults = await context.getJson(`/api/plugins/${MANIFEST.id}/defaults`)
+    assert.deepEqual(defaults.body.outlines, [])
 
-    const panel = await fetch(`${http.baseUrl}/api/plugins/${ID}/panel`)
+    const panel = await context.getText(`/api/plugins/${MANIFEST.id}/panel`)
     assert.equal(panel.status, 200)
     assert.match(panel.headers.get('content-type') ?? '', /text\/html/)
 
-    const script = await fetch(`${http.baseUrl}/api/plugins/${ID}/app.js`)
+    const script = await context.getText(`/api/plugins/${MANIFEST.id}/app.js`)
     assert.equal(script.status, 200)
   } finally {
-    await http.close()
-    await harness.cleanup()
+    await context.cleanup()
   }
 })

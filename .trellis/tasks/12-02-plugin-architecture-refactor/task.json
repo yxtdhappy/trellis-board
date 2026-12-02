@@ -21,7 +21,17 @@
   "commit": null,
   "pr_url": null,
   "subtasks": [],
-  "children": [],
+  "children": [
+    "12-02-plugin-refactor-baseline",
+    "12-02-plugin-refactor-shared-test-support",
+    "12-02-plugin-refactor-accounts-core",
+    "12-02-plugin-refactor-witops-workbench",
+    "12-02-plugin-refactor-witops-core",
+    "12-02-plugin-refactor-jenkins-ops",
+    "12-02-plugin-refactor-scenario-copilot",
+    "12-02-plugin-refactor-acp-dispatch",
+    "12-02-plugin-refactor-closeout"
+  ],
   "parent": null,
   "relatedFiles": [],
   "notes": "",

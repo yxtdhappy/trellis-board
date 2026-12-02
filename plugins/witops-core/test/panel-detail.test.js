@@ -103,7 +103,7 @@ function loadPanel(bridge, dom) {
   const sandbox = { document: dom.document, console, setTimeout }
   sandbox.window = sandbox
   vm.createContext(sandbox)
-  for (const file of ['sanitize-html.js', 'detail.js']) {
+  for (const file of ['sanitize-html.js', 'views/detail.js']) {
     const source = fs.readFileSync(new URL(`../panel/${file}`, import.meta.url), 'utf8')
     vm.runInContext(source, sandbox)
   }

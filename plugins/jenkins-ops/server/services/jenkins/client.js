@@ -12,15 +12,15 @@ import https from 'node:https'
 
 export const CLIENT_VERSION = '1.0.0'
 
-const DEFAULT_TIMEOUT_MS = 20_000
-const MAX_BODY_BYTES = 8 * 1024 * 1024
-const MAX_JOBS = 500
-const MAX_FOLDER_DEPTH = 4
-const CRUMB_TTL_MS = 30 * 60 * 1000
-const QUEUE_POLL_INTERVAL_MS = 1_000
+export const DEFAULT_TIMEOUT_MS = 20_000
+export const MAX_BODY_BYTES = 8 * 1024 * 1024
+export const MAX_JOBS = 500
+export const MAX_FOLDER_DEPTH = 4
+export const CRUMB_TTL_MS = 30 * 60 * 1000
+export const QUEUE_POLL_INTERVAL_MS = 1_000
 
-const JOB_TREE = 'jobs[name,fullName,color,url,description,_class]'
-const JOB_DETAIL_TREE = [
+export const JOB_TREE = 'jobs[name,fullName,color,url,description,_class]'
+export const JOB_DETAIL_TREE = [
   'name',
   'fullName',
   'url',
@@ -34,7 +34,7 @@ const JOB_DETAIL_TREE = [
   'lastSuccessfulBuild[number,result,timestamp]',
   'lastFailedBuild[number,result,timestamp]',
 ].join(',')
-const BUILD_TREE = [
+export const BUILD_TREE = [
   'number',
   'result',
   'building',
@@ -65,17 +65,17 @@ export class JenkinsError extends Error {
   }
 }
 
-function text(value) {
+export function text(value) {
   if (value === null || value === undefined) return ''
   return String(value).trim()
 }
 
-function positiveInt(value, fallback) {
+export function positiveInt(value, fallback) {
   const number = Number(value)
   return Number.isInteger(number) && number > 0 ? number : fallback
 }
 
-function delay(ms) {
+export function delay(ms) {
   return new Promise((resolve) => {
     const timer = setTimeout(resolve, ms)
     timer.unref?.()
@@ -112,7 +112,7 @@ export function jobPath(name) {
   return segments.map((segment) => `/job/${encodeURIComponent(segment)}`).join('')
 }
 
-function buildTarget(name, number) {
+export function buildTarget(name, number) {
   const suffix =
     number === undefined || number === null || text(number) === ''
       ? 'lastBuild'
@@ -134,7 +134,7 @@ export function statusOf(color) {
   return 'unknown'
 }
 
-function globMatcher(pattern) {
+export function globMatcher(pattern) {
   const source = text(pattern)
     .replace(/[.+^${}()|[\]\\]/g, '\\$&')
     .replace(/\*/g, '.*')
@@ -155,7 +155,7 @@ export function matchesFilter(job, patterns) {
   })
 }
 
-function parameterDefinitions(property) {
+export function parameterDefinitions(property) {
   const definitions = []
   for (const entry of Array.isArray(property) ? property : []) {
     for (const definition of entry?.parameterDefinitions ?? []) {
@@ -187,7 +187,7 @@ function parameterDefinitions(property) {
   return definitions
 }
 
-function normalizeJob(data) {
+export function normalizeJob(data) {
   return {
     name: text(data?.fullName) || text(data?.name),
     shortName: text(data?.name),
@@ -205,7 +205,7 @@ function normalizeJob(data) {
   }
 }
 
-function normalizeBuild(data) {
+export function normalizeBuild(data) {
   if (!data || data.number === undefined) return null
   return {
     number: data.number,
@@ -219,16 +219,16 @@ function normalizeBuild(data) {
   }
 }
 
-function queueIdFromLocation(location) {
+export function queueIdFromLocation(location) {
   const match = /\/queue\/item\/(\d+)/.exec(text(location))
   return match ? Number(match[1]) : null
 }
 
-function isSuccess(status) {
+export function isSuccess(status) {
   return status >= 200 && status < 400
 }
 
-function toError(result, method, requestPath) {
+export function toError(result, method, requestPath) {
   const location = text(result.headers?.location)
   if (result.status >= 300 && result.status < 400) {
     if (/login|securityRealm|j_security_check/i.test(location)) {
@@ -273,7 +273,7 @@ function toError(result, method, requestPath) {
   })
 }
 
-function normalizeError(error) {
+export function normalizeError(error) {
   if (error instanceof JenkinsError) return error
   const code = text(error?.code)
   const detail = text(error?.message) || String(error)
@@ -303,13 +303,13 @@ function normalizeError(error) {
   return new JenkinsError(detail, { code: 1002, detail })
 }
 
-function retryable(error, method) {
+export function retryable(error, method) {
   if (method !== 'GET') return false
   if (error.status) return error.status >= 500
   return true
 }
 
-export function createJenkinsClient(options = {}) {
+export function createTransport(options = {}) {
   const baseUrl = normalizeBaseUrl(options.baseUrl)
   if (!baseUrl) throw new JenkinsError('缺少 Jenkins 地址 baseUrl', { code: 1002 })
   const username = text(options.username)
@@ -603,63 +603,6 @@ export function createJenkinsClient(options = {}) {
     }
   }
 
-  async function listJobs({ folder = '', recursive = true, filter = [], views = [] } = {}) {
-    const viewNames = (Array.isArray(views) ? views : []).map(text).filter(Boolean)
-    const jobs = []
-    const seen = new Set()
-    const pending = viewNames.length
-      ? viewNames.map((view) => ({
-          requestPath: `/view/${encodeURIComponent(view)}/api/json`,
-          view,
-          depth: 0,
-        }))
-      : [{ folder: text(folder), depth: 0, view: null }]
-
-    while (pending.length && jobs.length < MAX_JOBS) {
-      const current = pending.shift()
-      const requestPath =
-        current.requestPath ?? `${current.folder ? jobPath(current.folder) : ''}/api/json`
-      const response = await request('GET', requestPath, { query: { tree: JOB_TREE } })
-      const data = response.json()
-      for (const entry of data?.jobs ?? []) {
-        const name = text(entry?.fullName) || text(entry?.name)
-        if (!name || seen.has(name)) continue
-        seen.add(name)
-        const isFolder = /folder/i.test(text(entry?._class))
-        const job = {
-          name,
-          shortName: text(entry?.name),
-          url: text(entry?.url) || null,
-          color: text(entry?.color) || 'grey',
-          status: statusOf(entry?.color),
-          description: text(entry?.description),
-          folder: current.folder ?? '',
-          view: current.view ?? null,
-          isFolder,
-        }
-        if (isFolder) {
-          if (recursive && current.depth < MAX_FOLDER_DEPTH) {
-            pending.push({ folder: name, depth: current.depth + 1, view: current.view ?? null })
-          }
-          continue
-        }
-        jobs.push(job)
-      }
-    }
-
-    return {
-      jobs: jobs.filter((job) => matchesFilter(job, filter)).slice(0, MAX_JOBS),
-      total: jobs.length,
-      ...(viewNames.length ? { views: viewNames } : {}),
-    }
-  }
-
-  async function getJob(name) {
-    const response = await request('GET', `${jobPath(name)}/api/json`, {
-      query: { tree: JOB_DETAIL_TREE },
-    })
-    return normalizeJob(response.json())
-  }
 
   async function waitForBuild(queueId, { timeoutMs: budget = 60_000 } = {}) {
     const deadline = Date.now() + budget
@@ -678,160 +621,6 @@ export function createJenkinsClient(options = {}) {
     return null
   }
 
-  // 动态参数候选值：List Git Branches 等插件通过 descriptorByName 暴露 fillValueItems
-  async function listParameterValues(name, parameterName, className) {
-    const job = text(name)
-    const param = text(parameterName)
-    const cls = text(className)
-    if (!job || !param || !cls) {
-      throw new JenkinsError('需要 job、参数名与参数类名才能取候选值', { code: 1002 })
-    }
-    const result = await request(
-      'GET',
-      `${jobPath(job)}/descriptorByName/${encodeURIComponent(cls)}/fillValueItems`,
-      { query: { param }, retry: 0 },
-    )
-    const data = result.json() ?? {}
-    const values = (Array.isArray(data.values) ? data.values : [])
-      .map((item) => (typeof item === 'string' ? item : text(item?.value ?? item?.name)))
-      .filter(Boolean)
-    return { job, parameter: param, values }
-  }
-
-  async function triggerBuild(name, { parameters, wait = false, waitTimeoutMs } = {}) {
-    const entries = Object.entries(parameters ?? {}).filter(
-      ([key, value]) => text(key) && value !== undefined && value !== null,
-    )
-    const hasParameters = entries.length > 0
-    const body = hasParameters
-      ? new URLSearchParams(
-          entries.map(([key, value]) => [
-            key,
-            Array.isArray(value) ? value.join(',') : String(value),
-          ]),
-        ).toString()
-      : null
-    const target = `${jobPath(name)}/${hasParameters ? 'buildWithParameters' : 'build'}`
-    const response = await post(target, {
-      ...(body ? { body, headers: { 'content-type': 'application/x-www-form-urlencoded' } } : {}),
-    })
-    const location = text(response.headers.location)
-    const queueId = queueIdFromLocation(location)
-    const result = {
-      job: name,
-      triggered: true,
-      parameterized: hasParameters,
-      parameters: hasParameters ? Object.fromEntries(entries) : {},
-      queueUrl: location || null,
-      queueId,
-      buildNumber: null,
-    }
-    if (wait && queueId) {
-      result.buildNumber = await waitForBuild(queueId, { timeoutMs: waitTimeoutMs })
-    }
-    return result
-  }
-
-  async function getBuild(name, number) {
-    const response = await request('GET', `${buildTarget(name, number)}/api/json`, {
-      query: { tree: BUILD_TREE },
-    })
-    return { job: name, ...normalizeBuild(response.json()) }
-  }
-
-  async function getBuildLog(name, number, { tail } = {}) {
-    const response = await request('GET', `${buildTarget(name, number)}/consoleText`)
-    const lines = response.text.split('\n')
-    const limit = positiveInt(tail, 0)
-    const truncated = limit > 0 && lines.length > limit
-    return {
-      job: name,
-      number: number ?? null,
-      totalLines: lines.length,
-      truncated,
-      text: truncated ? lines.slice(-limit).join('\n') : response.text,
-    }
-  }
-
-  async function stopBuild(name, number) {
-    await post(`${buildTarget(name, number)}/stop`)
-    return { job: name, number: number ?? null, stopped: true }
-  }
-
-  async function listQueue() {
-    const data = (
-      await request('GET', '/queue/api/json', {
-        query: {
-          tree: 'items[id,task[name,url],why,inQueueSince,stuck,blocked,buildableStartMilliseconds,cancelable,params]',
-        },
-      })
-    ).json()
-    return {
-      items: (data?.items ?? []).map((item) => ({
-        id: item.id,
-        job: text(item?.task?.name),
-        url: text(item?.task?.url) || null,
-        why: text(item?.why) || null,
-        inQueueSince: Number.isFinite(item?.inQueueSince) ? item.inQueueSince : null,
-        stuck: item?.stuck === true,
-        blocked: item?.blocked === true,
-        buildable: item?.buildable === true,
-        cancelable: item?.cancelable !== false,
-        params: text(item?.params) || null,
-      })),
-    }
-  }
-
-  async function cancelQueue(id) {
-    const queueId = text(id)
-    if (!queueId) throw new JenkinsError('缺少队列 id', { code: 1002 })
-    await post('/queue/cancelItem', { query: { id: queueId } })
-    return { id: queueId, cancelled: true }
-  }
-
-  async function listArtifacts(name, number) {
-    const data = (
-      await request('GET', `${buildTarget(name, number)}/api/json`, {
-        query: { tree: 'number,artifacts[fileName,relativePath,displayPath],url' },
-      })
-    ).json()
-    const buildNumber = data?.number ?? number ?? null
-    return {
-      job: name,
-      number: buildNumber,
-      artifacts: (data?.artifacts ?? []).map((artifact) => ({
-        fileName: text(artifact?.fileName),
-        relativePath: text(artifact?.relativePath),
-        displayPath: text(artifact?.displayPath) || text(artifact?.relativePath),
-        size: Number.isFinite(artifact?.size) ? artifact.size : null,
-        downloadPath: `${jobPath(name)}/${encodeURIComponent(buildNumber)}/artifact/${text(
-          artifact?.relativePath,
-        )
-          .split('/')
-          .map((segment) => encodeURIComponent(segment))
-          .join('/')}`,
-      })),
-    }
-  }
-
-  async function fetchArtifact(name, number, artifactPath) {
-    const relative = text(artifactPath)
-    if (!relative) throw new JenkinsError('缺少产物路径', { code: 1002 })
-    const encoded = relative
-      .split('/')
-      .map((segment) => encodeURIComponent(segment))
-      .join('/')
-    const target = `${buildTarget(name, number)}/artifact/${encoded}`
-    const response = await request('GET', target, { retry: 0 })
-    return {
-      job: name,
-      number: number ?? null,
-      path: relative,
-      contentType: response.contentType || 'application/octet-stream',
-      size: Buffer.byteLength(response.text, 'utf8'),
-      base64: Buffer.from(response.text, 'binary').toString('base64'),
-    }
-  }
 
   async function testConnection() {
     const response = await request('GET', '/api/json', {
@@ -848,23 +637,16 @@ export function createJenkinsClient(options = {}) {
     }
   }
 
+
   return {
     baseUrl,
     username,
     hasPassword: Boolean(password),
     authMode: password ? 'password' : 'none',
     login: performLogin,
-    listJobs,
-    getJob,
-    listParameterValues,
-    triggerBuild,
-    getBuild,
-    getBuildLog,
-    stopBuild,
-    listQueue,
-    cancelQueue,
-    listArtifacts,
-    fetchArtifact,
+    request,
+    post,
+    waitForBuild,
     testConnection,
     snapshot: () => ({
       baseUrl,

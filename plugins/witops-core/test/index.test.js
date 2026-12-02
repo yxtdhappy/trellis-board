@@ -13,10 +13,10 @@ import {
   SAMPLE_PRODUCT_REQUIREMENT,
   SAMPLE_PROJECT_REQUIREMENT,
 } from './fixtures/witops-fixture.js'
-import { htmlToMarkdown, safeHtmlToMarkdown, validateMarkdown } from '../html-to-markdown.js'
-import { buildTaskDraft, resolveAssignee, workTypeFromCategory } from '../mapper.js'
-import { describeTaskError, failureResult } from '../dispatch.js'
-import { createWitopsClient, resolvePaths } from '../witops-client.js'
+import { htmlToMarkdown, safeHtmlToMarkdown, validateMarkdown } from '../server/services/html-to-markdown.js'
+import { buildTaskDraft, resolveAssignee, workTypeFromCategory } from '../server/services/mapper.js'
+import { describeTaskError, failureResult } from '../server/services/dispatch.js'
+import { createWitopsClient, resolvePaths } from '../server/services/witops-client.js'
 
 const PLUGIN_ID = 'witops-core'
 const PLUGIN_MODULE = fileURLToPath(new URL('../index.js', import.meta.url))

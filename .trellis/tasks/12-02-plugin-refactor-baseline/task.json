@@ -1,0 +1,31 @@
+{
+  "id": "plugin-refactor-baseline",
+  "uid": "01a234b8-2162-7c48-abb8-791cdc3c516f",
+  "name": "plugin-refactor-baseline",
+  "title": "插件重构基线：测试与指标",
+  "description": "建立插件重构前的行为基线：运行并记录插件测试、oxlint、静态扫描指标、路由/capability 清单，并为每个面板补资源 200 冒烟测试。不改变业务行为。",
+  "status": "completed",
+  "dev_type": null,
+  "task_type": "simple",
+  "work_type": "fullstack",
+  "scope": "plugins",
+  "package": "server",
+  "priority": "P1",
+  "creator": "kanyifei",
+  "assignee": "kanyifei",
+  "createdAt": "2026-12-02",
+  "completedAt": "2026-12-02",
+  "branch": "main",
+  "base_branch": "team-board",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": "12-02-plugin-architecture-refactor",
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "label_source": "user-explicit"
+  }
+}

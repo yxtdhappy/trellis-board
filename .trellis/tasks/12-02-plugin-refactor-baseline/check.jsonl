@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/backend/plugin-testing.md", "reason": "检查基线测试是否通过真实入口并覆盖资源路由"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "检查测试命令与结果记录"}
+{"file": "plugins/README.md", "reason": "检查 panelAssets 与目录约定"}
+{"file": ".trellis/tasks/12-02-plugin-architecture-refactor/research/plugin-debt-scan.md", "reason": "检查基线指标是否完整记录"}
