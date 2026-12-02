@@ -245,6 +245,36 @@ test('列表投影保留轻量证据摘要并移除产物正文', () => {
   }
 })
 
+test('任务根目录 Markdown 全部进入详情产物并排除子目录', () => {
+  const root = makeRepo()
+  try {
+    const liveDir = path.join(root, '.trellis', 'tasks', '10-20-live')
+    fs.writeFileSync(path.join(liveDir, 'notes.md'), '# Notes\n\n补充说明。\n')
+    const result = scanRepository(
+      { id: 'demo', name: 'Demo', path: root },
+      { includeContent: true },
+    )
+    const live = result.tasks.find((task) => !task.archived)
+    const names = live.artifacts.markdownFiles.map((file) => path.basename(file.path))
+    assert.deepEqual(names, [
+      'design.md',
+      'e2e-report.md',
+      'implement.md',
+      'notes.md',
+      'prd.md',
+      'task.md',
+    ])
+    assert.equal(
+      live.artifacts.markdownFiles.find((file) => file.path.endsWith('notes.md')).content,
+      '# Notes\n\n补充说明。\n',
+    )
+    assert.equal(names.includes('facts.md'), false)
+  } finally {
+    clearScanCaches()
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
 test('未变化任务复用解析结果，只重算发生变化的单个任务', () => {
   const root = makeRepo()
   const project = { id: 'cache-demo', name: 'Cache Demo', path: root }
@@ -267,6 +297,46 @@ test('未变化任务复用解析结果，只重算发生变化的单个任务',
     assert.equal(changed.stats.tasksParsed, 1)
     assert.equal(changed.stats.tasksReused, 2)
     assert.equal(changed.tasks.find((task) => !task.archived).summary.hasDesign, true)
+  } finally {
+    clearScanCaches()
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('根目录 Markdown 新增、修改和删除都会使任务缓存失效', () => {
+  const root = makeRepo()
+  const project = { id: 'markdown-cache-demo', name: 'Markdown Cache Demo', path: root }
+  const notesPath = path.join(root, '.trellis', 'tasks', '10-20-live', 'notes.md')
+  try {
+    clearScanCaches()
+    scanRepository(project, { includeContent: true })
+
+    fs.writeFileSync(notesPath, '# Notes v1\n')
+    let result = scanRepository(project, { includeContent: true })
+    let live = result.tasks.find((task) => !task.archived)
+    assert.equal(result.stats.tasksParsed, 1)
+    assert.equal(
+      live.artifacts.markdownFiles.find((file) => file.path.endsWith('notes.md')).content,
+      '# Notes v1\n',
+    )
+
+    fs.writeFileSync(notesPath, '# Notes v2\n')
+    result = scanRepository(project, { includeContent: true })
+    live = result.tasks.find((task) => !task.archived)
+    assert.equal(result.stats.tasksParsed, 1)
+    assert.equal(
+      live.artifacts.markdownFiles.find((file) => file.path.endsWith('notes.md')).content,
+      '# Notes v2\n',
+    )
+
+    fs.rmSync(notesPath)
+    result = scanRepository(project, { includeContent: true })
+    live = result.tasks.find((task) => !task.archived)
+    assert.equal(result.stats.tasksParsed, 1)
+    assert.equal(
+      live.artifacts.markdownFiles.some((file) => file.path.endsWith('notes.md')),
+      false,
+    )
   } finally {
     clearScanCaches()
     fs.rmSync(root, { recursive: true, force: true })
@@ -445,6 +515,44 @@ test('独立 E2E 报告可作为真实验证的完成证据', () => {
     assert.equal(live.artifacts.e2eReport.content.includes('真实浏览器 E2E 已完成'), true)
     assert.equal(live.artifacts.source.content.includes('平台原文'), true)
   } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('api-e2e-report.md 可作为 E2E 回退证据且与标准报告并存', () => {
+  const root = makeRepo()
+  try {
+    const liveDir = path.join(root, '.trellis', 'tasks', '10-20-live')
+    fs.rmSync(path.join(liveDir, 'e2e-report.md'))
+    fs.writeFileSync(
+      path.join(liveDir, 'api-e2e-report.md'),
+      '# API E2E\n\n真实 API E2E 已完成，接口验证全部通过。\n',
+    )
+    let result = scanRepository({ id: 'demo', name: 'Demo', path: root }, { includeContent: true })
+    let live = result.tasks.find((task) => !task.archived)
+    let e2e = live.stages.find((stage) => stage.id === 'e2e')
+    assert.equal(e2e.complete, true)
+    assert.equal(e2e.source, 'e2e-report')
+    assert.equal(live.summary.hasE2eReport, true)
+    assert.equal(path.basename(live.artifacts.e2eReport.path), 'api-e2e-report.md')
+    assert.match(live.artifacts.e2eReport.content, /真实 API E2E 已完成/)
+    assert.equal(
+      live.artifacts.markdownFiles.some((file) => file.path.endsWith('api-e2e-report.md')),
+      true,
+    )
+
+    fs.writeFileSync(
+      path.join(liveDir, 'e2e-report.md'),
+      '# E2E\n\n真实浏览器 E2E 已完成，验证通过。\n',
+    )
+    result = scanRepository({ id: 'demo', name: 'Demo', path: root }, { includeContent: true })
+    live = result.tasks.find((task) => !task.archived)
+    assert.equal(path.basename(live.artifacts.e2eReport.path), 'e2e-report.md')
+    const names = live.artifacts.markdownFiles.map((file) => path.basename(file.path))
+    assert.equal(names.includes('e2e-report.md'), true)
+    assert.equal(names.includes('api-e2e-report.md'), true)
+  } finally {
+    clearScanCaches()
     fs.rmSync(root, { recursive: true, force: true })
   }
 })

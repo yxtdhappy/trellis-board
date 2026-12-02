@@ -18,6 +18,9 @@
   `{ member }`，`GET /api/projects/:projectId/members` 返回 `{ members }`。`api/admin/members.ts`
   的 `saveMember()` 必须在 PUT 成功后复用 `fetchMembers()`，hook 只把 GET 返回的权威集合写入
   `members`；禁止把 PUT 响应当作成员数组解析，否则保存成功但页面会清空成员列表。
+- 任务详情产物由 `readArtifacts()` 合并：先按固定 `ARTIFACTS` 顺序输出语义卡片，再把
+  `artifacts.markdownFiles` 中未被认领的根目录 Markdown 追加为通用卡片。路径统一 `/` 后去重，
+  固定卡片始终优先；不得恢复“只遍历硬编码 key”的实现。
 
 ## 事件、刷新与操作进度
 

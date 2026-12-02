@@ -1,0 +1,2 @@
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "约束扫描 Worker、任务详情 API 与前端产物展示的跨层契约和列表载荷边界"}
+{"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "约束根目录 Markdown 扫描和前端固定产物合并的复用边界"}

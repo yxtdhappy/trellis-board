@@ -29,6 +29,10 @@
 
 - `task.json`、`prd.md`、`design.md`、`implement.md`。
 - `implementation-report.md`、`check-report.md`、`e2e-report.md`。
+- 任务根目录中任意直接存在的其他 `.md` 文件；详情统一通过
+  `artifacts.markdownFiles` 返回，不能只展示预定义文件名。
+- 后端任务的 `api-e2e-report.md` 是 `e2e-report.md` 的 E2E 兼容来源；定义名优先，
+  但两者都必须保留在根目录 Markdown 集合中。
 - `research/` 目录。
 - `implement.jsonl`、`check.jsonl` 条数。
 - 开发者 workspace 的 `index.md` 和 `journal-*.md`。
@@ -62,6 +66,78 @@ E2E 只接受明确的执行完成证据。`implement.md` 中的计划、条件�
 团队任务索引列表保留 `archivedAt`。归档查询按真实归档时间倒序并生成稳定游标；活动任务仍按最后活动时间倒序。归档响应额外返回当前筛选范围内出现过的负责人集合，供完整负责人筛选使用。
 
 详情合并使用 `mergeTaskDetail()`：先合并磁盘详情与缓存列表/分组字段，再应用 SQLite 当前人工阶段。SQLite 人工阶段必须是最终值，缓存中的 `stages`、`manualStage` 和 `derivedStage` 不得反向覆盖。
+
+### 任务根目录 Markdown 产物契约
+
+#### 1. Scope / Trigger
+
+- 修改任务根目录 Markdown 扫描、产物卡片、E2E 文件兼容或详情产物字段时适用。
+- 该契约同时约束 `loader.js`、Team 物化扫描、扫描缓存和 Web 任务详情，属于跨层接口变化。
+
+#### 2. Signatures
+
+- 详情：`artifacts.markdownFiles: Array<{ path: string, content: string, truncated: boolean }>`。
+- 固定产物：`artifacts.e2eReport` 优先指向精确的 `e2e-report.md`，不存在时才回退到
+  `api-e2e-report.md`。
+- 前端：`readArtifacts(task)` 先输出固定语义卡片，再追加未被认领的 `markdownFiles`。
+- 缓存：`taskBaseSignature()` 必须包含根目录全部 `.md` 名称与 `statSignature()`。
+
+#### 3. Contracts
+
+- 只扫描任务根目录的直接普通 `.md` 文件，不递归 `research/`、`evidence/` 等子目录。
+- `markdownFiles` 只在完整任务详情返回；`toTaskListItem()`、Worker 列表投影和
+  `/api/board` 不得携带产物正文。
+- 固定卡片顺序保持 PRD、Design、Implement、实施报告、检查报告、E2E 报告。
+- 固定卡片路径已认领的文件不得再生成通用卡片；路径比较前统一反斜杠为 `/`。
+- 通用卡片 label 使用去掉 `.md` 后缀的文件名，并按稳定顺序排列。
+- `api-e2e-report.md` 可完成 E2E 阶段推导的条件与 `e2e-report.md` 相同，仍要求明确完成证据。
+- 单个详情正文继续截断到 `40_000` 字符，截断不改变阶段推导。
+
+#### 4. Validation & Error Matrix
+
+| 条件 | 结果 |
+| --- | --- |
+| 根目录存在任意新增 `.md` | 详情出现一次通用卡片，缓存签名变化 |
+| `.md` 仅在子目录 | 不进入 `markdownFiles` |
+| 仅存在 `api-e2e-report.md` | 固定 E2E 卡片指向该文件，阶段可完成 |
+| 两个 E2E 文件同时存在 | `e2eReport` 指向 `e2e-report.md`；API 报告仍作为通用卡片显示 |
+| 固定文件与通用集合路径重合 | 只显示固定卡片一次 |
+| Markdown 正文读取失败 | 不阻塞任务详情；该文件正文为空 |
+| 任务目录在读取期间消失 | 沿用现有任务扫描失败关闭，不在本契约内吞掉目录级异常 |
+
+#### 5. Good/Base/Bad Cases
+
+- Good：根目录新增 `notes.md`，详情显示固定卡片后再显示 notes，路径无重复。
+- Base：旧服务端没有 `markdownFiles`，新前端仍只显示固定卡片。
+- Bad：前端继续只遍历硬编码 key，导致后端任务生成的 `api-e2e-report.md` 不可见。
+
+#### 6. Tests Required
+
+- `packages/server/test/loader.test.js`：根目录扫描、子目录排除、固定文件去重数据、
+  API E2E 回退、双 E2E 并存、新增/修改/删除缓存失效。
+- `packages/web/test/task-detail-artifacts.test.js`：固定卡片顺序、通用卡片追加、路径去重、
+  Windows/Unix 分隔符规范化。
+- 真实 Team 物化 + 浏览器：根目录报告可打开，`api-e2e-report.md` 正文和 E2E 阶段证据一致。
+
+#### 7. Wrong vs Correct
+
+Wrong：
+
+```js
+const e2eReportPath = path.join(taskDir, 'e2e-report.md')
+const artifacts = { e2eReport: normalize(e2eReportPath) }
+```
+
+Correct：
+
+```js
+const rootMarkdown = readRootMarkdown(taskDir)
+const e2eReport = rootMarkdown.get('e2e-report.md') || rootMarkdown.get('api-e2e-report.md')
+const artifacts = {
+  e2eReport,
+  markdownFiles: [...rootMarkdown.values()],
+}
+```
 
 ## 缓存
 

@@ -91,6 +91,11 @@ export function taskBaseSignature(project, taskDir) {
         : `${name}=missing`
     }),
   ]
+  const markdownFiles = [...rootEntries.entries()]
+    .filter(([name, entry]) => entry.isFile() && name.endsWith('.md'))
+    .sort(([left], [right]) => left.localeCompare(right, 'en'))
+    .map(([name]) => `${name}=${statSignature(path.join(taskDir, name))}`)
+  parts.push(`markdown=${markdownFiles.join(',')}`)
   const researchDir = path.join(taskDir, 'research')
   let researchFiles = []
   if (rootEntries.get('research')?.isDirectory()) {

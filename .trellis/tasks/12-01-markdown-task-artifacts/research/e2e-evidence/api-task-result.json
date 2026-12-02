@@ -1,0 +1,24 @@
+{
+  "status": 200,
+  "taskKey": "52932df1-e7ef-4b48-b0ee-f12a11050d04::.trellis/tasks/12-01-data-service-01-category",
+  "e2eReportPath": "C:\\Users\\yuhaojie\\AppData\\Local\\Temp\\trellis-task-space-Mo8baX\\.trellis\\tasks\\12-01-data-service-01-category\\api-e2e-report.md",
+  "e2eReportHasPass": true,
+  "markdownFiles": [
+    "api-e2e-report.md",
+    "check-report.md",
+    "design.md",
+    "implement.md",
+    "implementation-report.md",
+    "notes.md",
+    "prd.md"
+  ],
+  "e2eStage": {
+    "id": "e2e",
+    "label": "真实验证",
+    "index": 9,
+    "complete": true,
+    "evidence": "e2e-report.md 记录了明确通过的真实验证",
+    "source": "e2e-report",
+    "optional": true
+  }
+}
