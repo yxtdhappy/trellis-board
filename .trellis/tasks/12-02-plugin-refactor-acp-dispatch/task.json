@@ -1,0 +1,31 @@
+{
+  "id": "plugin-refactor-acp-dispatch",
+  "uid": "01a234da-f28b-798f-a135-e2f6b1d088da",
+  "name": "plugin-refactor-acp-dispatch",
+  "title": "插件重构：acp-dispatch",
+  "description": "合并 ACP 派发重复路径，拆分 runs/sessions 服务与面板，保持真实 ACP skip 条件不变。",
+  "status": "in_progress",
+  "dev_type": null,
+  "task_type": "complex",
+  "work_type": "fullstack",
+  "scope": null,
+  "package": "server",
+  "priority": "P1",
+  "creator": "kanyifei",
+  "assignee": "kanyifei",
+  "createdAt": "2026-12-02",
+  "completedAt": null,
+  "branch": "main",
+  "base_branch": "team-board",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": "12-02-plugin-architecture-refactor",
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "label_source": "user-explicit"
+  }
+}
