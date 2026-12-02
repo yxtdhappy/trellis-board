@@ -3,7 +3,7 @@
   "name": "extref-server-api",
   "title": "服务端外部引用 API：claim/find/list/release/unbind/repoint",
   "description": "新增 /api/external-refs 路由与权限（项目读/写）、审计事件、错误码 EXTERNAL_REF_CONFLICT，并与 task_uid 归属打通。",
-  "status": "planning",
+  "status": "in_progress",
   "dev_type": null,
   "task_type": "complex",
   "work_type": "backend",
