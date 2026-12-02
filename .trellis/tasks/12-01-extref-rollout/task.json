@@ -3,7 +3,7 @@
   "name": "extref-rollout",
   "title": "测试矩阵、文档与灰度回滚",
   "description": "服务端派生/并发/TTL/权限测试，插件双读 shadow 校验，spec 更新（plugin-runtime 能力表）、README、灰度开关与回滚演练。",
-  "status": "planning",
+  "status": "in_progress",
   "dev_type": null,
   "task_type": "complex",
   "work_type": "backend",
