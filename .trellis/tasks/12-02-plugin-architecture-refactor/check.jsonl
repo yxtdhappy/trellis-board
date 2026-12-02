@@ -1,0 +1,7 @@
+{"file": ".trellis/spec/backend/plugin-testing.md", "reason": "检查插件测试是否仍通过真实入口、覆盖关键行为并使用正确命令"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "插件测试命令、Node 测试框架与现有覆盖基线"}
+{"file": ".trellis/spec/guides/module-size-guide.md", "reason": "检查拆分是否保持导出面、行为与物理行数约束"}
+{"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "检查重复是否被正确删除或收敛到单一所有者"}
+{"file": "plugins/README.md", "reason": "检查目录、职责、命名与 panelAssets 是否符合标准"}
+{"file": ".trellis/tasks/12-02-plugin-architecture-refactor/research/plugin-inventory.md", "reason": "检查各插件是否按目标目录与边界完成迁移"}
+{"file": ".trellis/tasks/12-02-plugin-architecture-refactor/research/plugin-debt-scan.md", "reason": "检查重复与超大文件指标是否下降"}
