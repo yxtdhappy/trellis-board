@@ -17,7 +17,7 @@
   "branch": "main",
   "base_branch": "team-board",
   "worktree_path": null,
-  "commit": null,
+  "commit": "f711d6374cf47878ec18e9e4d3d422c13a6e8359",
   "pr_url": null,
   "subtasks": [],
   "children": [],
@@ -26,6 +26,24 @@
   "notes": "",
   "meta": {
     "label_source": "user-explicit",
-    "task_type_updated_at": "2026-12-02T09:27:22"
+    "task_type_updated_at": "2026-12-02T09:27:22",
+    "check_binding": {
+      "commit": "f711d6374cf47878ec18e9e4d3d422c13a6e8359",
+      "base": "d9f6bca1bb205cf1f9ac7f1c959a56bac3aa8745",
+      "scope": [
+        ".env.example",
+        "packages/server/config.js",
+        "packages/server/team/auth.js",
+        "packages/server/team/http/context.js",
+        "packages/server/team/http/routes/team.js",
+        "packages/server/test/team-session-ttl.test.js"
+      ],
+      "diff": "sha256:d86ac9bc8826524325082518494c2971ad07a9c014feb14c156394dd63465dc7",
+      "report_sha256": "8766837c90cc58f9fdca4ffadaebfb04b108f5bae33be44a12c67ed66c6709d9"
+    },
+    "commits": [
+      "f711d6374cf47878ec18e9e4d3d422c13a6e8359"
+    ],
+    "commit_set_at": "2026-12-02T09:41:12"
   }
 }
