@@ -6,6 +6,9 @@ import { normalizeUsername, validatePassword } from './team/credentials.js'
 export const DEFAULT_INITIAL_ADMIN_USERNAME = 'admin'
 export const DEFAULT_INITIAL_ADMIN_PASSWORD = '123456!@#$%^'
 export const DEFAULT_APP_NAME = 'Board'
+export const DEFAULT_SESSION_TTL_HOURS = 168
+export const DEFAULT_SESSION_TTL_MS = DEFAULT_SESSION_TTL_HOURS * 60 * 60 * 1000
+const MAX_SESSION_TTL_HOURS = 8760
 const MAX_APP_NAME_LENGTH = 80
 const RESERVED_BASE_SEGMENTS = new Set(['api', 'client-updates', 'plugin-ui', 'assets'])
 
@@ -218,6 +221,13 @@ export function parseTeamConfig(env = process.env) {
   const basePath = normalizeBasePath(env.TRELLIS_BOARD_BASE_PATH)
   const trustProxy = booleanSetting(env, 'TRELLIS_BOARD_TRUST_PROXY', true)
   const allowLocalGitRemotes = booleanSetting(env, 'TRELLIS_BOARD_ALLOW_LOCAL_GIT_REMOTES', false)
+  const sessionTtlHours = integerSetting(
+    env,
+    'TRELLIS_BOARD_SESSION_TTL_HOURS',
+    DEFAULT_SESSION_TTL_HOURS,
+    1,
+    MAX_SESSION_TTL_HOURS,
+  )
   const initialAdmin = initialAdminSetting(env)
 
   return {
@@ -226,7 +236,7 @@ export function parseTeamConfig(env = process.env) {
     port,
     appName,
     basePath,
-    sessionTtlMs: 12 * 60 * 60 * 1000,
+    sessionTtlMs: sessionTtlHours * 60 * 60 * 1000,
     agentStaleMs: 60_000,
     trustProxy,
     allowLocalGitRemotes,

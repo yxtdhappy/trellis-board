@@ -1,0 +1,31 @@
+{
+  "id": "server-session-sliding-ttl",
+  "name": "server-session-sliding-ttl",
+  "title": "延长服务端会话过期时间并支持滑动续期",
+  "description": "将服务端默认会话有效期从 12 小时延长至 7 天（支持环境变量配置），并在会话活跃校验时按节流间隔执行滑动续期，避免客户端跨天使用频繁掉线。",
+  "status": "in_progress",
+  "dev_type": null,
+  "task_type": "simple",
+  "work_type": "backend",
+  "scope": null,
+  "package": "server",
+  "priority": "P2",
+  "creator": "flyfly6",
+  "assignee": "flyfly6",
+  "createdAt": "2026-12-02",
+  "completedAt": null,
+  "branch": "main",
+  "base_branch": "team-board",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "label_source": "user-explicit",
+    "task_type_updated_at": "2026-12-02T09:27:22"
+  }
+}
