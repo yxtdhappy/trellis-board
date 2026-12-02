@@ -143,3 +143,26 @@
 ### Status
 
 [OK] **Completed**
+
+
+## Session 70: 允许 worktree 规划阶段空分支任务触发自动接入与展示
+<!-- trellis-session: v=2 fp=58d91d3263ea0f02 -->
+
+**Date**: 2026-12-02
+**Task**: 允许 worktree 规划阶段空分支任务触发自动接入与展示
+**Package**: server
+**Branch**: `main`
+
+### Summary
+
+修复 desktop agent worktree 候选匹配与活跃计数过滤 branch: null 任务的问题，补充单测并归档 12-02-worktree-planning-task-attach
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `f0dd558b` | fix(desktop): 允许 worktree 规划阶段空分支任务触发自动接入与展示 |
+
+### Status
+
+[OK] **Completed**
