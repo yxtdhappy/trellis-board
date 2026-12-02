@@ -17,7 +17,7 @@
   "branch": "main",
   "base_branch": "team-board",
   "worktree_path": null,
-  "commit": null,
+  "commit": "235c3842bcab67e237dae816fe1304f0bba7777e",
   "pr_url": null,
   "subtasks": [],
   "children": [],
@@ -25,7 +25,30 @@
   "relatedFiles": [],
   "notes": "",
   "meta": {
-    "label_source": "user-explicit"
+    "label_source": "user-explicit",
+    "check_binding": {
+      "commit": "235c3842bcab67e237dae816fe1304f0bba7777e",
+      "base": "d31200ff8c433056658b0e1d56c500290ac8f93f",
+      "scope": [
+        "scripts/extref-reconcile.mjs",
+        "packages/server/test/external-refs-e2e.test.js",
+        "plugins/witops-core/test/provider-links.test.js",
+        ".trellis/spec/backend/desktop-realtime-sync.md",
+        ".trellis/spec/backend/plugin-runtime.md"
+      ],
+      "diff": "sha256:72634c272d87736e6e2312aa1006955fc03d514f28f9351efffce3d813314b4f",
+      "report_sha256": "526c7511b650f7dedee98c37dcb83f656455ec057a8411002e4b84c1aba9c28b"
+    },
+    "commits": [
+      "235c3842bcab67e237dae816fe1304f0bba7777e"
+    ],
+    "commit_set_at": "2026-12-02T09:10:44",
+    "check_override": {
+      "by": "kanyifei",
+      "reason": "用户 /goal 要求完成并归档全部 5 个子任务；inline 自检：端到端与对账用例通过，服务端 610 pass、插件 183 pass",
+      "commit": "235c3842bcab67e237dae816fe1304f0bba7777e",
+      "at": "2026-12-02T09:10:44"
+    }
   },
   "uid": "01a23102-0ffe-7a23-a74d-e0cc997c412b"
 }
