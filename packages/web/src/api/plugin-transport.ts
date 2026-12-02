@@ -1,4 +1,5 @@
 import { invoke, isNativeTauri } from '@/desktop/tauri'
+import { pluginEventsPath, pluginHttpBase } from '@/lib/plugin-endpoint'
 import { resolveRuntimeRole } from '@/lib/role'
 import type {
   DesktopPanel,
@@ -29,7 +30,37 @@ function injectedRole(): string | undefined {
 
 export function pluginTransportAvailable(): boolean {
   if (isNativeTauri) return true
-  return resolveRuntimeRole({ injected: injectedRole() }) === 'client'
+  // 构建期变量同样算作用户意图：`vite build/dev` 时 role 由 VITE_TRELLIS_ROLE 注入，
+  // 浏览器客户端不会设置 window.__TRELLIS_ROLE__，漏掉 build 就会把客户端当服务端。
+  return (
+    resolveRuntimeRole({
+      injected: injectedRole(),
+      build: import.meta.env.VITE_TRELLIS_ROLE as string | undefined,
+    }) === 'client'
+  )
+}
+
+/**
+ * 面板里 `trellis:request` 代发的 HTTP 前缀。
+ * 客户端模式必须带 secret 前缀，否则 `/api/plugins` 会落到服务端并 401。
+ */
+export function pluginPanelBase(pluginId: string): string {
+  return pluginHttpBase({
+    pluginId,
+    clientMode: pluginTransportAvailable(),
+    secret: LOCAL_SECRET,
+    localBase: LOCAL_BASE,
+  })
+}
+
+/** 面板事件流地址；桌面模式由调用方使用自带的 eventsSrc。 */
+export function pluginPanelEvents(pluginId: string): string {
+  return pluginEventsPath({
+    pluginId,
+    clientMode: pluginTransportAvailable(),
+    secret: LOCAL_SECRET,
+    localBase: LOCAL_BASE,
+  })
 }
 
 async function httpJson<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -59,7 +90,8 @@ export async function listPlugins(): Promise<DesktopPluginsState> {
 }
 
 export async function setPluginEnabled(id: string, enabled: boolean): Promise<unknown> {
-  if (isNativeTauri && invoke) return invoke('desktop_plugin_set_enabled', { pluginId: id, enabled })
+  if (isNativeTauri && invoke)
+    return invoke('desktop_plugin_set_enabled', { pluginId: id, enabled })
   return httpJson(`/internal/plugins/${encodeURIComponent(id)}/enabled`, {
     method: 'POST',
     body: JSON.stringify({ enabled }),
@@ -133,5 +165,7 @@ export async function pluginAsset(
   path: string,
 ): Promise<{ status: number; contentType?: string; content: string }> {
   if (isNativeTauri && invoke) return invoke('desktop_plugin_asset', { pluginId: id, path })
-  return httpJson(`/internal/plugins/${encodeURIComponent(id)}/asset?path=${encodeURIComponent(path)}`)
+  return httpJson(
+    `/internal/plugins/${encodeURIComponent(id)}/asset?path=${encodeURIComponent(path)}`,
+  )
 }

@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import { toast } from 'sonner'
 import type { PluginPanel as PluginPanelInfo } from '@/api/panels'
 import { requestDesktopPlugin } from '@/api/desktop-plugins'
+import { pluginPanelBase, pluginPanelEvents } from '@/api/plugin-transport'
 import { useAppearance } from '@/app/theme'
 import { errorMessage, invoke, isNativeTauri } from '@/desktop/tauri'
 import { withBasePath } from '@/lib/base-path.js'
@@ -116,15 +117,13 @@ export function PluginPanel({
     if (!frame || !view) return undefined
 
     readyRef.current = false
-    const base = withBasePath(`/api/plugins/${encodeURIComponent(panel.pluginId)}`)
+    const base = withBasePath(pluginPanelBase(panel.pluginId))
     const post = (message: unknown) => view.postMessage(message, '*')
     let events: EventSource | null = null
 
     const subscribe = () => {
       if (events) return
-      const source = desktop
-        ? panel.eventsSrc
-        : withBasePath(`/api/events?topics=${encodeURIComponent(panel.pluginId)}`)
+      const source = desktop ? panel.eventsSrc : withBasePath(pluginPanelEvents(panel.pluginId))
       if (!source) return
       events = new EventSource(source)
       events.onmessage = (event) => {
