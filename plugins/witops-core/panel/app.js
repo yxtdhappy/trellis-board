@@ -313,13 +313,13 @@ function storyCell(item) {
   const linked = linkedTasks(item)[0] ?? null
   const code = item.storyCode || linked?.storyCode || ''
   const name = item.storyName || linked?.storyName || ''
+  const storyId = item.storyId || linked?.storyId || ''
   const node = cell('story', '')
-  if (!code && !url) {
+  if (!code && !name && !storyId) {
     node.textContent = '—'
     return node
   }
   const label = code || '需求'
-  const storyId = item.storyId || linked?.storyId || ''
   if (!storyId || !detailDialog) {
     // 拿不到需求 ID 时退化成纯文本，不再提供跳浏览器 WitOps 的链接。
     node.append(span('story-name is-plain', label))
