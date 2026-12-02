@@ -120,3 +120,26 @@
 ### Status
 
 [OK] **Completed**
+
+
+## Session 69: 延长服务端会话过期时间至 7 天并支持滑动续期
+<!-- trellis-session: v=2 fp=eb66de74da1e7a7d -->
+
+**Date**: 2026-12-02
+**Task**: 延长服务端会话过期时间至 7 天并支持滑动续期
+**Package**: server
+**Branch**: `main`
+
+### Summary
+
+将默认 sessionTtlMs 从 12 小时延长至 7 天并支持 TRELLIS_BOARD_SESSION_TTL_HOURS 环境变量配置；在 readSession 中增加按 5 分钟节流的滑动续期，并接入 HTTP readActor 与 SSE 鉴权；补齐单元测试与本地 API E2E 验证。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `f711d63` | feat(auth): 延长默认会话有效期至 7 天并支持滑动续期 |
+
+### Status
+
+[OK] **Completed**

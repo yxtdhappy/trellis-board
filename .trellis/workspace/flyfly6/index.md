@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-2.md`
-- **Total Sessions**: 68
-- **Last Active**: 2026-11-30
+- **Total Sessions**: 69
+- **Last Active**: 2026-12-02
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-2.md` | ~122 | Active |
+| `journal-2.md` | ~145 | Active |
 | `journal-1.md` | ~1990 | Archived |
 <!-- @@@/auto:active-documents -->
 
@@ -30,6 +30,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 69 | 2026-12-02 | 延长服务端会话过期时间至 7 天并支持滑动续期 | `f711d63` | `main` |
 | 68 | 2026-11-30 | 修复 pull 同步期间 ownership 校验失效竞态报错 | `132f0a1` | `feature/rusalka` |
 | 67 | 2026-11-30 | 修复 Windows 绿色便携版系统通知并统一客户端通知实现 | `400fb86b` | `main` |
 | 66 | 2026-11-30 | 服务端统一托管客户端更新源并移除构建期更新地址 | `8c24c76d` | `main` |
