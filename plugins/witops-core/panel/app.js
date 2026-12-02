@@ -438,6 +438,13 @@ function render() {
         const short = dir.replace(/^\d{2}-\d{2}-/, '')
         const badge = chip(`${short} · ${task.status || 'unknown'}`)
         badge.title = `${dir} · ${task.status || 'unknown'}`
+        const state = window.WitopsLinkBadge?.describe(task) ?? null
+        if (state?.label) {
+          badge.classList.add(state.className)
+          badge.title = `${dir} · ${state.hint}`
+          wrap.append(badge, chip(state.label))
+          continue
+        }
         wrap.append(badge)
       }
       trellis.append(wrap)
