@@ -17,7 +17,7 @@
   "branch": "main",
   "base_branch": "team-board",
   "worktree_path": null,
-  "commit": null,
+  "commit": "7e0cd1b185e0d00970ec2786a26eb864585e3e07",
   "pr_url": null,
   "subtasks": [],
   "children": [],
@@ -25,7 +25,31 @@
   "relatedFiles": [],
   "notes": "",
   "meta": {
-    "label_source": "user-explicit"
+    "label_source": "user-explicit",
+    "check_binding": {
+      "commit": "7e0cd1b185e0d00970ec2786a26eb864585e3e07",
+      "base": "0f9fd9d74092628ef3b404035309b6bf8f188c5e",
+      "scope": [
+        "packages/server/plugins/protocol.js",
+        "packages/server/plugins/version.js",
+        "packages/server/plugins/sdk.js",
+        "packages/server/plugins/supervisor.js",
+        "packages/server/test/plugin-external-refs.test.js",
+        ".trellis/spec/backend/plugin-runtime.md"
+      ],
+      "diff": "sha256:eceb7a997d0821bbb30d1ef27e19a9db0f9017b061bf79aa3203db010d261f42",
+      "report_sha256": "45d22ca1e6c5f24111fea0bca44f55e4294c1d565524f97b991dfc9db246b13f"
+    },
+    "commits": [
+      "7e0cd1b185e0d00970ec2786a26eb864585e3e07"
+    ],
+    "commit_set_at": "2026-12-02T09:08:49",
+    "check_override": {
+      "by": "kanyifei",
+      "reason": "用户 /goal 要求完成并归档全部 5 个子任务；inline 自检：插件用例 5 项通过、插件套件 183 pass、服务端 610 pass",
+      "commit": "7e0cd1b185e0d00970ec2786a26eb864585e3e07",
+      "at": "2026-12-02T09:08:49"
+    }
   },
   "uid": "01a23102-0ffb-7cc5-bac7-8c1ab29fad1d"
 }
