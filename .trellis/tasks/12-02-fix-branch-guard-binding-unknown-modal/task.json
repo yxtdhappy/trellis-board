@@ -1,0 +1,32 @@
+{
+  "id": "fix-branch-guard-binding-unknown-modal",
+  "uid": "01a2362c-ed38-7b72-9dcc-623b452c565a",
+  "name": "fix-branch-guard-binding-unknown-modal",
+  "title": "修复分支守卫暂停绑定时并发同步误报 BINDING_UNKNOWN 弹窗",
+  "description": "修复本地仓库处于 detached HEAD 或切换非绑定分支（例如 worktree rebase 期间）时，prepare_bindings 移出内存 binding 与 watcher/事件同步并发竞态导致误报 BINDING_UNKNOWN 模态弹窗的问题，并补充回归测试。",
+  "status": "planning",
+  "dev_type": null,
+  "task_type": null,
+  "work_type": "backend",
+  "scope": null,
+  "package": "server",
+  "priority": "P2",
+  "creator": "flyfly6",
+  "assignee": "flyfly6",
+  "createdAt": "2026-12-02",
+  "completedAt": null,
+  "branch": "main",
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "label_source": "user-explicit",
+    "task_type_pending": true
+  }
+}
