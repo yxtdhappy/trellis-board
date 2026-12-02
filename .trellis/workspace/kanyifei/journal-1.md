@@ -281,3 +281,44 @@ task_external_ref(v21) + /api/external-refs + ctx.external + witops provider；�
 ### Status
 
 [OK] **Completed**
+
+
+## Session 9: 插件架构重构：目录分层与验证收尾
+<!-- trellis-session: v=2 fp=863ce95086bef12d -->
+
+**Date**: 2026-12-02
+**Task**: 插件架构重构：目录分层与验证收尾
+**Package**: server
+**Branch**: `main`
+
+### Summary
+
+按标准目录拆分 6 个内置插件，新增共享插件测试脚手架，完成插件测试、面板冒烟与 Trellis 归档。
+
+### Main Changes
+
+- 插件入口收敛为薄 index.js/app.js，业务与路由移入 server/，面板拆为 core/views/dialogs
+- 新增 packages/test-support/plugin-manifest.js，迁移 manifest/握手测试
+- 补充 panelAssets 200 冒烟、workbench 首批测试与 witops-core 路由/面板测试
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `1c702bf78` | refactor(plugins): 按标准目录拆分内置插件 |
+| `375d1c599` | docs(spec): 补充插件目录分层与测试约定 |
+| `cd7f15c44` | chore(task): archive 12-02-plugin-architecture-refactor |
+
+### Testing
+
+- [OK] yarn test --scope=plugins：196 tests / 195 pass / 1 skip
+- [OK] oxlint plugins：0 error / 127 warning
+- [OK] ego localhost:4403：6 个已加载插件面板正常，无白屏或可见报错
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 按需继续拆分 create-workitems、scenario、workbench 等超大聚合层
