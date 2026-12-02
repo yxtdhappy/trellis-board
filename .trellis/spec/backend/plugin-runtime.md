@@ -13,6 +13,36 @@
 - 宿主→插件默认超时：`initialize` 10s、`http/request` 30s、`event/dispatch` 10s、`plugin/status` 5s、`shutdown` 5s；可用配置 `timeoutOverrides` 覆盖。
 - 应用错误码 `1001`~`1008` 放在 `error.data.code`；标准 JSON-RPC 码保持负数。未知方法必须返回 `-32601`。
 
+### 1.1 目录分层与入口
+
+`plugins/<id>/` 按职责分层，入口保持薄；完整命名与目录约定见 `plugins/README.md`。
+
+```text
+plugins/<id>/
+  plugin.json
+  index.js                 # 只创建 runtime、注册路由/能力、转发事件
+  server/
+    config.js              # 默认值与配置归一化
+    http.js                # 可选的响应/错误封装
+    services/<domain>.js   # 业务逻辑与状态
+    routes/index.js        # HTTP 映射，不放业务逻辑
+    routes/panel.js        # 面板 HTML 与 panelAssets 白名单
+    capabilities.js        # 能力方法映射（复杂插件）
+  panel/
+    index.html, app.css, app.js
+    core/                  # state / bridge / dom / format 等无视图逻辑
+    views/                 # 每个页面/区域一个文件
+    dialogs/               # 每个弹窗一个文件
+  test/                    # 与 server/ 结构镜像，另有 panel-assets.test.js
+```
+
+- 路由文件只做参数校验与响应；跨路由复用的业务状态放 `server/services/`，不得在路由之间互相 import。
+- 面板仍是 classic script，不使用 ES module、构建步骤或第三方框架；脚本之间通过显式全局命名空间共享，加载顺序由 `panel/index.html` 固定。
+- 面板新增资源必须登记到 `server/routes/panel.js` 的 `panelAssets` 白名单；资源只从 `panel/` 目录读取，漏登记会得到 404。
+- 文件规模上限：`index.js`/`panel/app.js` ≤150 行，路由 ≤250 行，service ≤400 行，view ≤300 行；超过时继续按领域拆分，而不是把逻辑塞回入口。
+- 小型插件（<300 行、<5 条路由、<3 个 view）可以保持扁平；达到任一阈值再迁移到标准目录。
+- 移动文件后同步修正相对 import（从插件根模块引用时通常需要 `../../`）和 `test/` 路径；不要留下兼容 re-export 双入口。
+
 ## 2. 清单与版本
 
 `plugins/<id>/plugin.json` 是加载与握手的唯一依据：
@@ -183,6 +213,10 @@
 
 - 宿主侧测试用 `packages/test-support/plugin-runtime.js` 建临时 workspace + 真实 SQLite，不 mock store。
 - 插件协议用 `packages/test-support/fixtures/plugins/*` 的假插件；ACP 用 `plugins/acp-dispatch/test/fixtures/fake-agent.js`。
+- 插件清单/握手与面板资源测试统一使用 `packages/test-support/plugin-manifest.js`：
+  `readPluginManifest()` / `assertPluginManifest()` / `assertManifestCapability()` 校验清单，
+  `startPluginTestContext()` 启动真实插件并返回 `{harness,http,state,manifest,plugin,panels,getJson,getText,cleanup}`；
+  不要在单个插件里复制同一套 manifest/handshake 断言。
 - 跨插件 capability 的消费方用插件目录内的 `test/fixtures/<name>-caller/` 假插件（如
   `plugins/accounts-core/test/fixtures/accounts-caller/`、`plugins/jenkins-ops/test/fixtures/jenkins-caller/`）。
 - `packages/server/test/plugin-real-task.test.js` 跑真实 `.trellis/scripts/task.py`，验证宿主任务 façade 与脚本参数兼容。
@@ -278,8 +312,10 @@ rows.render(await bridge.get('/accounts').then((p) => p.accounts))
 - `sandbox` 不允许放宽到 `allow-same-origin`，也不要为了渲染富文本引入 `dangerouslySetInnerHTML` 或第三方
   sanitizer 依赖——白名单解析器是纯字符串处理，可直接用 `node:test` 覆盖（见
   `plugins/witops-core/test/sanitize-html.test.js`）。
-- 面板新增静态资源必须登记到插件的 `panelAssets` 白名单表（`plugins/witops-core/index.js`），
-  `asset()` 只读 `panel/` 目录内的固定文件名；漏登记会得到 404 而不是静默加载失败。
+- 面板新增静态资源必须登记到插件的 `panelAssets` 白名单表（例如
+  `plugins/witops-core/server/routes/panel.js`），`asset()` 只读 `panel/` 目录内的固定文件名；
+  漏登记会得到 404 而不是静默加载失败。面板冒烟测试应逐个请求 `/panel`、`app.js`、`app.css`
+  及 `panelAssets` 中的每个脚本，断言 200 且响应非空。
 
 ### 5.1 命名边界
 
