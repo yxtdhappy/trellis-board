@@ -56,6 +56,8 @@ import { createDesktopRoutes } from './http/routes/desktop.js'
 import { createProjectRoutes } from './http/routes/projects.js'
 import { createTeamRoutes } from './http/routes/team.js'
 import { createTaskRoutes } from './http/routes/tasks.js'
+import { createExternalRefRoutes } from './http/routes/links.js'
+import { createExternalRefResolveRoutes } from './http/routes/links-resolve.js'
 
 const DEFAULT_REFRESH_CONCURRENCY = 4
 const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
@@ -118,6 +120,8 @@ function createRequestHandler({
   const { handleProjects } = createProjectRoutes(ctx)
   const { handleTeam } = createTeamRoutes(ctx)
   const { handleTasks } = createTaskRoutes(ctx)
+  const { handleExternalRefs } = createExternalRefRoutes(ctx)
+  const { handleExternalRefResolve } = createExternalRefResolveRoutes(ctx)
 
   async function dispatch(request, response) {
     response.setHeader('x-request-id', crypto.randomUUID())
@@ -220,6 +224,8 @@ function createRequestHandler({
     if (await handleProjects(request, response, url)) return
     if (await handleTeam(request, response, url)) return
     if (await handleTasks(request, response, url)) return
+    if (await handleExternalRefs(request, response, url)) return
+    if (await handleExternalRefResolve(request, response, url)) return
     throw teamError(404, ERROR_CODES.NOT_FOUND, '接口不存在')
   }
 
