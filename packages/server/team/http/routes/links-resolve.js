@@ -10,6 +10,14 @@ import {
 export function createExternalRefResolveRoutes(ctx) {
   const { db, requireActor } = ctx
 
+  function writeAccess(actor, projectId) {
+    return authorizeProject(actor, projectId, CAPABILITIES.WRITE_TASK, { db })
+  }
+
+  function viewAccess(actor, projectId) {
+    return authorizeProject(actor, projectId, CAPABILITIES.VIEW, { db })
+  }
+
   async function handleExternalRefResolve(request, response, url) {
     const { pathname } = url
     if (!pathname.startsWith('/api/external-refs')) return false

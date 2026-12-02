@@ -26,6 +26,15 @@ export function createExternalRefRoutes(ctx) {
     if (!pathname.startsWith('/api/external-refs')) return false
     const actor = requireActor(request)
 
+    // 裁决类路由由 links-resolve.js 负责，这里直接放行，避免提前抛 404。
+    if (
+      pathname === '/api/external-refs/conflicts' ||
+      pathname === '/api/external-refs/resolve' ||
+      pathname === '/api/external-refs/sweep'
+    ) {
+      return false
+    }
+
     if (pathname === '/api/external-refs/find' && request.method === 'GET') {
       const namespace = String(url.searchParams.get('namespace') || '')
       const ref = String(url.searchParams.get('ref') || '')

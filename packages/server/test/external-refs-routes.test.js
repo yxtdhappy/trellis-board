@@ -311,3 +311,53 @@ test('外部关联：参数校验', async (t) => {
   const unknown = await request(runtime, '/api/external-refs/nope', { cookie: session })
   assert.equal(unknown.status, 404)
 })
+
+test('外部关联：冲突清单、裁决与 sweep 路由可达', async (t) => {
+  const { runtime, session, cleanup } = await setup()
+  t.after(cleanup)
+
+  const now = new Date().toISOString()
+  const insertConflict = (id, taskUid) =>
+    runtime.db
+      .prepare(`
+        INSERT INTO task_external_ref(
+          id, task_uid, project_id, task_space_id, namespace, ref, state,
+          payload_json, legacy, archived, created_at, updated_at
+        ) VALUES (?, ?, 'project-1', 'space-1', 'witops@prod', 'workitem:T77', 'conflict', '{}', 0, 0, ?, ?)
+      `)
+      .run(id, taskUid, now, now)
+  insertConflict('conflict-a', 'task-a')
+  insertConflict('conflict-b', 'task-b')
+  runtime.db
+    .prepare(`
+      INSERT INTO task_external_ref(
+        id, task_uid, project_id, task_space_id, namespace, ref, state,
+        payload_json, legacy, archived, created_at, updated_at, reservation_expires_at
+      ) VALUES ('stale-reserved', 'task-c', 'project-1', 'space-1', 'witops@prod', 'workitem:T78', 'reserved',
+        '{}', 0, 0, ?, ?, '2000-01-01T00:00:00.000Z')
+    `)
+    .run(now, now)
+
+  const conflicts = await request(runtime, '/api/external-refs/conflicts?projectId=project-1', {
+    cookie: session,
+  })
+  assert.equal(conflicts.status, 200)
+  assert.equal(conflicts.body.total, 2)
+
+  const resolved = await request(runtime, '/api/external-refs/resolve', {
+    method: 'POST',
+    cookie: session,
+    body: { id: 'conflict-a', action: 'keep' },
+  })
+  assert.equal(resolved.status, 200)
+  assert.equal(resolved.body.link.state, 'active')
+  assert.equal(resolved.body.revoked, 1)
+
+  const swept = await request(runtime, '/api/external-refs/sweep', {
+    method: 'POST',
+    cookie: session,
+    body: { projectId: 'project-1' },
+  })
+  assert.equal(swept.status, 200)
+  assert.equal(swept.body.expired, 1)
+})
