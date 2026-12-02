@@ -1,0 +1,52 @@
+{
+  "id": "extref-reservation",
+  "name": "extref-reservation",
+  "title": "预占、TTL 与冲突状态机",
+  "description": "reserve 唯一索引仲裁（409 带 holder）、TTL 自动释放、派生确认后 reserved→active、第二任务声明→conflict、repoint/revoke 审计。",
+  "status": "completed",
+  "dev_type": null,
+  "task_type": "complex",
+  "work_type": "backend",
+  "scope": null,
+  "package": "server",
+  "priority": "P1",
+  "creator": "kanyifei",
+  "assignee": "kanyifei",
+  "createdAt": "2026-12-01",
+  "completedAt": "2026-12-02",
+  "branch": "main",
+  "base_branch": "team-board",
+  "worktree_path": null,
+  "commit": "b85517cd4f1798a854921f9512990349c990bb78",
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": "12-01-external-ref-primitive",
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "label_source": "user-explicit",
+    "check_binding": {
+      "commit": "b85517cd4f1798a854921f9512990349c990bb78",
+      "base": "5ada3db8db33b49d8fef6b3026402d817bed1cd5",
+      "scope": [
+        "packages/server/team/external-refs/reservations.js",
+        "packages/server/team/http/routes/links-resolve.js",
+        "packages/server/test/external-refs-reservation.test.js"
+      ],
+      "diff": "sha256:db8e9ceded8d9c7b176382335b09f2e62d52a0be72cbd77f2746cf9297a02e7d",
+      "report_sha256": "818ea74ae7d426f693aeec3dd0a98d76f83b57d80f2b4075d00fde2ffa382f4c"
+    },
+    "commits": [
+      "b85517cd4f1798a854921f9512990349c990bb78"
+    ],
+    "commit_set_at": "2026-12-02T09:08:27",
+    "check_override": {
+      "by": "kanyifei",
+      "reason": "用户 /goal 要求完成并归档全部 5 个子任务；inline 自检：新增 4 个预占/裁决用例通过，服务端 610 pass",
+      "commit": "b85517cd4f1798a854921f9512990349c990bb78",
+      "at": "2026-12-02T09:08:27"
+    }
+  },
+  "uid": "01a23102-0ffc-7f7f-8737-a776fb985d6d"
+}

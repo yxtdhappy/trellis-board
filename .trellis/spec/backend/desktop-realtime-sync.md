@@ -143,6 +143,14 @@ handoff 来源清理状态、目标 materialization revision 和 manifest 摘要
 `taskVersion`、`leaseToken` 和 `observedBranchName`；未知本地任务的首次上传仍可由认证用户建立
 权威记录并返回一次性 lease。归档、改派、非负责人、版本落后和租约无效均失败关闭。
 
+### 外部关联派生（SQLite v21）
+
+- `task_external_ref` 只存不透明 `(namespace, ref)`；部分唯一索引保证「一条外部内容同时只有一个 live 持有者」和「一个任务在一个 namespace 下只有一条 live 关联」。
+- 派生输入是同步上来的 `task.json` 的 `meta.external`；**文件没有该字段时不动数据库**，显式空数组才清空。
+- 冲突不自动裁决：双方都标 `conflict`，由 `POST /api/external-refs/resolve`（`action: keep | repoint`）或插件 `ctx.external.resolve` 处理。
+- 预占（`state='reserved'`）带 TTL，过期行在下次 `claim` 或 `POST /api/external-refs/sweep` 时回收。
+- 对账：`node scripts/extref-reconcile.mjs --db <board.sqlite>` 只读输出状态分布、遗留（`legacy=1`）与冲突数。
+
 ### 服务与 SSE
 
 ```text
@@ -1167,3 +1175,21 @@ let revision = result.pointer("/control/task/contentRevision")
     .or(claimed_revision)
     .ok_or_else(|| protocol::err(code::HTTP_ERROR, "任务内容尚未提交"))?;
 ```
+
+## 外部引用派生（schema v21）
+
+- 表 `task_external_ref`（`packages/server/database-sql/v21.js`）是「任务 ↔ 外部内容」的服务端事实：
+  `namespace` / `ref` 都是不透明字符串，平台不解释 provider 语义。
+- 部分唯一索引约束两条：`(namespace, ref)` 与 `(task_uid, namespace)` 在
+  `reserved/active` 状态下唯一。因此**一个任务在一个 namespace 下只能有一条 live 关联**，
+  换 ref 必须先撤销旧行（`derive.js` 已按此顺序实现）。
+- 派生入口：`packages/server/team/external-refs/derive.js`
+  - `deriveTaskExternalRefs(db, { taskUid, projectId, taskSpaceId, taskKey, contentText, timestamp })`
+  - `revokeTaskExternalRefs(db, { taskUid, timestamp })`
+- 触发点：`packages/server/team/snapshot/apply.js` 的 `upsertFile` 之后，仅对路径以
+  `/task.json` 结尾的文件；文件被删除时撤销该任务全部 live 关联。
+- 文件里**没有** `meta.external` 字段时不动数据库（返回 `{changed:0,conflicts:0,revoked:0}`），
+  避免单文件上传覆盖全量状态；显式空数组表示有意清空。
+- 同一 `(namespace, ref)` 被两个任务声明时，双方行置 `conflict`，交给人工裁决
+  （`POST /api/external-refs/repoint` 在后续子任务实现）。
+- 测试：`packages/server/test/external-refs-derive.test.js`（幂等、撤销、冲突、legacy 兜底）。

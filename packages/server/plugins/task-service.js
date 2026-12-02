@@ -7,6 +7,21 @@ import { appError, invalidParams, ERROR_CODES } from './protocol.js'
 
 const MAX_TASKS_PER_LIST = 500
 const ACTIVE_STATUSES = new Set(['planning', 'in_progress', 'blocked'])
+// 插件可写入的 meta 键：平台命名空间（witops / external）与协作标记（agent）。
+const ALLOWED_META_KEYS = new Set(['external', 'agent'])
+
+/** `meta.external` 是「任务 ↔ 外部内容」关联的通用形状，键与取值均不透明。 */
+function assertExternalMeta(value) {
+  if (!Array.isArray(value)) throw invalidParams('meta.external 必须是数组')
+  for (const entry of value) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      throw invalidParams('meta.external 的每一项必须是对象')
+    }
+    const namespace = String(entry.namespace ?? '').trim()
+    const ref = String(entry.ref ?? '').trim()
+    if (!namespace || !ref) throw invalidParams('meta.external 需要 namespace 与 ref')
+  }
+}
 
 function datePrefix(now = new Date()) {
   const month = String(now.getMonth() + 1).padStart(2, '0')
@@ -248,6 +263,13 @@ export function createTaskService({
     const nextMeta = { ...previousMeta }
     for (const [key, value] of Object.entries(patch)) {
       if (key === 'witops') continue
+      if (!ALLOWED_META_KEYS.has(key)) {
+        throw appError(
+          ERROR_CODES.TASK_REJECTED,
+          `meta.${key} 不允许插件写入（允许：${[...ALLOWED_META_KEYS, 'witops'].join('、')}）`,
+        )
+      }
+      if (key === 'external') assertExternalMeta(value)
       nextMeta[key] = value
     }
     if (patch.witops !== undefined) {
@@ -392,6 +414,10 @@ export function createTaskService({
   }
 
   function list(params = {}) {
+    const scopeAll = params.scope === 'all'
+    if (!params.repositoryId && !scopeAll) {
+      throw invalidParams('task/list 缺少 repositoryId；跨仓库必须显式传 scope: "all"')
+    }
     const projects = params.repositoryId ? [findRepository(params.repositoryId)] : repositories
     const stageMap = boardStageMap()
     const results = []

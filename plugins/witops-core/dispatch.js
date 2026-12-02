@@ -76,7 +76,15 @@ export function failureResult(error, reason) {
   return { status: 'failed', reason, code }
 }
 
-export function createDispatch({ ctx, config, client, session, links, onChanged = () => {} }) {
+export function createDispatch({
+  ctx,
+  config,
+  client,
+  session,
+  links,
+  provider = null,
+  onChanged = () => {},
+}) {
   const dictionaryCache = new Map()
   const dictionaryTtl = Number(config.cacheTtlMs || 0)
   let categoryNames = new Map()
@@ -738,6 +746,42 @@ export function createDispatch({ ctx, config, client, session, links, onChanged 
     })
     const taskKey = created?.taskKey ?? created?.task?.taskKey ?? null
     const relativeDir = created?.relativeDir ?? (taskKey ? String(taskKey).split('::')[1] : null)
+
+    // 平台级关联：认领 (namespace, ref) 并把通用 meta.external 写回 task.json。
+    if (taskKey && provider && typeof provider.claim === 'function') {
+      const witops = meta.witops ?? {}
+      try {
+        const claimed = await provider.claim({
+          projectId: repositoryId,
+          taskUid: taskKey,
+          taskKey,
+          type: witops.type,
+          businessId: witops.businessId,
+          payload: {
+            code: witops.code ?? null,
+            title: draft.title,
+            url: witops.url ?? null,
+            storyId: witops.storyId ?? null,
+            storyCode: witops.storyCode ?? null,
+            dueDate: dueDate ?? null,
+          },
+        })
+        const link = claimed?.link
+        if (link) {
+          await ctx.tasks.updateMeta({
+            repositoryId,
+            taskKey,
+            meta: {
+              ...meta,
+              external: [{ namespace: link.namespace, ref: link.ref, payload: link.payload ?? {} }],
+            },
+          })
+        }
+      } catch (error) {
+        // 冲突或服务端不可用不能阻断本地建任务：关联状态由面板提示。
+        ctx.log.warn('外部关联认领失败', { taskKey, message: error?.message ?? String(error) })
+      }
+    }
     let appliedDueDate = text(dueDate) || draft.dueDate || null
     if (taskKey && appliedDueDate) {
       try {

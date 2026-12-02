@@ -6,6 +6,7 @@ import { ApiError, createWitopsClient } from './witops-client.js'
 import { createSession, resolveAuthMode } from './auth.js'
 import { createTeamSession } from './team-auth.js'
 import { createLinkIndex } from './links.js'
+import { createProvider } from './provider.js'
 import { createDispatch } from './dispatch.js'
 import { createAgentWorkitemApi } from './create-workitems.js'
 import { createAgentSkillSync } from './agent-skill-sync.js'
@@ -167,7 +168,8 @@ export default createPlugin({
     const session = teamMode
       ? createTeamSession({ ctx, client })
       : createSession({ ctx, config, client })
-    const links = createLinkIndex({ ctx, config })
+    const provider = createProvider({ ctx, config })
+    const links = createLinkIndex({ ctx, config, provider })
     const readCache = new Map()
     const groupStoryCaches = new Map()
     let dispatch = null
@@ -264,6 +266,7 @@ export default createPlugin({
       client,
       session,
       links,
+      provider,
       onChanged: () => clearReadCache(),
     })
 
@@ -1079,6 +1082,7 @@ export default createPlugin({
       'detail.js': 'text/javascript; charset=utf-8',
       'detail.css': 'text/css; charset=utf-8',
       'sanitize-html.js': 'text/javascript; charset=utf-8',
+      'link-badge.js': 'text/javascript; charset=utf-8',
     }
     if (teamMode) panelAssets['team.js'] = 'text/javascript; charset=utf-8'
     for (const [name, type] of Object.entries(panelAssets)) {

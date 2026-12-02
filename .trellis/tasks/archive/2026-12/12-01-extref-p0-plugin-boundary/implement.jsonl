@@ -1,0 +1,3 @@
+{"file": ".trellis/spec/backend/plugin-runtime.md", "reason": "插件能力边界与权限映射"}
+{"file": ".trellis/spec/backend/plugin-testing.md", "reason": "L1-L3 插件测试分层"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "服务端质量门槛"}

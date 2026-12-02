@@ -37,6 +37,18 @@ import {
 import { createLogRing, rotateLogFile } from './log-ring.js'
 import { PluginProcess } from './plugin-process.js'
 import { createAgentSkillService } from './agent-skill-service.js'
+import {
+  claimExternalRef,
+  findExternalRef,
+  listExternalRefs,
+  releaseExternalRef,
+  repointExternalRef,
+  unbindExternalRef,
+} from '../team/external-refs/service.js'
+import {
+  listExternalRefConflicts,
+  resolveExternalRefConflict,
+} from '../team/external-refs/reservations.js'
 
 export { loadPluginConfigFile }
 
@@ -1161,6 +1173,109 @@ export class PluginSupervisor {
     state.restartTimer.unref?.()
   }
 
+  externalNamespaces(state) {
+    return Array.isArray(state.manifest?.externalNamespaces)
+      ? state.manifest.externalNamespaces
+      : []
+  }
+
+  assertNamespace(state, namespace) {
+    const value = String(namespace ?? '').trim()
+    const allowed = this.externalNamespaces(state)
+    if (!value || !allowed.includes(value)) {
+      this.audit(state, 'permission_denied', {
+        method: 'external',
+        namespace: value || null,
+        reason: 'namespace_not_declared',
+      })
+      throw appError(
+        ERROR_CODES.PERMISSION_DENIED,
+        `插件未声明外部命名空间 ${value || '(空)'}，请在 plugin.json 的 externalNamespaces 中声明`,
+      )
+    }
+    return value
+  }
+
+  async handleExternalRef(state, method, params = {}) {
+    const db = this.db
+    if (!db) throw appError(ERROR_CODES.EXTERNAL_UNAVAILABLE, '当前模式不支持外部关联能力')
+    const actorUserId = this.requireActor(state, params)?.userId ?? null
+    try {
+      if (method === 'external/find') {
+        const namespace = this.assertNamespace(state, params.namespace)
+        return { link: findExternalRef(db, { namespace, ref: params.ref }) }
+      }
+      if (method === 'external/list') {
+        const namespace = params.namespace ? this.assertNamespace(state, params.namespace) : null
+        if (!namespace) return { items: [], total: 0, conflicts: 0 }
+        const items = listExternalRefs(db, {
+          projectId: params.projectId,
+          namespace,
+          taskUid: params.taskUid,
+          state: params.state,
+        })
+        const conflicts = listExternalRefConflicts(db, { projectId: params.projectId }).filter(
+          (item) => item.namespace === namespace,
+        ).length
+        return { items, total: items.length, conflicts }
+      }
+      if (method === 'external/claim') {
+        const namespace = this.assertNamespace(state, params.namespace)
+        return claimExternalRef(db, {
+          namespace,
+          ref: params.ref,
+          projectId: params.projectId,
+          taskSpaceId: params.taskSpaceId ?? '',
+          taskUid: params.taskUid,
+          taskKey: params.taskKey ?? null,
+          payload: params.payload ?? null,
+          ownerPluginId: state.id,
+          ttlSeconds: params.ttlSeconds ?? null,
+          actorUserId,
+          allowedNamespaces: this.externalNamespaces(state),
+        })
+      }
+      if (method === 'external/release') {
+        return releaseExternalRef(db, { reservationId: params.reservationId, actorUserId })
+      }
+      const row = db
+        .prepare('SELECT * FROM task_external_ref WHERE id = ?')
+        .get(String(params.id || ''))
+      if (!row) throw appError(ERROR_CODES.NOT_FOUND, '外部关联不存在')
+      this.assertNamespace(state, row.namespace)
+      if (method === 'external/unbind') {
+        return unbindExternalRef(db, { id: row.id, actorUserId })
+      }
+      if (method === 'external/resolve') {
+        return resolveExternalRefConflict(db, {
+          id: row.id,
+          action: params.action === 'repoint' ? 'repoint' : 'keep',
+          taskUid: params.taskUid ?? null,
+          taskKey: params.taskKey ?? null,
+          actorUserId,
+        })
+      }
+      return repointExternalRef(db, {
+        id: row.id,
+        taskUid: params.taskUid,
+        taskKey: params.taskKey ?? null,
+        projectId: params.projectId ?? null,
+        taskSpaceId: params.taskSpaceId ?? null,
+        actorUserId,
+      })
+    } catch (error) {
+      if (error?.name === 'TeamError') {
+        throw appError(
+          error.code === 'EXTERNAL_REF_CONFLICT'
+            ? ERROR_CODES.EXTERNAL_REF_CONFLICT
+            : ERROR_CODES.EXTERNAL_UNAVAILABLE,
+          error.message,
+        )
+      }
+      throw error
+    }
+  }
+
   async handlePluginRequest(state, message) {
     const method = message.method
     if (!Object.hasOwn(PERMISSION_BY_METHOD, method) && !ALWAYS_ALLOWED_METHODS.includes(method)) {
@@ -1175,8 +1290,16 @@ export class PluginSupervisor {
     switch (method) {
       case 'task/get':
         return this.tasks.get(params)
-      case 'task/list':
+      case 'task/list': {
+        if (params?.scope === 'all') {
+          if (!state.manifest.permissions.includes('tasks:read:all')) {
+            this.audit(state, 'permission_denied', { method, permission: 'tasks:read:all' })
+            throw appError(ERROR_CODES.PERMISSION_DENIED, '插件未声明权限 tasks:read:all')
+          }
+          this.audit(state, 'task_list_all', { scope: 'all' })
+        }
         return this.tasks.list(params)
+      }
       case 'task/create': {
         const task = await this.tasks.create(params)
         this.publish('task.created', {
@@ -1281,6 +1404,14 @@ export class PluginSupervisor {
         return this.emitPluginEvent(state, params)
       case 'event/publish':
         return this.emitPluginEvent(state, params)
+      case 'external/find':
+      case 'external/list':
+      case 'external/claim':
+      case 'external/release':
+      case 'external/unbind':
+      case 'external/repoint':
+      case 'external/resolve':
+        return this.handleExternalRef(state, method, params)
       case 'store/get': {
         const scope = this.storeScope(state, params)
         return { value: this.store.getState(state.id, scope.key(String(params.key ?? ''))) }

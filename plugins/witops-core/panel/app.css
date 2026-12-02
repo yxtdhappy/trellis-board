@@ -1122,3 +1122,14 @@ td.pick {
   clip: rect(0 0 0 0);
   white-space: nowrap;
 }
+
+/* 外部关联状态：冲突需要人工裁决，预占表示尚未落盘。 */
+.trellis-cell .chip.is-warn {
+  border-color: color-mix(in oklab, var(--tb-danger, #dc2626) 45%, transparent);
+  color: var(--tb-danger, #dc2626);
+}
+
+.trellis-cell .chip.is-pending {
+  border-style: dashed;
+  color: var(--tb-muted, #64748b);
+}

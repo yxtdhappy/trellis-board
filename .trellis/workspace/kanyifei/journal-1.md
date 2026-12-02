@@ -216,3 +216,68 @@ Added trellis.user.current and trellis.projects.developers core capabilities, re
 ### Status
 
 [OK] **Completed**
+
+
+## Session 7: 平台级外部引用原语：8 个子任务全部归档
+<!-- trellis-session: v=2 fp=ac0504106cb1c23e -->
+
+**Date**: 2026-12-02
+**Task**: 平台级外部引用原语：8 个子任务全部归档
+**Package**: server
+**Branch**: `main`
+
+### Summary
+
+task_external_ref(v21) + /api/external-refs + ctx.external + witops provider；服务端 610 pass、插件 185 pass
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `f20df255` | feat(server): 收窄插件能力边界（store 配额 / tasks.list scope / meta 白名单） |
+| `df5b1963` | feat(task): 任务稳定身份 uid 与 meta.external 迁移命令 |
+| `89c047fc` | feat(server): 外部引用表与 task.json.meta.external 派生（schema v21） |
+| `c3603c61` | chore(task): start 12-01-extref-server-api |
+| `b85517cd` | feat(server): 外部关联预占 TTL 与冲突裁决 |
+| `7e0cd1b1` | feat(plugins): 宿主 ctx.external 能力与命名空间白名单 |
+| `b6a0e7ff` | feat(witops-core): provider 适配与面板关联状态徽标 |
+| `235c3842` | test(server): 外部关联端到端与对账脚本 |
+
+### Status
+
+[OK] **Completed**
+
+
+## Session 8: rebase 到 origin/main 后的外部关联提交 SHA 补记
+<!-- trellis-session: v=2 fp=f9f4bbff52df484d -->
+
+**Date**: 2026-12-02
+**Task**: rebase 到 origin/main 后的外部关联提交 SHA 补记
+**Package**: server
+**Branch**: `main`
+
+### Summary
+
+远程 main 前进了 12 个提交（markdown-task-artifacts 合并），把 32 个本地提交 rebase 到 origin/main 后重新推送；以下为外部关联 8 个功能提交的新 SHA，旧 SHA 已失效。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `70f55d389` | feat(server): 收窄插件能力边界（store 配额 / tasks.list scope / meta 白名单） |
+| `ce0d56edf` | feat(task): 任务稳定身份 uid 与 meta.external 迁移命令 |
+| `1e8015556` | feat(server): 外部引用表与 task.json.meta.external 派生（schema v21） |
+| `25323c4d1` | feat(server): 新增任务外部关联 API（claim/find/list/unbind/repoint） |
+| `8876a6ec5` | feat(server): 外部关联预占 TTL 与冲突裁决 |
+| `abb05979f` | feat(plugins): 宿主 ctx.external 能力与命名空间白名单 |
+| `c69d2aec6` | feat(witops-core): provider 适配与面板关联状态徽标 |
+| `fe6a39019` | test(server): 外部关联端到端与对账脚本 |
+
+### Testing
+
+- [OK] node --test packages/server/test/*.test.js → 613 pass / 0 fail
+- [OK] node scripts/test.mjs --scope=plugins → 186 tests / 185 pass / 0 fail / 1 skipped
+
+### Status
+
+[OK] **Completed**

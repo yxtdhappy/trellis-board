@@ -1,0 +1,2 @@
+{"file": ".trellis/spec/backend/plugin-runtime.md", "reason": "任务 meta 契约与平台命名空间"}
+{"file": ".trellis/spec/backend/task-ownership-and-conflict-idempotency.md", "reason": "任务身份与幂等约定"}

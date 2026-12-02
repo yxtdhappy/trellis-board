@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 6
-- **Last Active**: 2026-12-01
+- **Total Sessions**: 8
+- **Last Active**: 2026-12-02
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~218 | Active |
+| `journal-1.md` | ~283 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,8 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 8 | 2026-12-02 | rebase 到 origin/main 后的外部关联提交 SHA 补记 | `70f55d389`, `ce0d56edf`, `1e8015556`, `25323c4d1`, `8876a6ec5`, `abb05979f`, `c69d2aec6`, `fe6a39019` | `main` |
+| 7 | 2026-12-02 | 平台级外部引用原语：8 个子任务全部归档 | `f20df255`, `df5b1963`, `89c047fc`, `c3603c61`, `b85517cd`, `7e0cd1b1`, `b6a0e7ff`, `235c3842` | `main` |
 | 6 | 2026-12-01 | 面板内联渲染 WitOps 工作项详情（witops-core） | `dd60c327`, `7ec635cc`, `4031a1fa`, `9c789f5c`, `b48ed760` | `main` |
 | 5 | 2026-12-01 | 修复任务命令失败后任务永久停在「目标正在接管」 | `cca13403`, `39817653`, `44184636` | `main` |
 | 4 | 2026-11-27 | 修复插件宿主 Python 解析与 spawn EACCES 回退 | `20a5c21c`, `74d97475` | `main` |
