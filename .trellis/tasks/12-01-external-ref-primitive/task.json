@@ -3,7 +3,7 @@
   "name": "external-ref-primitive",
   "title": "平台级外部引用原语：任务 ↔ 外部内容关联",
   "description": "把「Trellis 任务 ↔ 外部内容」的关联从本地 task.json 提升为平台能力：服务端用不透明 namespace/ref 原语做唯一性与仲裁，宿主以 ctx.external 能力暴露给插件，witops-core 作为第一个 provider 适配。含插件边界收窄（env/store/tasks.list）与灰度迁移。",
-  "status": "planning",
+  "status": "in_progress",
   "dev_type": null,
   "task_type": "complex",
   "work_type": "fullstack",
