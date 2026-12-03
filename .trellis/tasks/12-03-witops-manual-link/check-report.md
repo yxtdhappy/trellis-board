@@ -1,3 +1,11 @@
+---
+mode: inline-self-check
+agent: main-session
+session: local
+commit: bc173b1cb1456af8070e2c1221aac91820a17f46
+base: 841f167e
+scope: packages/server/plugins/task-service.js,packages/server/plugins/sdk.js,packages/server/plugins/protocol.js,packages/server/plugins/supervisor.js,packages/server/plugins/version.js,packages/server/team/external-refs/service.js,packages/server/team/external-refs/derive.js,packages/server/team/snapshot/shared.js,packages/server/team/snapshot/apply.js,plugins/witops-core
+---
 # 检查报告
 
 ## 范围检查
