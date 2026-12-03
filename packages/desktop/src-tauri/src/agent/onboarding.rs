@@ -769,6 +769,9 @@ pub async fn initialize_project(
             ),
         ));
     }
+    let mut local_rules = trellis_cli::agent_gitignore_paths(&selected_tools);
+    local_rules.extend([AGENTS_DIR_RULE, TEMPLATE_HASHES_RULE]);
+    git::untrack_ignored(&root, options.hooks_dir, &local_rules).await?;
     let project = inspect_project(&root, options.hooks_dir, options.allow_file_remote).await?;
     Ok(InitializeProjectResult {
         project,
@@ -912,7 +915,27 @@ pub async fn commit_and_push_initial(
     let agents_tracked = trellis_exists && git::is_tracked(&root, hooks_dir, ".agents").await?;
     // 初始化使用索引提交，必须保证索引只包含本次初始化路径，避免卷走用户暂存改动。
     let staged = git::staged_paths(&root, hooks_dir).await?;
-    if let Some(unrelated) = staged.iter().find(|path| !is_initial_commit_path(path)) {
+    let ignore_content = match tokio::fs::read_to_string(root.join(".gitignore")).await {
+        Ok(content) => content,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => return err(code::GIT_FAILED, format!("无法读取 .gitignore：{error}")),
+    };
+    let mut managed_rules = trellis_cli::configured_agent_ignore_rules(&ignore_content);
+    managed_rules.extend([AGENTS_DIR_RULE, TEMPLATE_HASHES_RULE]);
+    let managed_deleted = if trellis_exists && snapshot.head.is_some() {
+        let candidates = git::ignored_managed_paths(&root, hooks_dir, &managed_rules, true).await?;
+        let deleted = git::staged_deleted_paths(&root, hooks_dir).await?;
+        candidates
+            .into_iter()
+            .filter(|path| root.join(path).is_file() && deleted.contains(path))
+            .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
+    if let Some(unrelated) = staged
+        .iter()
+        .find(|path| !is_initial_commit_path(path) && !managed_deleted.contains(path))
+    {
         return err(
             code::GIT_FAILED,
             format!(
@@ -936,6 +959,7 @@ pub async fn commit_and_push_initial(
     let paths = initial_commit_paths(&root);
     git::add_paths(&root, hooks_dir, &paths).await?;
     let mut commit_scope = paths.clone();
+    commit_scope.extend(managed_deleted);
     if agents_tracked {
         commit_scope.push(".agents".to_string());
     }

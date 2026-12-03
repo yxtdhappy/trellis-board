@@ -132,3 +132,75 @@ async fn run_write(
     };
     run_git(operation, repo_path, hooks_dir, params, timeout).await
 }
+
+/// Remove only tracked files matching managed rules and Git's final ignore state.
+pub async fn ignored_managed_paths(
+    repo: &Path,
+    hooks: &Path,
+    rules: &[&str],
+    include_head: bool,
+) -> AgentResult<Vec<String>> {
+    let paths: Vec<String> = rules
+        .iter()
+        .map(|rule| {
+            let path = rule.trim_start_matches('/');
+            if path.ends_with('/') {
+                format!(":(top,glob){}**", path)
+            } else {
+                format!(":(top,glob){path}")
+            }
+        })
+        .collect();
+    if paths.is_empty() {
+        return Ok(Vec::new());
+    }
+    let output = run_write(
+        GitOperation::IgnoredTracked,
+        repo,
+        hooks,
+        &GitParams {
+            paths: &paths,
+            revision: include_head.then_some("HEAD"),
+            ..Default::default()
+        },
+    )
+    .await?;
+    if output.exit_code != 0 {
+        return Err(git_failure("无法检查本机忽略文件", &output));
+    }
+    Ok(output
+        .stdout
+        .split('\0')
+        .filter(|p| !p.is_empty())
+        .map(str::to_string)
+        .collect())
+}
+
+pub async fn untrack_ignored(repo: &Path, hooks: &Path, rules: &[&str]) -> AgentResult<()> {
+    let matched = ignored_managed_paths(repo, hooks, rules, false).await?;
+    let paths: Vec<String> = matched
+        .iter()
+        .map(|p| format!(":(top,literal){p}"))
+        .collect();
+    if paths.is_empty() {
+        return Ok(());
+    }
+    // Non-forced rm validates all targets before modifying the index.
+    let output = run_write(
+        GitOperation::RmCached,
+        repo,
+        hooks,
+        &GitParams {
+            paths: &paths,
+            ..Default::default()
+        },
+    )
+    .await?;
+    if output.exit_code != 0 {
+        return Err(git_failure(
+            "无法取消本机文件跟踪，请先处理目标文件暂存改动后重试",
+            &output,
+        ));
+    }
+    Ok(())
+}

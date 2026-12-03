@@ -1,0 +1,31 @@
+{
+  "id": "fix-onboarding-template-hashes-untrack",
+  "uid": "01a23b23-55f1-7741-8271-f9a8caa27c6c",
+  "name": "fix-onboarding-template-hashes-untrack",
+  "title": "修复旧项目接入时本机忽略文件未脱管",
+  "description": "接入时统一取消跟踪 Board 管理的本机忽略路径，保留本地文件并保护无关暂存改动",
+  "status": "in_progress",
+  "dev_type": null,
+  "task_type": "simple",
+  "work_type": "backend",
+  "scope": null,
+  "package": "desktop",
+  "priority": "P2",
+  "creator": "flyfly6",
+  "assignee": "flyfly6",
+  "createdAt": "2026-12-03",
+  "completedAt": null,
+  "branch": "main",
+  "base_branch": "team-board",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "label_source": "user-explicit"
+  }
+}

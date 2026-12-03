@@ -383,7 +383,7 @@ ProcessOptions {
 - 命令无参数，只读 `DesktopAuthState.pending_project_path`，必须先 `ensure_board_caller`。
 - 只暂存初始化生成的 `.trellis`、`.gitignore`、`AGENTS.md`、`.gitattributes`（后三者存在时）；
   commit message 固定 `初始化trellis`。`.agents/` 始终只保留在本机并由根 `.gitignore` 忽略，不暂存。
-- 暂存前先检查索引；存在初始化路径以外的暂存改动时必须在改动索引前返回明确错误。索引仅含初始化路径时，
+- 暂存前先检查索引；仅允许初始化路径及已配置受管忽略规则匹配、工作区文件仍在的暂存删除记录；其它改动必须在改动索引前返回明确错误。索引满足该范围时，
   递归执行 `git rm -r --cached` 保留工作区文件，并通过索引提交把删除记录与初始化文件放进同一次
   `初始化trellis` 提交；重试时已脱管目录不再产生重复提交。
 - 无暂存差异时只 push，不创建空提交；HEAD 中从未出现 `.trellis` 时返回 `MISSING_TRELLIS`。
@@ -396,7 +396,12 @@ ProcessOptions {
 - 共享受控小节只按固定标题识别；不得删除或重排用户在其它位置手写的共享反忽略规则。小节移动后必须
   在末尾的独立本机状态小节重新追加 `/.agents/` 与 `/.trellis/.template-hashes.json`，等价规则全局去重；
   旧版本生成的 `!/.agents/`、`!/.agents/**` 要从共享受控小节清理。不得使用 `git add -f`。
-- `.gitignore` 写入失败按初始化失败返回；重试可补齐。
+- 接入初始化写完忽略规则后，立即脱管所选 Agent 规则与固定 `.agents`/模板哈希规则命中的已跟踪文件。
+  用根锚定 glob 限定受管范围，再以 Git 最终忽略结果筛选（包括嵌套反忽略）；不得全仓取消跟踪所有 ignored 文件。
+  Copilot 只处理注册表中的精确路径与 `trellis-*` 通配范围，不能扩大到整个 `.github`。
+- 脱管使用 literal 路径与非强制 `git rm -r --cached`，保留工作区文件和无关暂存改动；目标有索引独有内容时拒绝并提示处理后重试。
+- 一键提交没有所选工具参数，因此从根 `.gitignore` 中识别注册表已有规则；只有受管、最终 ignored、工作区仍保留的暂存删除可作为新增提交范围。
+- `.gitignore` 写入或 Git 脱管失败按初始化失败返回；重试可补齐。
 - `developerName` 读取 `.trellis/.developer` 首个非空 `name=`，最长 120 字符；两个初始化弹窗
   优先使用它，缺失时回退原有项目/账号默认值。
 
@@ -412,7 +417,7 @@ ProcessOptions {
 | `.gitignore` 只读或非 UTF-8 | 初始化返回明确错误 |
 | 根 `.gitignore` 忽略共享初始化路径 | 先追加受控反忽略小节；普通 `git add` 成功，不返回 ignored paths 错误 |
 | 已初始化旧项目直接一键推送 | 暂存前自愈受控小节，不需要重新初始化 |
-| 索引存在初始化路径以外的暂存改动 | 保持索引不变，返回“暂存区存在初始化路径以外的改动”并中止 |
+| 索引存在初始化路径及合法受管删除以外的暂存改动 | 保持索引不变，返回“暂存区存在初始化路径以外的改动”并中止 |
 | `.agents/` 已跟踪且索引仅含初始化路径 | 递归移出索引，工作区保留，删除记录进入同一次初始化提交 |
 | `.agents/` 与 `.trellis/.template-hashes.json` | 始终位于共享放行规则之后并保持 ignored；目录/文件内容不进入提交，存量索引删除除外 |
 | `.developer` 缺失 / name 为空 | `developerName = null`，前端回退原有默认值 |
@@ -430,6 +435,7 @@ ProcessOptions {
 
 ### 6. Tests Required
 
+- Rust：接入脱管覆盖所选/未选工具、固定路径、Copilot 通配与反忽略、用户自定义忽略范围、幂等、工作区内容保留、无关暂存及索引独有内容保护；脱管后 bare 远端提交推送成功。
 - Rust：严格根 `.gitignore` 下 `git check-ignore` 仅保留本机状态命中；验证嵌套共享文件、用户手写等价规则保留、受控小节位于后加用户规则之后、CRLF/无尾换行和重复执行幂等。
 - Rust：bare 远端端到端证明普通暂存成功、`.gitignore` 自身可提交、只提交初始化路径、模板基线不入库且远端 HEAD 一致。
 - Rust：写操作参数、`diff --cached --quiet` 0/1/错误映射、索引预检拒绝无关暂存路径、
