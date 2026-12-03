@@ -5,7 +5,7 @@ session: 3e2c0b6a-1d77-41d1-be56-144a2e22a0b0
 commit: ""
 base: c2f1a02bb9371d454e090e7cc0d87bfe3f4ae839
 scope: packages/desktop/src-tauri/src/agent/task_sync
-diff: sha256:5746ab89a6f62ab391eecf18d8cf34f77f74ac750c7edbeccbb490034d43c790
+diff: sha256:cdcc75075a1908598bbe86e18d540d0df90c7f877f2f5872a460d00d0f6637be
 ---
 # Check Report: 12-02-fix-branch-guard-binding-unknown-modal
 

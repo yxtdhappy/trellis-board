@@ -4,7 +4,7 @@
   "name": "fix-branch-guard-binding-unknown-modal",
   "title": "修复分支守卫暂停绑定时并发同步误报 BINDING_UNKNOWN 弹窗",
   "description": "修复本地仓库处于 detached HEAD 或切换非绑定分支（例如 worktree rebase 期间）时，prepare_bindings 移出内存 binding 与 watcher/事件同步并发竞态导致误报 BINDING_UNKNOWN 模态弹窗的问题，并补充回归测试。",
-  "status": "in_progress",
+  "status": "completed",
   "dev_type": null,
   "task_type": "simple",
   "work_type": "backend",
@@ -14,11 +14,11 @@
   "creator": "flyfly6",
   "assignee": "flyfly6",
   "createdAt": "2026-12-02",
-  "completedAt": null,
+  "completedAt": "2026-12-03",
   "branch": "main",
   "base_branch": "main",
   "worktree_path": null,
-  "commit": null,
+  "commit": "f78a5dac9b2c3698835c40b50e4b3b4b4080f935",
   "pr_url": null,
   "subtasks": [],
   "children": [],
@@ -27,6 +27,19 @@
   "notes": "",
   "meta": {
     "label_source": "user-explicit",
-    "task_type_updated_at": "2026-12-03T09:28:03"
+    "task_type_updated_at": "2026-12-03T09:28:03",
+    "check_binding": {
+      "commit": "f78a5dac9b2c3698835c40b50e4b3b4b4080f935",
+      "base": "c2f1a02bb9371d454e090e7cc0d87bfe3f4ae839",
+      "scope": [
+        "packages/desktop/src-tauri/src/agent/task_sync"
+      ],
+      "diff": "sha256:cdcc75075a1908598bbe86e18d540d0df90c7f877f2f5872a460d00d0f6637be",
+      "report_sha256": "78b8859244f1c3ced3b5feae12d05385c1480af9ca69b95df5d1742135d659e1"
+    },
+    "commits": [
+      "f78a5dac9b2c3698835c40b50e4b3b4b4080f935"
+    ],
+    "commit_set_at": "2026-12-03T09:59:30"
   }
 }

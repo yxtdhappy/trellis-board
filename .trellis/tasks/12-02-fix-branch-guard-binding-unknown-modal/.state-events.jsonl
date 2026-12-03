@@ -1,3 +1,0 @@
-{"actor": "flyfly6", "at": "2026-12-03T01:28:03+00:00", "event": "task_type_set", "from": "planning", "from_value": null, "schemaVersion": 1, "task_type": "simple", "to": "planning"}
-{"actor": "flyfly6", "at": "2026-12-03T01:28:03+00:00", "event": "status_transition", "from": "planning", "reason": "task.py start", "schemaVersion": 1, "to": "in_progress"}
-{"actor": "flyfly6", "at": "2026-12-03T01:32:29+00:00", "base": "c2f1a02bb9371d454e090e7cc0d87bfe3f4ae839", "diff": "sha256:5746ab89a6f62ab391eecf18d8cf34f77f74ac750c7edbeccbb490034d43c790", "event": "check_stamped", "from": "in_progress", "schemaVersion": 1, "scope": ["packages/desktop/src-tauri/src/agent/task_sync"], "to": "in_progress"}
