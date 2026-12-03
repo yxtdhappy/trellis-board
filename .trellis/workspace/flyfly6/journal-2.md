@@ -166,3 +166,36 @@
 ### Status
 
 [OK] **Completed**
+
+
+## Session 71: 修复分支守卫暂停或解绑竞态下 BINDING_UNKNOWN 误报弹窗
+<!-- trellis-session: v=2 fp=34c7b2e7a36d6223 -->
+
+**Date**: 2026-12-03
+**Task**: 修复分支守卫暂停或解绑竞态下 BINDING_UNKNOWN 误报弹窗
+**Package**: desktop
+**Branch**: `main`
+
+### Summary
+
+对齐 upload_dirty 跳过非活跃绑定并在 report_error/report_binding_error 收敛本地非活跃 BINDING_UNKNOWN 模态事件，完成 L1 单测与 L3 实机 CDP 验收
+
+### Main Changes
+
+- initial_sync.rs: upload_dirty 遇到本地 BINDING_UNKNOWN 返回 skipped/BINDING_INACTIVE
+- bindings.rs: report_error 与 report_binding_error 抑制非活跃或分支守卫暂停绑定的本地 BINDING_UNKNOWN 弹窗
+- bindings_watch.rs & desktop-agent-runtime.md: 补充回归单测与运行契约
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `f78a5da` | fix(desktop): 抑制分支守卫暂停或解绑竞态下的 BINDING_UNKNOWN 误报弹窗 |
+
+### Testing
+
+- [OK] cargo test task_sync: 176 passed; L3 真实客户端与服务端 CDP 验收通过
+
+### Status
+
+[OK] **Completed**
