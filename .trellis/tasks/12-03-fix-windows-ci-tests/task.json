@@ -1,0 +1,31 @@
+{
+  "id": "fix-windows-ci-tests",
+  "uid": "01a239c0-e9fe-7408-81ae-c5813774d1e7",
+  "name": "fix-windows-ci-tests",
+  "title": "修复 Windows CI workflow 测试失败",
+  "description": "修复 Windows CI (run 47016660076) 中 plugin-boundary、task-uid 与 trellis-kit 3 处共 7 个失败测试",
+  "status": "in_progress",
+  "dev_type": null,
+  "task_type": "simple",
+  "work_type": "backend",
+  "scope": null,
+  "package": "server",
+  "priority": "P2",
+  "creator": "flyfly6",
+  "assignee": "flyfly6",
+  "createdAt": "2026-12-03",
+  "completedAt": null,
+  "branch": "main",
+  "base_branch": "team-board",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "label_source": "user-explicit"
+  }
+}

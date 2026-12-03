@@ -164,29 +164,41 @@ test('task/list 的 scope:all 需要 tasks:read:all，否则拒绝并写审计',
   assert.equal(audits.at(-1)?.kind, 'task_list_all')
 })
 
+function collectPluginJsFiles(dir) {
+  const files = []
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isDirectory()) {
+      if (entry.name === 'test' || entry.name === 'node_modules') continue
+      files.push(...collectPluginJsFiles(path.join(dir, entry.name)))
+    } else if (entry.isFile() && entry.name.endsWith('.js')) {
+      files.push(path.join(dir, entry.name))
+    }
+  }
+  return files
+}
+
 test('调用 scope:all 的插件都在 manifest 里声明 tasks:read:all', () => {
-  const sources = [
-    'plugins/witops-core/links.js',
-    'plugins/scenario-copilot/index.js',
-    'plugins/witops-workbench/index.js',
-  ]
-  for (const file of sources) {
-    const text = fs.readFileSync(path.join(process.cwd(), file), 'utf8')
-    if (!/scope:\s*'all'/.test(text)) continue
-    const manifest = JSON.parse(
-      fs.readFileSync(
-        path.join(
-          process.cwd(),
-          path.dirname(path.dirname(file)),
-          path.basename(path.dirname(file)),
-          'plugin.json',
-        ),
-        'utf8',
-      ),
-    )
+  const pluginsRoot = path.join(process.cwd(), 'plugins')
+  const checkedPlugins = new Set()
+  const scopeAllPattern = /\bscope\s*:\s*['"]all['"]|\.scope\s*=\s*['"]all['"]/
+
+  for (const entry of fs.readdirSync(pluginsRoot, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue
+    const pluginDir = path.join(pluginsRoot, entry.name)
+    const manifestPath = path.join(pluginDir, 'plugin.json')
+    if (!fs.existsSync(manifestPath)) continue
+
+    const jsFiles = collectPluginJsFiles(pluginDir)
+    const usesScopeAll = jsFiles.some((file) => scopeAllPattern.test(fs.readFileSync(file, 'utf8')))
+    if (!usesScopeAll) continue
+
+    checkedPlugins.add(entry.name)
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'))
     assert.ok(
-      manifest.permissions.includes('tasks:read:all'),
-      `${path.dirname(path.dirname(file))} 缺少 tasks:read:all`,
+      Array.isArray(manifest.permissions) && manifest.permissions.includes('tasks:read:all'),
+      `plugins/${entry.name} 缺少 tasks:read:all`,
     )
   }
+
+  assert.ok(checkedPlugins.size > 0, '至少应扫描到一个使用 scope:all 的插件')
 })

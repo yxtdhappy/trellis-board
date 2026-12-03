@@ -51,6 +51,16 @@ function runTask(cwd, args, expectedStatus = 0) {
   return result
 }
 
+function findTaskDir(dir, slug) {
+  const tasksRoot = path.join(dir, '.trellis', 'tasks')
+  const matches = fs
+    .readdirSync(tasksRoot, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && entry.name.endsWith(`-${slug}`))
+    .map((entry) => entry.name)
+  assert.equal(matches.length, 1, `expected 1 task dir for slug ${slug}, got ${matches.join(', ')}`)
+  return matches[0]
+}
+
 function readTaskFile(dir, relativeDir) {
   return JSON.parse(
     fs.readFileSync(path.join(dir, '.trellis', 'tasks', relativeDir, 'task.json'), 'utf8'),
@@ -80,7 +90,8 @@ test('task.py create 写入 uuidv7 形式的 uid', { skip: !hasPython() }, () =>
       'simple',
       '--no-start',
     ])
-    const task = readTaskFile(dir, '12-01-uid-smoke')
+    const relativeDir = findTaskDir(dir, 'uid-smoke')
+    const task = readTaskFile(dir, relativeDir)
     assert.match(task.uid, UUID_V7)
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
@@ -103,7 +114,7 @@ test('migrate-uid 只补缺失的 uid，且幂等', { skip: !hasPython() }, () =
       'simple',
       '--no-start',
     ])
-    const relativeDir = '12-01-legacy-uid'
+    const relativeDir = findTaskDir(dir, 'legacy-uid')
     const task = readTaskFile(dir, relativeDir)
     delete task.uid
     writeTaskFile(dir, relativeDir, task)
@@ -143,7 +154,7 @@ test(
         'simple',
         '--no-start',
       ])
-      const relativeDir = '12-01-witops-link'
+      const relativeDir = findTaskDir(dir, 'witops-link')
       const task = readTaskFile(dir, relativeDir)
       task.meta = {
         witops: { type: 4, businessId: 173768, code: 'T173768' },
@@ -186,7 +197,7 @@ test('需求类 meta.witops 生成 story 前缀的 ref', { skip: !hasPython() },
       'simple',
       '--no-start',
     ])
-    const relativeDir = '12-01-story-link'
+    const relativeDir = findTaskDir(dir, 'story-link')
     const task = readTaskFile(dir, relativeDir)
     task.meta = { witops: { type: 3, businessId: 35872, storyId: 35872, storyCode: 'R35872' } }
     writeTaskFile(dir, relativeDir, task)
