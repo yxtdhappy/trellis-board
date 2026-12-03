@@ -222,3 +222,26 @@
 ### Status
 
 [OK] **Completed**
+
+
+## Session 73: 修复受控任务改派负责人后搜索被过滤
+<!-- trellis-session: v=2 fp=b3ac2d4933c24d1b -->
+
+**Date**: 2026-12-03
+**Task**: 修复受控任务改派负责人后搜索被过滤
+**Package**: server
+**Branch**: `main`
+
+### Summary
+
+修复控制面覆盖任务负责人/标题后 sync_task_index.search_text 未重算、pendingTasks 漏写入负责人及存量索引行查询兜底问题，补充单测与 HTTP E2E 验证
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `76342025` | fix(server): 修复受控任务改派负责人后搜索被过滤的问题 |
+
+### Status
+
+[OK] **Completed**
