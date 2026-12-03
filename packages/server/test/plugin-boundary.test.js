@@ -142,6 +142,49 @@ test('tasks.updateMeta 拒绝未声明的 meta 键，external 需要 namespace/r
   }
 })
 
+test('tasks.updateMeta 支持 meta.witops: null 显式删除，对象路径仍受冲突保护', () => {
+  const repo = makeRepo('meta-null', {
+    '12-01-delta': {
+      title: 'Delta',
+      status: 'planning',
+      meta: {
+        witops: { type: 4, businessId: '10001' },
+        external: [{ namespace: 'witops@prod', ref: 'workitem:10001' }],
+      },
+    },
+  })
+  const fixture = makeDb()
+  try {
+    const service = createTaskService({ repositories: [{ id: 'r', path: repo }], db: fixture.db })
+    const updated = service.updateMeta({
+      repositoryId: 'r',
+      relativeDir: '12-01-delta',
+      meta: { witops: null, external: [] },
+    })
+    assert.equal(updated.meta.witops, undefined)
+    assert.deepEqual(updated.meta.external, [])
+
+    service.updateMeta({
+      repositoryId: 'r',
+      relativeDir: '12-01-delta',
+      meta: { witops: { type: 4, businessId: '10001' } },
+    })
+    assert.throws(
+      () =>
+        service.updateMeta({
+          repositoryId: 'r',
+          relativeDir: '12-01-delta',
+          meta: { witops: { businessId: '20002' } },
+        }),
+      (error) => error.code === 1004 && /businessId/.test(error.message),
+    )
+  } finally {
+    fixture.db.close()
+    fixture.cleanup()
+    fs.rmSync(repo, { recursive: true, force: true })
+  }
+})
+
 test('task/list 的 scope:all 需要 tasks:read:all，否则拒绝并写审计', async () => {
   const supervisor = Object.create(PluginSupervisor.prototype)
   const audits = []

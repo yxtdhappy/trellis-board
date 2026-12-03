@@ -18,6 +18,7 @@ import {
   sequence,
   sourceIdentity,
   taskTitleFromJson,
+  taskUidFromJson,
 } from './shared.js'
 
 export function createApply({
@@ -192,15 +193,16 @@ export function createApply({
           timestamp,
         )
         if (file.path.endsWith('/task.json')) {
-          const taskUid = complete.taskId || before?.task_id || null
+          const taskUid = taskUidFromJson(file.content) || before?.task_id || null
+          const taskKey = `${space.project_id}::${file.taskDir}`
           if (file.deleted) {
-            revokeTaskExternalRefs(db, { taskUid, timestamp })
+            revokeTaskExternalRefs(db, { taskUid, taskKey, timestamp })
           } else {
             deriveTaskExternalRefs(db, {
               taskUid,
               projectId: space.project_id,
               taskSpaceId,
-              taskKey: `${space.project_id}::${file.taskDir}`,
+              taskKey,
               contentText: file.content,
               timestamp,
             })

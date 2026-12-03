@@ -20,6 +20,9 @@ export default createPlugin({
     'secrets:write',
     'capabilities:call',
     'agent-skills:write',
+    'tasks:read:all',
+    'external:read',
+    'external:write',
   ],
 
   async onStart(ctx, rawConfig) {

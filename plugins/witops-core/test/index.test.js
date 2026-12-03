@@ -13,7 +13,11 @@ import {
   SAMPLE_PRODUCT_REQUIREMENT,
   SAMPLE_PROJECT_REQUIREMENT,
 } from './fixtures/witops-fixture.js'
-import { htmlToMarkdown, safeHtmlToMarkdown, validateMarkdown } from '../server/services/html-to-markdown.js'
+import {
+  htmlToMarkdown,
+  safeHtmlToMarkdown,
+  validateMarkdown,
+} from '../server/services/html-to-markdown.js'
 import { buildTaskDraft, resolveAssignee, workTypeFromCategory } from '../server/services/mapper.js'
 import { describeTaskError, failureResult } from '../server/services/dispatch.js'
 import { createWitopsClient, resolvePaths } from '../server/services/witops-client.js'
@@ -1843,5 +1847,16 @@ test('Agent API：verifyPending 与 linkPending 可分别恢复', async () => {
     assert.equal(linked.json.operation.link.syncStatus, 'linked')
   } finally {
     await linkContext.cleanup()
+  }
+})
+
+test('面板资源白名单包含手动关联脚本', async () => {
+  const context = await setup()
+  try {
+    const response = await call(context.http, `/api/plugins/${PLUGIN_ID}/panel/dialogs/link.js`)
+    assert.equal(response.status, 200)
+    assert.match(response.text, /WitopsLinkDialog/)
+  } finally {
+    await context.cleanup()
   }
 })

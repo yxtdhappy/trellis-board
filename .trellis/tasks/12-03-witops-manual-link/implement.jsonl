@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/backend/plugin-runtime.md", "reason": "插件任务写入、meta 白名单与外部关联能力契约"}
+{"file": ".trellis/spec/backend/plugin-testing.md", "reason": "L3 插件测试分层、入口与覆盖要求"}
+{"file": ".trellis/spec/backend/task-ownership-and-conflict-idempotency.md", "reason": "冲突幂等与归属边界，手动关联的占用策略参照"}
+{"file": ".trellis/tasks/12-03-witops-manual-link/research/current-linkage.md", "reason": "现有写读链路、宿主限制与面板桥接事实"}

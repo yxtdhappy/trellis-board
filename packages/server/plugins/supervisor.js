@@ -1231,6 +1231,7 @@ export class PluginSupervisor {
           payload: params.payload ?? null,
           ownerPluginId: state.id,
           ttlSeconds: params.ttlSeconds ?? null,
+          archived: params.archived === true,
           actorUserId,
           allowedNamespaces: this.externalNamespaces(state),
         })
@@ -1299,6 +1300,16 @@ export class PluginSupervisor {
           this.audit(state, 'task_list_all', { scope: 'all' })
         }
         return this.tasks.list(params)
+      }
+      case 'task/search': {
+        if (params?.scope === 'all') {
+          if (!state.manifest.permissions.includes('tasks:read:all')) {
+            this.audit(state, 'permission_denied', { method, permission: 'tasks:read:all' })
+            throw appError(ERROR_CODES.PERMISSION_DENIED, '插件未声明权限 tasks:read:all')
+          }
+          this.audit(state, 'task_list_all', { scope: 'all' })
+        }
+        return this.tasks.search(params)
       }
       case 'task/create': {
         const task = await this.tasks.create(params)

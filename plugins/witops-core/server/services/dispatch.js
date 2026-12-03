@@ -753,7 +753,7 @@ export function createDispatch({
       try {
         const claimed = await provider.claim({
           projectId: repositoryId,
-          taskUid: taskKey,
+          taskUid: created?.uid || created?.taskId || taskKey,
           taskKey,
           type: witops.type,
           businessId: witops.businessId,

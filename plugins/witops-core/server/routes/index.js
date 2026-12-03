@@ -1,5 +1,6 @@
 import { ApiError } from '../services/witops-client.js'
 import { detailExtras, detailType, fetchDetail } from '../services/detail.js'
+import { ManualLinkError } from '../services/manual-link.js'
 import { buildTaskFilters, groupByRequirement, sanitizePreferences } from '../services/team-view.js'
 import { asPositiveInt, numberOrNull, pick, text } from '../services/util.js'
 
@@ -31,6 +32,7 @@ export function registerRoutes(ctx, api) {
     client,
     dispatch,
     links,
+    manualLink,
     agentApi,
     agentSkillSync,
     teamMode,
@@ -190,6 +192,50 @@ export function registerRoutes(ctx, api) {
     }
 
     // 面板内联详情：只读。列表字段复用 normalizeItem，这里只补描述/附件/预计工时。
+    function linkFailure(error) {
+      if (error instanceof ManualLinkError) {
+        return respond(error.status, {
+          error: error.message,
+          code: error.code,
+          detail: error.detail,
+        })
+      }
+      return failure(error)
+    }
+
+    ctx.http.route('GET', '/trellis-tasks', async (request) => {
+      try {
+        return respond(
+          200,
+          await manualLink.listTasks({
+            repositoryId: text(request.query.repositoryId),
+            query: text(request.query.query),
+            includeArchived:
+              request.query.includeArchived === '1' || request.query.includeArchived === 'true',
+            limit: request.query.limit,
+          }),
+        )
+      } catch (error) {
+        return linkFailure(error)
+      }
+    })
+
+    ctx.http.route('POST', '/link', async (request) => {
+      try {
+        return respond(200, await manualLink.link(request.json() ?? {}))
+      } catch (error) {
+        return linkFailure(error)
+      }
+    })
+
+    ctx.http.route('DELETE', '/link', async (request) => {
+      try {
+        return respond(200, await manualLink.unlink(request.json() ?? {}))
+      } catch (error) {
+        return linkFailure(error)
+      }
+    })
+
     ctx.http.route('GET', '/item-detail', async (request) => {
       const type = detailType(request.query.type)
       const id = text(request.query.id)
@@ -212,8 +258,10 @@ export function registerRoutes(ctx, api) {
             childrenError = error.message
           }
         }
+        const item = { ...normalizeItem({ ...found.detail, type }), ...detailExtras(found.detail) }
         return respond(200, {
-          item: { ...normalizeItem({ ...found.detail, type }), ...detailExtras(found.detail) },
+          item,
+          trellisTasks: await links.forItem(item).catch(() => []),
           children,
           childrenError,
           source: found.source,

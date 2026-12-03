@@ -1,8 +1,8 @@
 /**
  * Trellis ↔ WitOps 关联索引。
  *
- * 唯一真源是 `task.json.meta.witops`：businessId 用于任务，storyId 用于需求。
- * 缓存只是加速，丢了可以从 task.json 重建（不再依赖插件私有 store）。
+ * 自动关联的事实仍来自 `task.json.meta.witops`；手动关联以 DB `task_external_ref` 为准，
+ * 归档任务只存在 DB 里。`shadow` 模式把两者合并：文件行优先，服务端补状态与缺失行。
  */
 import { normalizeId } from './util.js'
 
@@ -10,8 +10,8 @@ export function createLinkIndex({ ctx, config, provider = null }) {
   let cache = null
   let pending = null
 
-  // file：只读 task.json（历史行为）；shadow：服务端为准、文件兜底；server：只读服务端。
-  const source = String(config.linksSource || 'file')
+  // file：只读 task.json（历史行为）；shadow：文件优先、服务端补缺；server：只读服务端。
+  const source = String(config.linksSource || 'shadow')
     .trim()
     .toLowerCase()
 
@@ -21,6 +21,20 @@ export function createLinkIndex({ ctx, config, provider = null }) {
 
   function fresh() {
     return Boolean(cache) && Date.now() - cache.at <= ttl()
+  }
+
+  function linkKey(link) {
+    return link?.taskUid || link?.taskKey || ''
+  }
+
+  function mergeLink(target, incoming) {
+    if (!target) return incoming
+    if (!target.taskUid && incoming.taskUid) target.taskUid = incoming.taskUid
+    if (!target.linkId && incoming.linkId) target.linkId = incoming.linkId
+    if (!target.state && incoming.state) target.state = incoming.state
+    if (!target.namespace && incoming.namespace) target.namespace = incoming.namespace
+    if (incoming.archived) target.archived = true
+    return target
   }
 
   function parseRef(ref) {
@@ -40,7 +54,9 @@ export function createLinkIndex({ ctx, config, provider = null }) {
       if (!id) continue
       const payload = row.payload || {}
       const link = {
+        taskUid: row.taskUid ?? null,
         taskKey: row.taskKey,
+        relativeDir: row.taskKey ? String(row.taskKey).split('::')[1] || null : null,
         title: payload.title ?? null,
         status: payload.status ?? null,
         assignee: payload.assignee ?? null,
@@ -85,7 +101,9 @@ export function createLinkIndex({ ctx, config, provider = null }) {
         const meta = task.meta?.witops
         if (!meta) continue
         const link = {
+          taskUid: task.uid || task.taskId || null,
           taskKey: task.taskKey,
+          relativeDir: task.relativeDir ?? null,
           title: task.title,
           status: task.status,
           assignee: task.assignee,
@@ -115,15 +133,15 @@ export function createLinkIndex({ ctx, config, provider = null }) {
         const merge = (target, incoming) => {
           for (const [id, group] of incoming) {
             const existing = target.get(id) ?? []
-            const byKey = new Map(existing.map((item) => [item.taskKey, item]))
+            const byKey = new Map(existing.map((item) => [linkKey(item), item]))
             for (const link of group) {
-              const local = byKey.get(link.taskKey)
+              const local = byKey.get(linkKey(link))
               if (local) {
-                if (!local.state && link.state) local.state = link.state
-                if (!local.linkId) local.linkId = link.linkId
+                mergeLink(local, link)
                 continue
               }
               existing.push(link)
+              byKey.set(linkKey(link), link)
             }
             target.set(id, existing)
           }
@@ -147,7 +165,7 @@ export function createLinkIndex({ ctx, config, provider = null }) {
     if (item.type === 3) found.push(...(links.byStoryId.get(item.id) ?? []))
     found.push(...(links.byBusinessId.get(item.id) ?? []))
     const unique = new Map()
-    for (const link of found) unique.set(link.taskKey, link)
+    for (const link of found) unique.set(linkKey(link), mergeLink(unique.get(linkKey(link)), link))
     return [...unique.values()]
   }
 
@@ -158,7 +176,7 @@ export function createLinkIndex({ ctx, config, provider = null }) {
     const found = [...(links.byBusinessId.get(id) ?? [])]
     if (Number(type) === 3) found.push(...(links.byStoryId.get(id) ?? []))
     const unique = new Map()
-    for (const link of found) unique.set(link.taskKey, link)
+    for (const link of found) unique.set(linkKey(link), mergeLink(unique.get(linkKey(link)), link))
     return [...unique.values()]
   }
 

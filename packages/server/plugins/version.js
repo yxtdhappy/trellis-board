@@ -392,6 +392,7 @@ export function validateManifest(
       targets: raw.targets ?? null,
       config: raw.config ?? {},
       permissions: raw.permissions ?? [],
+      externalNamespaces: raw.externalNamespaces ?? [],
       http: { rootPaths: raw.http?.rootPaths ?? [], openPaths: raw.http?.openPaths ?? [] },
       panels: panels.panels,
       provides: provided.provides,
