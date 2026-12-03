@@ -18,7 +18,7 @@
   "branch": "main",
   "base_branch": "team-board",
   "worktree_path": null,
-  "commit": null,
+  "commit": "ced1ed01dc233e1a3767dff06fd05c9779a5b174",
   "pr_url": null,
   "subtasks": [],
   "children": [],
@@ -26,6 +26,10 @@
   "relatedFiles": [],
   "notes": "",
   "meta": {
-    "label_source": "user-explicit"
+    "label_source": "user-explicit",
+    "commits": [
+      "ced1ed01dc233e1a3767dff06fd05c9779a5b174"
+    ],
+    "commit_set_at": "2026-12-03T10:53:21"
   }
 }
