@@ -91,8 +91,11 @@ export function queryTasks(deps, actor, input = {}) {
     params.push(actor.userId)
   }
   if (filters.q) {
-    where.push("t.search_text LIKE ? ESCAPE '\\'")
-    params.push(`%${filters.q.replace(/[\\%_]/g, '\\$&')}%`)
+    const pattern = `%${filters.q.replace(/[\\%_]/g, '\\$&')}%`
+    where.push(
+      "(t.search_text LIKE ? ESCAPE '\\' OR trellis_lower(COALESCE(t.assignee_dev_id, '')) LIKE ? ESCAPE '\\' OR trellis_lower(COALESCE(t.title, '')) LIKE ? ESCAPE '\\')",
+    )
+    params.push(pattern, pattern, pattern)
   }
   if (filters.branch) {
     where.push("trellis_lower(t.branch_name) LIKE ? ESCAPE '\\'")

@@ -1888,3 +1888,173 @@ test('POST /api/agent/task-spaces/preflight HTTP 路由透传当前 agentId 排�
   assert.equal(JSON.stringify(otherPreflight.body).includes('"content"'), false)
   await runtime.services.taskSpaceIndex.ensureMaterialized(taskSpaceId)
 })
+
+test('GET /api/tasks/query 按负责人搜索可命中受控改派任务与存量滞后索引行', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'trellis-search-assignee-http-'))
+  const dataDir = path.join(root, 'data')
+  const runtime = await createTeamRuntime({
+    config: {
+      mode: 'team',
+      bindHost: '127.0.0.1',
+      port: 0,
+      publicUrl: new URL(PUBLIC_ORIGIN),
+      publicOrigin: PUBLIC_ORIGIN,
+      sessionTtlMs: 12 * 60 * 60 * 1000,
+      agentStaleMs: 60_000,
+      cookieSecure: false,
+      trustProxy: false,
+      allowLocalGitRemotes: false,
+    },
+    databaseFile: path.join(dataDir, 'board.sqlite'),
+    dataDir,
+    logger: LOGGER,
+    requireAdmin: false,
+    enablePolling: false,
+  })
+  await runtime.start()
+  t.after(async () => {
+    await runtime.stop()
+    fs.rmSync(root, { recursive: true, force: true })
+  })
+
+  const now = new Date().toISOString()
+  runtime.db
+    .prepare(
+      "INSERT INTO team(id, name, slug, status, created_at, updated_at) VALUES ('team-1', '团队一', 'team-1', 'active', ?, ?)",
+    )
+    .run(now, now)
+  await createUser(runtime.db, {
+    username: 'owner',
+    displayName: 'Owner',
+    password: 'Owner-Password-123',
+    systemAdmin: true,
+    mustChangePassword: false,
+  })
+  runtime.db
+    .prepare(
+      "INSERT INTO team_member(team_id, user_id, role, created_at, updated_at) SELECT 'team-1', id, 'member', ?, ? FROM user_account WHERE username = 'owner'",
+    )
+    .run(now, now)
+
+  const login = await request(runtime, '/api/auth/login', {
+    method: 'POST',
+    body: { username: 'owner', password: 'Owner-Password-123' },
+  })
+  assert.equal(login.status, 200)
+  const session = cookie(login)
+
+  const pairing = await request(runtime, '/api/team/pairing-codes', {
+    method: 'POST',
+    cookie: session,
+    body: { teamId: 'team-1' },
+  })
+  assert.equal(pairing.status, 201)
+  const enrolled = await request(runtime, '/api/agent/enroll', {
+    method: 'POST',
+    origin: null,
+    body: {
+      protocolVersion: 3,
+      agentVersion: '0.1.0',
+      platform: 'win32',
+      deviceName: '测试设备',
+      pairingCode: pairing.body.pairingCode,
+    },
+  })
+  assert.equal(enrolled.status, 201)
+
+  const attached = await request(runtime, '/api/agent/task-spaces/attach', {
+    method: 'POST',
+    agentCredential: enrolled.body.credential,
+    body: {
+      remoteUrl: 'https://example.com/team/mdp-backend-web.git',
+      branchName: 'dev',
+      teamId: 'team-1',
+      developerId: 'alice',
+      displayName: 'mdp-backend-web',
+      localRepoKey: 'c'.repeat(64),
+    },
+  })
+  assert.equal(attached.status, 201)
+  const taskSpaceId = attached.body.taskSpace.id
+
+  const taskDir = '.trellis/tasks/12-03-b73193-complex-types-frontend'
+  const uploaded = await request(
+    runtime,
+    `/api/agent/task-spaces/${encodeURIComponent(taskSpaceId)}/changes`,
+    {
+      method: 'POST',
+      agentCredential: enrolled.body.credential,
+      body: {
+        batchId: 'batch-search-assignee-1',
+        clientSequence: 1,
+        observedBranchName: 'dev',
+        files: [
+          {
+            path: `${taskDir}/task.json`,
+            content: JSON.stringify({
+              id: 'b73193-complex-types-frontend',
+              title: '[B73193] 逻辑建模支持 ARRAY/MAP/JSON 类型（前端）',
+              status: 'in_progress',
+              priority: 'P2',
+              assignee: 'alice',
+              branch: 'dev',
+            }),
+            baseSha256: null,
+          },
+          {
+            path: `${taskDir}/prd.md`,
+            content: '# PRD\n',
+            baseSha256: null,
+          },
+        ],
+      },
+    },
+  )
+  assert.equal(uploaded.status, 200)
+  await runtime.services.taskSpaceIndex.materializeNow(taskSpaceId)
+
+  const executionTaskKey = `${taskSpaceId}::b73193-complex-types-frontend`
+  runtime.db
+    .prepare('UPDATE sync_task SET assignee_dev_id = ? WHERE execution_task_key = ?')
+    .run('kanyifei', executionTaskKey)
+  runtime.db
+    .prepare('UPDATE sync_task_space SET revision = revision + 1 WHERE id = ?')
+    .run(taskSpaceId)
+  await runtime.services.taskSpaceIndex.materializeNow(taskSpaceId)
+
+  const hitLower = await request(runtime, '/api/tasks/query?q=kanyifei&limit=20', {
+    cookie: session,
+  })
+  assert.equal(hitLower.status, 200)
+  assert.equal(hitLower.body.total, 1)
+  assert.equal(hitLower.body.tasks[0].assignee, 'kanyifei')
+
+  const hitUpper = await request(runtime, '/api/tasks/query?q=KANYIFEI&limit=20', {
+    cookie: session,
+  })
+  assert.equal(hitUpper.status, 200)
+  assert.equal(hitUpper.body.total, 1)
+
+  const missOld = await request(runtime, '/api/tasks/query?q=alice&limit=20', {
+    cookie: session,
+  })
+  assert.equal(missOld.status, 200)
+  assert.equal(missOld.body.total, 0)
+
+  runtime.db
+    .prepare('UPDATE sync_task_index SET search_text = ? WHERE execution_task_key = ?')
+    .run('stale-old-search-text', executionTaskKey)
+
+  const hitLegacy = await request(runtime, '/api/tasks/query?q=kanyifei&limit=20', {
+    cookie: session,
+  })
+  assert.equal(hitLegacy.status, 200)
+  assert.equal(hitLegacy.body.total, 1)
+  assert.equal(hitLegacy.body.tasks[0].assignee, 'kanyifei')
+
+  const missWildcard = await request(runtime, '/api/tasks/query?q=%25&limit=20', {
+    cookie: session,
+  })
+  assert.equal(missWildcard.status, 200)
+  assert.equal(missWildcard.body.total, 0)
+})

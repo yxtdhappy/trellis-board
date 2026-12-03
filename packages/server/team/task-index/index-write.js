@@ -115,6 +115,15 @@ export function replaceIndexInTransaction(
         row.assignee_dev_id = controlled.assignee_dev_id || row.assignee_dev_id
         row.archived = controlled.archived ? 1 : row.archived
         row.archived_at = controlled.archived_at || row.archived_at
+        row.search_text = searchText({
+          ...task,
+          title: row.title,
+          taskKey: row.task_key,
+          executionTaskKey: row.execution_task_key,
+          assignee: row.assignee_dev_id,
+          projectName: latest.project_name,
+          branchName: latest.branch_name,
+        })
       }
       desired.set(row.task_key, row)
       desiredTags.set(
@@ -136,7 +145,11 @@ export function replaceIndexInTransaction(
         search_text: searchText({
           title: pending.title,
           taskKey,
+          executionTaskKey: pending.execution_task_key,
           relativeDir: pending.relative_dir,
+          assignee: pending.assignee_dev_id,
+          priority: pending.priority,
+          derivedStage: 'planning',
           projectName: taskSpace.project_name,
           branchName: taskSpace.branch_name,
         }),
