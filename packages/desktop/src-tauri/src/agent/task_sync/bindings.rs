@@ -444,9 +444,11 @@ impl TaskSync {
 }
 impl TaskSync {
     /// 分支守卫的 notice 已在 `assert_binding_branch` 的进入边沿发出，这里只过滤模态事件；
-    /// 其他错误保持原有 `task_sync_error` 行为。
+    /// `assert_binding_branch` 返回的本地 `BINDING_UNKNOWN` 表示绑定已停用或正在解绑，同样不弹窗。
     pub(super) fn report_binding_error(&self, binding: &AgentBinding, error: &AgentError) {
-        if is_branch_guard_error(error) {
+        if is_branch_guard_error(error)
+            || (error.code == code::BINDING_UNKNOWN && error.server_code.is_none())
+        {
             return;
         }
         (self.emit)(task_sync_error_event(
@@ -670,6 +672,33 @@ impl TaskSync {
     }
 }
 impl TaskSync {
+    async fn should_suppress_inactive_binding_unknown(
+        &self,
+        binding: Option<&AgentBinding>,
+        task_space_id: &str,
+        error: &AgentError,
+    ) -> bool {
+        if error.code != code::BINDING_UNKNOWN || error.server_code.is_some() {
+            return false;
+        }
+        if binding.is_none_or(|current| current.detach_pending) {
+            return true;
+        }
+        match self.store.read_config(false).await {
+            Ok(Some(config)) => !config.bindings.iter().any(|item| {
+                item.task_space_id == task_space_id
+                    && item.sync_status == "approved"
+                    && !item.detach_pending
+                    && !item
+                        .last_error_code
+                        .as_deref()
+                        .is_some_and(is_branch_guard_code)
+            }),
+            Ok(None) => true,
+            Err(_) => false,
+        }
+    }
+
     pub(super) async fn report_error(&self, task_space_id: &str, error: &AgentError) {
         let binding = self.bindings.lock().await.get(task_space_id).cloned();
         let message = protocol::safe_error_message(&error.to_string());
@@ -690,6 +719,12 @@ impl TaskSync {
         ));
         if is_branch_guard_error(error) {
             // notice 已在 assert_binding_branch 的进入边沿发出，避免重复提示。
+            return;
+        }
+        if self
+            .should_suppress_inactive_binding_unknown(binding.as_ref(), task_space_id, error)
+            .await
+        {
             return;
         }
         (self.emit)(task_sync_error_event(

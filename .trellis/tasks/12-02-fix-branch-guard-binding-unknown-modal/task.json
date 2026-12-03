@@ -4,9 +4,9 @@
   "name": "fix-branch-guard-binding-unknown-modal",
   "title": "修复分支守卫暂停绑定时并发同步误报 BINDING_UNKNOWN 弹窗",
   "description": "修复本地仓库处于 detached HEAD 或切换非绑定分支（例如 worktree rebase 期间）时，prepare_bindings 移出内存 binding 与 watcher/事件同步并发竞态导致误报 BINDING_UNKNOWN 模态弹窗的问题，并补充回归测试。",
-  "status": "planning",
+  "status": "in_progress",
   "dev_type": null,
-  "task_type": null,
+  "task_type": "simple",
   "work_type": "backend",
   "scope": null,
   "package": "server",
@@ -27,6 +27,6 @@
   "notes": "",
   "meta": {
     "label_source": "user-explicit",
-    "task_type_pending": true
+    "task_type_updated_at": "2026-12-03T09:28:03"
   }
 }

@@ -726,3 +726,123 @@ async fn stopped_task_sync_does_not_double_upload_after_restart() {
     server_task.abort();
     let _ = tokio::fs::remove_dir_all(root).await;
 }
+
+#[tokio::test]
+async fn upload_dirty_skips_inactive_binding_without_error() {
+    let (root, store, sync, binding, events) =
+        branch_guard_fixture("trellis-upload-dirty-inactive").await;
+    let repo = Path::new(&binding.repo_path);
+    run_git(repo, &["checkout", "--quiet", "main"]);
+
+    let ids = sync
+        .prepare_startup_bindings(stored_bindings(&store).await)
+        .await;
+    assert_eq!(ids, vec!["space-1".to_string()]);
+    assert_eq!(sync.active_bindings().await.len(), 1);
+
+    run_git(repo, &["checkout", "--quiet", "--detach", "HEAD"]);
+    let ids = sync
+        .prepare_startup_bindings(stored_bindings(&store).await)
+        .await;
+    assert!(ids.is_empty());
+    assert!(sync.active_bindings().await.is_empty());
+    assert_eq!(captured_notices(&events).len(), 1);
+    assert_eq!(
+        captured_notices(&events)[0]["errorCode"],
+        json!("DETACHED_HEAD")
+    );
+
+    let dirty = [".trellis/tasks/12-02-demo/prd.md".to_string()];
+    let uploaded = sync
+        .upload_dirty("space-1", &dirty)
+        .await
+        .expect("upload_dirty should skip inactive binding");
+    assert_eq!(uploaded["skipped"], json!(true));
+    assert_eq!(uploaded["reason"], json!("BINDING_INACTIVE"));
+    assert!(captured_errors(&events).is_empty());
+    assert_eq!(captured_notices(&events).len(), 1);
+
+    let sync_dirs_err = sync
+        .sync_task_directories("space-1", &[".trellis/tasks/12-02-demo".to_string()], true)
+        .await
+        .expect_err("explicit sync_task_directories must still fail with BINDING_UNKNOWN");
+    assert_eq!(sync_dirs_err.code, code::BINDING_UNKNOWN);
+
+    let deferred_err = sync
+        .sync_deferred_tasks("space-1")
+        .await
+        .expect_err("explicit sync_deferred_tasks must still fail with BINDING_UNKNOWN");
+    assert_eq!(deferred_err.code, code::BINDING_UNKNOWN);
+
+    let _ = tokio::fs::remove_dir_all(root).await;
+}
+
+#[tokio::test]
+async fn report_error_suppresses_local_binding_unknown_when_inactive_or_paused() {
+    let (root, store, sync, binding, events) =
+        branch_guard_fixture("trellis-report-binding-unknown").await;
+    let repo = Path::new(&binding.repo_path);
+
+    // 1) 分支守卫暂停将绑定移出内存集合后，并发路径上报本地 BINDING_UNKNOWN 不发射模态事件。
+    run_git(repo, &["checkout", "--quiet", "--detach", "HEAD"]);
+    let _ = sync
+        .prepare_startup_bindings(stored_bindings(&store).await)
+        .await;
+    assert!(sync.active_bindings().await.is_empty());
+
+    sync.report_error(
+        "space-1",
+        &AgentError::new(code::BINDING_UNKNOWN, "任务空间尚未关联到本地仓库"),
+    )
+    .await;
+    assert!(captured_errors(&events).is_empty());
+
+    // 2) 内存仍有快照但磁盘已标记 detach_pending / 停用或处于分支守卫暂停时，同样抑制模态事件。
+    let mut detaching = binding.clone();
+    detaching.detach_pending = true;
+    store
+        .save_config(test_config(detaching))
+        .await
+        .expect("save detaching config");
+    sync.set_bindings(vec![binding.clone()]).await;
+    sync.report_error(
+        "space-1",
+        &AgentError::new(code::BINDING_UNKNOWN, "本地任务空间关联已停用或正在解除"),
+    )
+    .await;
+    assert!(captured_errors(&events).is_empty());
+
+    // 3) 反向守卫 1：服务端返回携带 server_code 的 BINDING_UNKNOWN 仍发射模态事件。
+    sync.set_bindings(Vec::new()).await;
+    sync.report_error(
+        "space-1",
+        &AgentError::new(code::BINDING_UNKNOWN, "服务端绑定不存在")
+            .with_server_code(Some(code::BINDING_UNKNOWN.to_string())),
+    )
+    .await;
+    let errors = captured_errors(&events);
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0]["errorCode"], json!("BINDING_UNKNOWN"));
+    assert_eq!(errors[0]["serverCode"], json!("BINDING_UNKNOWN"));
+
+    // 4) 反向守卫 2：绑定在内存与磁盘上均活跃且未暂停时，本地 BINDING_UNKNOWN（如 epoch 耗尽）仍发射模态事件。
+    run_git(repo, &["checkout", "--quiet", "main"]);
+    let mut active = binding.clone();
+    active.detach_pending = false;
+    active.last_error_code = None;
+    store
+        .save_config(test_config(active.clone()))
+        .await
+        .expect("save active config");
+    sync.set_bindings(vec![active]).await;
+    sync.report_error(
+        "space-1",
+        &AgentError::new(code::BINDING_UNKNOWN, "ownership 校验已失效"),
+    )
+    .await;
+    let errors = captured_errors(&events);
+    assert_eq!(errors.len(), 2);
+    assert_eq!(errors[1]["errorCode"], json!("BINDING_UNKNOWN"));
+
+    let _ = tokio::fs::remove_dir_all(root).await;
+}

@@ -50,6 +50,13 @@
   上统一发射（不能只依赖 `select_bindings`，否则 ownership/pull 路径会先持久化并吞掉边沿）。
   事件由 `publish_control` 直接转成 `task-sync-notice` Tauri 事件：不发系统通知、不弹模态框、
   不调用 `focus_main_window`；暂停期间重复心跳、切换另一个非绑定分支、进程启动/窗口重载都不得重复提醒。
+- 后台非活跃/暂停竞态下的 `BINDING_UNKNOWN` 收敛：`upload_dirty` 与 `pull_task_space_tracking`
+  在 `self.binding(task_space_id)` 返回 `BINDING_UNKNOWN` 时统一跳过并返回
+  `{ skipped: true, reason: "BINDING_INACTIVE" }`；`report_error` 与 `report_binding_error` 对本地产生
+  （`server_code.is_none()`）且目标绑定已不在活跃集合、`detach_pending` 或磁盘处于分支守卫暂停状态的
+  `BINDING_UNKNOWN` 只记录日志、不发射 `task_sync_error` 模态事件。服务端返回的
+  `BINDING_UNKNOWN`（`server_code.is_some()`）、活跃且未暂停绑定内部的 `BINDING_UNKNOWN`，以及
+  显式命令（`sync_task_directories` / `sync_deferred_tasks` 等）的 `Err(BINDING_UNKNOWN)` 保持不变。
 - 超时预算：登录/登出/关联列表 15s；inspect-project / 实时决策 60s；首次同步与备份恢复 120s；
   check-push / preflight 240s；associate / initialize-project 600s；`trellis init` 与 Agent-only 配置 210s；
   Pi/OMP 模板补齐 helper（snapshot / repair / hash）各 30s；`task.py` 150s；npm 安装 300s。
