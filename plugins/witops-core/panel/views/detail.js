@@ -13,7 +13,7 @@
     workOrder: '工单',
   }
 
-  function create({ bridge }) {
+  function create({ bridge, linkDialog = null }) {
     const doc = global.document
     const cache = new Map()
     const state = {
@@ -179,6 +179,91 @@
       root.append(table)
     }
 
+    function renderTrellis(item, tasks) {
+      const root = byId('detail-trellis')
+      if (!root) return
+      root.replaceChildren()
+      const list = Array.isArray(tasks) ? tasks : []
+      root.append(
+        span(
+          'detail-section-title',
+          list.length ? `Trellis 关联（${list.length}）` : 'Trellis 关联',
+        ),
+      )
+      if (!list.length) {
+        root.append(span('tb-muted tb-small', '未关联 Trellis 任务'))
+        if (linkDialog && item.id) {
+          const button = doc.createElement('button')
+          button.type = 'button'
+          button.className = 'tb-btn tb-btn-ghost tb-btn-sm detail-trellis-action'
+          button.textContent = '关联 Trellis 任务'
+          button.addEventListener('click', () => {
+            linkDialog.open(item, () => void open(item.type ?? 4, item.id, { force: true }))
+          })
+          root.append(button)
+        }
+        return
+      }
+      const rows = doc.createElement('div')
+      rows.className = 'detail-trellis-list'
+      for (const task of list) {
+        const row = doc.createElement('div')
+        row.className = 'detail-trellis-row'
+        const main = doc.createElement('div')
+        main.className = 'detail-trellis-main'
+        const title = doc.createElement('span')
+        title.className = 'detail-trellis-title'
+        title.textContent = task.relativeDir || String(task.taskKey).split('::')[1] || task.taskKey
+        main.append(title)
+        const meta = doc.createElement('span')
+        meta.className = 'tb-muted tb-small'
+        meta.textContent = [task.status, task.assignee, task.archived ? '已归档' : '']
+          .filter(Boolean)
+          .join(' · ')
+        main.append(meta)
+        row.append(main)
+        const button = doc.createElement('button')
+        button.type = 'button'
+        button.className = 'tb-btn tb-btn-ghost tb-btn-sm'
+        button.textContent = '解除关联'
+        button.addEventListener('click', () => void unlink(item, task, button))
+        row.append(button)
+        rows.append(row)
+      }
+      root.append(rows)
+      if (linkDialog && item.id) {
+        const button = doc.createElement('button')
+        button.type = 'button'
+        button.className = 'tb-btn tb-btn-ghost tb-btn-sm detail-trellis-action'
+        button.textContent = '关联其它 Trellis 任务'
+        button.addEventListener('click', () => {
+          linkDialog.open(item, () => void open(item.type ?? 4, item.id, { force: true }))
+        })
+        root.append(button)
+      }
+    }
+
+    async function unlink(item, task, button) {
+      if (button?.disabled) return
+      if (button) button.disabled = true
+      try {
+        const result = await bridge.delete('/link', {
+          type: Number(item.type ?? 4),
+          id: String(item.id),
+          taskKey: task.taskKey,
+        })
+        renderError('')
+        await open(item.type ?? 4, item.id, { force: true })
+        if (result?.externalUnbound === false) {
+          renderError(`本地关联已解除，但平台解绑失败：${result.error || '可稍后重试'}`)
+        }
+        if (typeof global.load === 'function') void global.load(true)
+      } catch (error) {
+        renderError(describeError(error))
+        if (button) button.disabled = false
+      }
+    }
+
     function renderError(message) {
       const error = byId('detail-error')
       error.hidden = !message
@@ -207,6 +292,7 @@
       byId('detail-desc').replaceChildren()
       byId('detail-children').replaceChildren()
       byId('detail-attachments').replaceChildren()
+      byId('detail-trellis')?.replaceChildren()
       renderError('')
       setLoading(true)
       if (!dialog.open) dialog.showModal()
@@ -237,6 +323,7 @@
       renderDescription(item)
       renderAttachments(item)
       renderChildren(data?.children, data?.childrenError, item.type ?? itemType)
+      renderTrellis(item, data?.trellisTasks)
       setLoading(false)
     }
 

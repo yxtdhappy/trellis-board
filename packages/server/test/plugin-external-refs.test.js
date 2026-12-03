@@ -5,6 +5,7 @@ import { PluginSupervisor } from '../plugins/supervisor.js'
 import { validateManifest } from '../plugins/version.js'
 import { PERMISSION_BY_METHOD, PLUGIN_TO_HOST_TIMEOUTS } from '../plugins/protocol.js'
 import { makeWorkspace, openPluginDatabase } from '@trellis-board/test-support/plugin-runtime.js'
+import { deriveTaskExternalRefs, revokeTaskExternalRefs } from '../team/external-refs/derive.js'
 
 function makeDb() {
   // 必须走 makeWorkspace：它提供临时 databaseFile，避免落到本机真实数据库。
@@ -84,6 +85,107 @@ test('插件只能操作自己声明的命名空间', async () => {
       (error) => error.code === 1001 && /命名空间/.test(error.message),
     )
     assert.ok(audits.some((item) => item.kind === 'permission_denied'))
+  } finally {
+    fixture.db.close()
+    fixture.cleanup()
+  }
+})
+
+test('external/claim 写入 archived，并允许同一 taskKey 的旧 slug 行改写到 uid', async () => {
+  const fixture = makeDb()
+  try {
+    const { supervisor } = makeSupervisor(fixture.db)
+    const state = makeState()
+    const first = await supervisor.handlePluginRequest(state, {
+      method: 'external/claim',
+      params: {
+        namespace: 'witops@prod',
+        ref: 'requirement:R1',
+        projectId: 'project-1',
+        taskKey: 'project-1::archive/2026-09/12-01-old',
+        taskUid: '12-01-old',
+        archived: true,
+      },
+    })
+    assert.equal(first.link.archived, true)
+
+    const second = await supervisor.handlePluginRequest(state, {
+      method: 'external/claim',
+      params: {
+        namespace: 'witops@prod',
+        ref: 'requirement:R1',
+        projectId: 'project-1',
+        taskKey: 'project-1::archive/2026-09/12-01-old',
+        taskUid: 'uid-old',
+      },
+    })
+    assert.equal(second.created, false)
+    assert.equal(second.link.taskUid, 'uid-old')
+
+    await assert.rejects(
+      () =>
+        supervisor.handlePluginRequest(state, {
+          method: 'external/claim',
+          params: {
+            namespace: 'witops@prod',
+            ref: 'requirement:R1',
+            projectId: 'project-1',
+            taskKey: 'project-1::12-01-other',
+            taskUid: 'uid-other',
+          },
+        }),
+      (error) => error.code === 1014,
+    )
+  } finally {
+    fixture.db.close()
+    fixture.cleanup()
+  }
+})
+
+test('derive 与 revoke 支持旧 slug 行按 taskKey 改写/撤销', () => {
+  const fixture = makeDb()
+  try {
+    const now = new Date().toISOString()
+    fixture.db
+      .prepare(
+        `INSERT INTO task_external_ref(
+           id, task_uid, project_id, task_space_id, namespace, ref, state,
+           task_key, payload_json, legacy, archived, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, 'active', ?, '{}', 0, 0, ?, ?)`,
+      )
+      .run(
+        'ref-1',
+        '12-01-old',
+        'project-1',
+        'space-1',
+        'witops@prod',
+        'requirement:R1',
+        'project-1::archive/2026-09/12-01-old',
+        now,
+        now,
+      )
+
+    deriveTaskExternalRefs(fixture.db, {
+      taskUid: 'uid-old',
+      projectId: 'project-1',
+      taskSpaceId: 'space-1',
+      taskKey: 'project-1::archive/2026-09/12-01-old',
+      contentText: JSON.stringify({
+        id: '12-01-old',
+        uid: 'uid-old',
+        meta: { external: [{ namespace: 'witops@prod', ref: 'requirement:R1' }] },
+      }),
+      timestamp: now,
+    })
+    const row = fixture.db.prepare(`SELECT * FROM task_external_ref WHERE id = 'ref-1'`).get()
+    assert.equal(row.task_uid, 'uid-old')
+
+    const revoked = revokeTaskExternalRefs(fixture.db, {
+      taskUid: 'not-the-same',
+      taskKey: 'project-1::archive/2026-09/12-01-old',
+      timestamp: now,
+    })
+    assert.equal(revoked.revoked, 1)
   } finally {
     fixture.db.close()
     fixture.cleanup()

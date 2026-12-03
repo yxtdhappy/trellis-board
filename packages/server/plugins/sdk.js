@@ -260,6 +260,7 @@ export function startPluginRuntime(
       updateMeta: (params) => call('task/updateMeta', params),
       get: (params) => call('task/get', params),
       list: (params = {}) => call('task/list', params),
+      search: (params = {}) => call('task/search', params),
     },
     external: {
       find: (params = {}) => call('external/find', params),

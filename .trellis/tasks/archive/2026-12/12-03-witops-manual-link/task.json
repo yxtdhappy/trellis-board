@@ -1,0 +1,42 @@
+{
+  "id": "witops-manual-link",
+  "uid": "01a23ad5-95ba-7e04-9405-a4711010de5f",
+  "name": "witops-manual-link",
+  "title": "witops-core 手动关联 Trellis 任务",
+  "description": "在 witops-core 面板为已存在的 WitOps 工作项手动选择并关联已存在的 Trellis 任务：DB task_external_ref 为准，活跃任务 best-effort 镜像 task.json.meta.witops/external，归档任务只写 DB；支持解除关联、占用冲突与回滚；宿主新增 ctx.tasks.search（含归档）、updateMeta 支持清除 meta.witops，并统一 taskUid 为 uid || id。",
+  "status": "completed",
+  "dev_type": null,
+  "task_type": "complex",
+  "work_type": "fullstack",
+  "scope": null,
+  "package": "server",
+  "priority": "P1",
+  "creator": "kanyifei",
+  "assignee": "kanyifei",
+  "createdAt": "2026-12-03",
+  "completedAt": "2026-12-03",
+  "branch": "main",
+  "base_branch": "team-board",
+  "worktree_path": null,
+  "commit": "bc173b1cb1456af8070e2c1221aac91820a17f46",
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "label_source": "user-explicit",
+    "external": [],
+    "commits": [
+      "bc173b1cb1456af8070e2c1221aac91820a17f46"
+    ],
+    "commit_set_at": "2026-12-03T16:55:48",
+    "check_override": {
+      "by": "kanyifei",
+      "reason": "用户明确要求提交并归档；ego + 4401/4517 手工验收完成，插件 124/124、server 629/629 通过",
+      "commit": "bc173b1cb1456af8070e2c1221aac91820a17f46",
+      "at": "2026-12-03T16:58:41"
+    }
+  }
+}

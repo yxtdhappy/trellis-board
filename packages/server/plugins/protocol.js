@@ -50,6 +50,7 @@ export const HOST_TO_PLUGIN_TIMEOUTS = Object.freeze({
 export const PLUGIN_TO_HOST_TIMEOUTS = Object.freeze({
   'task/get': 10_000,
   'task/list': 10_000,
+  'task/search': 10_000,
   'task/create': 120_000,
   'task/setPlan': 10_000,
   'task/assign': 30_000,
@@ -83,6 +84,7 @@ export const PLUGIN_REQUEST_METHODS = Object.freeze(Object.keys(PLUGIN_TO_HOST_T
 export const PERMISSION_BY_METHOD = Object.freeze({
   'task/get': 'tasks:read',
   'task/list': 'tasks:read',
+  'task/search': 'tasks:read',
   'task/create': 'tasks:write',
   'task/setPlan': 'tasks:write',
   'task/assign': 'tasks:write',

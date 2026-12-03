@@ -192,3 +192,38 @@
 #detail-dialog[data-loading='1'] .detail-body {
   opacity: 0.6;
 }
+
+#detail-dialog .detail-trellis-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+#detail-dialog .detail-trellis-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 8px;
+  border: 1px solid var(--tb-border);
+  border-radius: var(--tb-radius);
+}
+
+#detail-dialog .detail-trellis-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+#detail-dialog .detail-trellis-title {
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#detail-dialog .detail-trellis-action {
+  margin-top: 4px;
+}

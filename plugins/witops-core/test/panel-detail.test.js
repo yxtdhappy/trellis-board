@@ -11,6 +11,7 @@ const PANEL_IDS = [
   'detail-desc',
   'detail-children',
   'detail-attachments',
+  'detail-trellis',
   'detail-error',
   'detail-link',
   'detail-refresh',
@@ -75,6 +76,11 @@ class FakeNode {
     this.open = true
   }
 
+  click() {
+    if (this.disabled) return
+    for (const handler of this.listeners?.click ?? []) handler({ type: 'click' })
+  }
+
   close() {
     this.open = false
   }
@@ -99,7 +105,7 @@ function createDom() {
 }
 
 /** 面板脚本是经典脚本，按 index.html 的顺序在同一 vm 里加载。 */
-function loadPanel(bridge, dom) {
+function loadPanel(bridge, dom, { linkDialog = null } = {}) {
   const sandbox = { document: dom.document, console, setTimeout }
   sandbox.window = sandbox
   vm.createContext(sandbox)
@@ -107,7 +113,7 @@ function loadPanel(bridge, dom) {
     const source = fs.readFileSync(new URL(`../panel/${file}`, import.meta.url), 'utf8')
     vm.runInContext(source, sandbox)
   }
-  return sandbox.WitopsDetail.create({ bridge })
+  return sandbox.WitopsDetail.create({ bridge, linkDialog })
 }
 
 function elementTags(node, output = []) {
@@ -267,4 +273,58 @@ test('401 / 404 / 未知错误给出可重试文案而不是抛异常', async ()
 
   await panel.open(4, '301')
   assert.equal(dom.registry.get('detail-dialog').open, true)
+})
+
+test('详情页展示 Trellis 关联并支持解除', async () => {
+  const dom = createDom()
+  const calls = []
+  let deleted = null
+  const bridge = {
+    calls,
+    async get(path) {
+      calls.push(path)
+      return {
+        item: { id: '10001', type: 4, code: 'T10001', title: '列表页重构' },
+        trellisTasks: [
+          {
+            taskKey: 'repo::12-03-witops-manual-link',
+            relativeDir: '12-03-witops-manual-link',
+            status: 'in_progress',
+            assignee: 'bob',
+            archived: false,
+          },
+        ],
+      }
+    },
+    async delete(path, body) {
+      deleted = { path, body }
+      return { ok: true, removed: true }
+    },
+  }
+  const panel = loadPanel(bridge, dom)
+  await panel.open(4, '10001')
+
+  const trellis = dom.registry.get('detail-trellis')
+  assert.match(trellis.textContent, /Trellis 关联（1）/)
+  assert.match(trellis.textContent, /12-03-witops-manual-link/)
+  assert.match(trellis.textContent, /解除关联/)
+
+  const findButton = (node) => {
+    if (node.tag === 'button' && node.textContent === '解除关联') return node
+    for (const child of node.children ?? []) {
+      const found = findButton(child)
+      if (found) return found
+    }
+    return null
+  }
+  const unlink = findButton(trellis)
+  assert.ok(unlink)
+  unlink.click()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+
+  assert.equal(deleted.path, '/link')
+  assert.equal(deleted.body.type, 4)
+  assert.equal(deleted.body.id, '10001')
+  assert.equal(deleted.body.taskKey, 'repo::12-03-witops-manual-link')
+  assert.ok(calls.filter((path) => path.startsWith('/item-detail')).length >= 2)
 })

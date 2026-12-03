@@ -73,12 +73,15 @@ export function createExternalRefStatements(db) {
       INSERT INTO task_external_ref(
         id, task_uid, project_id, task_space_id, namespace, ref, state,
         task_key, payload_json, legacy, archived, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `),
     updateExternalRef: db.prepare(`
       UPDATE task_external_ref
-      SET state = ?, payload_json = ?, task_key = ?, legacy = ?, updated_at = ?
+      SET state = ?, payload_json = ?, task_key = ?, legacy = ?, archived = ?, updated_at = ?
       WHERE id = ?
+    `),
+    updateExternalRefTaskUid: db.prepare(`
+      UPDATE task_external_ref SET task_uid = ?, updated_at = ? WHERE id = ?
     `),
     revokeExternalRef: db.prepare(`
       UPDATE task_external_ref
@@ -117,6 +120,7 @@ export function deriveTaskExternalRefs(
 
   const statements = statementsFor(db)
   const legacy = uid.startsWith('legacy:') ? 1 : 0
+  const archivedFlag = task.archived === true ? 1 : 0
   const at = timestamp ?? new Date().toISOString()
   let changed = 0
   let conflicts = 0
@@ -136,13 +140,19 @@ export function deriveTaskExternalRefs(
 
   for (const entry of entries) {
     const payloadJson = JSON.stringify(entry.payload ?? {})
-    const live = findLive(statements, entry.namespace, entry.ref)
+    let live = findLive(statements, entry.namespace, entry.ref)
+    if (live && live.task_uid !== uid && live.task_key && live.task_key === taskKey) {
+      // 旧数据可能把 slug 写进 task_uid；同一 taskKey 视为同一任务，惰性改写。
+      statements.updateExternalRefTaskUid.run(uid, at, live.id)
+      live.task_uid = uid
+    }
     if (live && live.task_uid === uid) {
       statements.updateExternalRef.run(
         'active',
         payloadJson,
         taskKey,
         legacy,
+        archivedFlag,
         at,
         live.id,
       )
@@ -152,13 +162,29 @@ export function deriveTaskExternalRefs(
     if (live) {
       // 同一 (namespace, ref) 被两个任务声明：双方都标 conflict，交给人工裁决。
       if (live.state !== 'conflict') {
-        statements.updateExternalRef.run('conflict', live.payload_json, live.task_key, live.legacy, at, live.id)
+        statements.updateExternalRef.run(
+          'conflict',
+          live.payload_json,
+          live.task_key,
+          live.legacy,
+          live.archived,
+          at,
+          live.id,
+        )
         conflicts += 1
       }
       const existing = findAny(statements, uid, entry.namespace, entry.ref)
       if (existing) {
         if (existing.state !== 'conflict') {
-          statements.updateExternalRef.run('conflict', payloadJson, taskKey, legacy, at, existing.id)
+          statements.updateExternalRef.run(
+            'conflict',
+            payloadJson,
+            taskKey,
+            legacy,
+            archivedFlag,
+            at,
+            existing.id,
+          )
           conflicts += 1
         }
         continue
@@ -174,6 +200,7 @@ export function deriveTaskExternalRefs(
         taskKey,
         payloadJson,
         legacy,
+        archivedFlag,
         at,
         at,
       )
@@ -182,7 +209,15 @@ export function deriveTaskExternalRefs(
     }
     const existing = findAny(statements, uid, entry.namespace, entry.ref)
     if (existing) {
-      statements.updateExternalRef.run('active', payloadJson, taskKey, legacy, at, existing.id)
+      statements.updateExternalRef.run(
+        'active',
+        payloadJson,
+        taskKey,
+        legacy,
+        archivedFlag,
+        at,
+        existing.id,
+      )
       changed += 1
       continue
     }
@@ -197,6 +232,7 @@ export function deriveTaskExternalRefs(
       taskKey,
       payloadJson,
       legacy,
+      archivedFlag,
       at,
       at,
     )
@@ -207,13 +243,23 @@ export function deriveTaskExternalRefs(
 }
 
 /** 任务文件被删除：撤销该任务所有活动关联。 */
-export function revokeTaskExternalRefs(db, { taskUid, timestamp }) {
+export function revokeTaskExternalRefs(db, { taskUid, taskKey = null, timestamp }) {
   const uid = String(taskUid || '').trim()
-  if (!uid) return { revoked: 0 }
+  const key = String(taskKey || '').trim()
+  if (!uid && !key) return { revoked: 0 }
   const statements = statementsFor(db)
-  const rows = db
-    .prepare(`SELECT * FROM task_external_ref WHERE task_uid = ? AND state IN ('reserved', 'active')`)
-    .all(uid)
+  const rows = key
+    ? db
+        .prepare(
+          `SELECT * FROM task_external_ref
+           WHERE (task_uid = ? OR task_key = ?) AND state IN ('reserved', 'active')`,
+        )
+        .all(uid || '\u0000', key)
+    : db
+        .prepare(
+          `SELECT * FROM task_external_ref WHERE task_uid = ? AND state IN ('reserved', 'active')`,
+        )
+        .all(uid)
   const at = timestamp ?? new Date().toISOString()
   let revoked = 0
   for (const row of rows) {

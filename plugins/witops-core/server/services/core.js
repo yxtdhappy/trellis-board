@@ -7,6 +7,7 @@ import { ApiError, createWitopsClient } from './witops-client.js'
 import { createSession, resolveAuthMode } from './auth.js'
 import { createTeamSession } from './team-auth.js'
 import { createLinkIndex } from './links.js'
+import { createManualLink } from './manual-link.js'
 import { createProvider } from './provider.js'
 import { createDispatch } from './dispatch.js'
 import { createAgentWorkitemApi } from './create-workitems.js'
@@ -57,6 +58,7 @@ const DEFAULTS = {
   maxItems: 200,
   maxPerSync: 50,
   cacheTtlMs: 60_000,
+  linksSource: 'shadow',
   requestIntervalMs: 200,
   retries: 2,
   timeoutMs: 20_000,
@@ -248,6 +250,20 @@ export async function startWitopsCore(ctx, rawConfig) {
       links,
       provider,
       onChanged: () => clearReadCache(),
+    })
+
+    const manualLink = createManualLink({
+      ctx,
+      config,
+      links,
+      provider,
+      fetchItem: async (type, id) => {
+        const found = await fetchDetail({ session, client, type, id })
+        if (!found) return null
+        return normalizeItem({ ...found.detail, type })
+      },
+      clearReadCache,
+      logger: ctx.log,
     })
 
     // 与 witops-web 的 detailTypes 一致：0 工单 / 2 缺陷 / 3 需求 / 4 任务。
@@ -1081,6 +1097,7 @@ export async function startWitopsCore(ctx, rawConfig) {
       client,
       dispatch,
       links,
+      manualLink,
       agentApi,
       agentSkillSync,
       teamMode,

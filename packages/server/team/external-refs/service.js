@@ -190,6 +190,7 @@ export function claimExternalRef(
     payload = null,
     ownerPluginId = null,
     ttlSeconds = null,
+    archived = false,
     actorUserId = null,
     actorAgentId = null,
     allowedNamespaces = null,
@@ -232,18 +233,30 @@ export function claimExternalRef(
     audit(db, { action: 'external_ref.expire', row: found, detail: { reason: 'ttl' } })
   }
   const existing = expired ? null : found
-  if (existing && existing.task_uid !== uid) throw conflictError(existing)
+  if (existing && existing.task_uid !== uid) {
+    // 旧数据可能把 slug 写进 task_uid；同一 taskKey 视为同一任务，惰性改写。
+    const sameTask = taskKey && existing.task_key && existing.task_key === taskKey
+    if (!sameTask) throw conflictError(existing)
+    db.prepare(`UPDATE task_external_ref SET task_uid = ?, updated_at = ? WHERE id = ?`).run(
+      uid,
+      at,
+      existing.id,
+    )
+    existing.task_uid = uid
+  }
 
   const state = reservationTtl == null ? 'active' : 'reserved'
+  const archivedFlag = archived ? 1 : 0
   if (existing) {
     db.prepare(
       `UPDATE task_external_ref
-       SET state = ?, payload_json = ?, task_key = ?, reservation_id = ?, reservation_expires_at = ?, updated_at = ?
+       SET state = ?, payload_json = ?, task_key = ?, archived = ?, reservation_id = ?, reservation_expires_at = ?, updated_at = ?
        WHERE id = ?`,
     ).run(
       state,
       payloadJson,
       taskKey,
+      archivedFlag,
       reservationTtl == null ? null : crypto.randomUUID(),
       expiresAt,
       at,
@@ -282,7 +295,7 @@ export function claimExternalRef(
          id, task_uid, project_id, task_space_id, namespace, ref, state,
          task_key, payload_json, reservation_id, reservation_expires_at,
          owner_plugin_id, legacy, archived, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?)`,
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`,
     ).run(
       id,
       uid,
@@ -296,6 +309,7 @@ export function claimExternalRef(
       reservationTtl == null ? null : crypto.randomUUID(),
       expiresAt,
       ownerPluginId,
+      archivedFlag,
       at,
       at,
     )

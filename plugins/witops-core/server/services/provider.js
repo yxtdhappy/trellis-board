@@ -47,6 +47,7 @@ export function createProvider({ ctx, config = {} }) {
     businessId,
     payload,
     ttlSeconds,
+    archived = false,
   }) {
     if (!available()) return { skipped: true, reason: 'capability_unavailable' }
     const ref = refOf({ type, businessId })
@@ -60,6 +61,7 @@ export function createProvider({ ctx, config = {} }) {
       taskKey,
       payload: { ...payload, type: Number(type) || null },
       ttlSeconds: ttlSeconds ?? null,
+      archived: archived === true,
     })
   }
 

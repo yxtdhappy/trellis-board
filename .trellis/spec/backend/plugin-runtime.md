@@ -150,8 +150,13 @@ plugins/<id>/
 ## 5. 任务写入
 
 - 插件写任务只能走 `ctx.tasks.create/assign/setStage/updateMeta`；宿主复用 `packages/server/actions.js` 与 `packages/server/metadata.js`。
-- `ctx.tasks.updateMeta` 只合并 `task.json.meta`，键白名单为 `witops` / `external` / `agent`，其它键抛 `TASK_REJECTED`；`meta.witops` 按对象合并，已存在的平台身份字段冲突时拒绝覆盖；`meta.external` 必须是 `[{ namespace, ref }]`（平台只校验形状，不解释语义），由宿主原子替换 `task.json`。
-- `taskKey` 固定为 `<repositoryId>::<relativeDir>`；`relativeDir` 形如 `11-04-<slug>`。
+- `ctx.tasks.updateMeta` 只合并 `task.json.meta`，键白名单为 `witops` / `external` / `agent`，其它键抛 `TASK_REJECTED`；`meta.witops` 按对象合并，已存在的平台身份字段冲突时拒绝覆盖；`meta.witops: null` 表示删除该键（手动解除关联用）；`meta.external` 必须是 `[{ namespace, ref }]`（平台只校验形状，不解释语义），由宿主原子替换 `task.json`。
+- `ctx.tasks.search({ repositoryId, query, includeArchived, limit })` 查 `sync_task_index`，可覆盖已归档任务；返回 `taskUid` / `taskKey` / `title` / `status` / `archived`，`taskUid` 从 `sync_archive_file` 或 `sync_task_space_file` 的 `task.json` 解析（`uid || id`）。
+- `ctx.external.claim` 支持 `archived`，写入 `task_external_ref.archived`；同一 `task_key` 的旧 slug 行会被改写为新 `taskUid`。
+- `taskKey` 形如 `<repositoryId>::<relativeDir>`；`relativeDir` 形如 `11-04-<slug>`。
+  `ctx.tasks.list` 的前缀是仓库 id，`ctx.tasks.search` 的前缀是索引里的项目名，两者可能不同；
+  跨来源合并时用 `taskUid` 去重，不要假设 `taskKey` 前缀一致。`ctx.tasks.get({ taskKey })`
+  同时接受仓库 id 与仓库名称。
 - 文件写入必须走原子替换；`task/create` 的 `extraFiles` 只允许任务目录内的相对路径。
 - 事件：宿主发布 `scan.completed`、`task.assigned`、`task.stage.changed`、`task.meta.changed`；`event/emit` 会回送到所有订阅者。
 

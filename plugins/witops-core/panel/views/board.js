@@ -84,7 +84,8 @@ function render() {
         const dir = task.taskKey.split('::')[1] || task.taskKey
         const short = dir.replace(/^\d{2}-\d{2}-/, '')
         const badge = chip(`${short} · ${task.status || 'unknown'}`)
-        badge.title = `${dir} · ${task.status || 'unknown'}`
+        badge.title = `${dir} · ${task.status || 'unknown'}${task.archived ? '（已归档）' : ''}`
+        if (task.archived) badge.classList.add('is-archived')
         const state = window.WitopsLinkBadge?.describe(task) ?? null
         if (state?.label) {
           badge.classList.add(state.className)
@@ -96,7 +97,13 @@ function render() {
       }
       trellis.append(wrap)
     } else {
-      trellis.textContent = '—'
+      const linkButton = document.createElement('button')
+      linkButton.type = 'button'
+      linkButton.className = 'tb-btn tb-btn-ghost tb-btn-sm trellis-link'
+      linkButton.textContent = '关联'
+      linkButton.title = '手动关联已有的 Trellis 任务'
+      linkButton.addEventListener('click', () => openLinkDialog(item))
+      trellis.append(linkButton)
     }
     tr.append(trellis)
 

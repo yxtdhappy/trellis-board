@@ -1133,3 +1133,121 @@ td.pick {
   border-style: dashed;
   color: var(--tb-muted, #64748b);
 }
+
+.trellis-link {
+  padding: 2px 8px;
+  font-size: 11px;
+}
+
+.trellis-cell .tb-chip.is-archived {
+  opacity: 0.75;
+  border-style: dashed;
+}
+
+#link-dialog .link-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+#link-dialog .link-hint {
+  min-height: 18px;
+  margin: 6px 0;
+  color: var(--tb-muted-fg);
+  font-size: 12px;
+}
+
+#link-dialog .link-hint.is-error {
+  color: var(--tb-danger);
+}
+
+#link-dialog .link-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: min(52vh, 420px);
+  overflow: auto;
+  padding-right: 4px;
+}
+
+.link-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--tb-border);
+  border-radius: var(--tb-radius);
+  background: var(--tb-surface);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.link-row:hover:not(:disabled) {
+  border-color: var(--tb-accent);
+}
+
+.link-row.is-selected {
+  border-color: var(--tb-accent);
+  background: color-mix(in srgb, var(--tb-accent) 10%, transparent);
+}
+
+.link-row:disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
+.link-row-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.link-row-title {
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.link-row-meta {
+  overflow: hidden;
+  color: var(--tb-muted-fg);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.link-row-side {
+  display: flex;
+  flex-shrink: 0;
+  gap: 4px;
+}
+
+.link-chip {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--tb-muted) 45%, transparent);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.link-chip.is-archived {
+  border: 1px dashed var(--tb-border);
+  background: transparent;
+  color: var(--tb-muted-fg);
+}
+
+.link-chip.is-occupied {
+  background: color-mix(in srgb, var(--tb-danger) 16%, transparent);
+  color: var(--tb-danger);
+}
+
+.link-chip.is-picked {
+  background: color-mix(in srgb, var(--tb-accent) 18%, transparent);
+  color: var(--tb-accent);
+}

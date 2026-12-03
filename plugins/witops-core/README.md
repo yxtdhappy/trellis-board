@@ -56,11 +56,13 @@
 
 WitOps 工作项与 Trellis 任务的关联由平台原语承载，不再只靠 `task.json.meta.witops`：
 
-- 真源：`task.json.meta.external = [{ namespace, ref, payload }]`，`namespace` 固定为 `witops@prod`（可用 `config.externalNamespace` 覆盖）。
-- `ref` 由本插件定义：需求 `requirement:<id>`，缺陷/任务/工单 `workitem:<id>`。
-- 服务端把它们派生进 `task_external_ref` 表，`(namespace, ref)` 全局唯一，冲突时进入 `conflict` 等待裁决。
+- 权威事实：`task_external_ref` 表。`(namespace, ref)` 全局唯一，冲突时进入 `conflict` 等待裁决。
+- 稳定身份：`task_uid` 取 `task.json.uid || task.json.id`；旧数据里的 slug 行会在同一 `task_key` 认领时惰性改写。
+- `ref` 由本插件定义：需求 `requirement:<id>`，缺陷/任务/工单 `workitem:<id>`；`namespace` 固定为 `witops@prod`（可用 `config.externalNamespace` 覆盖）。
+- 自动建任务仍会 best-effort 镜像 `task.json.meta.external = [{ namespace, ref, payload }]`；手动关联以 DB 为准，活跃任务再镜像，**归档任务只写 DB**，不会重建 `task.json`。
 - 插件通过 `ctx.external.*` 认领/查询/解绑；能力不可用或冲突时**不阻断建任务**，面板里显示「待同步」「冲突」徽标。
-- 关联数据源由 `config.linksSource` 控制：`file`（默认，只读 task.json）、`shadow`（服务端补状态）、`server`（只读服务端）。
+- 关联数据源由 `config.linksSource` 控制：`file`（只读 task.json）、`shadow`（默认，DB 为准、文件补状态）、`server`（只读服务端）。
+- 手动关联入口：面板列表 Trellis 列的「关联」按钮与详情弹窗的「关联 Trellis 任务」；接口为 `GET /trellis-tasks`、`POST /link`、`DELETE /link`，冲突返回 409（`TRELLIS_TASK_OCCUPIED` / `WITOPS_ITEM_LINKED`）。
 
 ## Agent 创建 API
 

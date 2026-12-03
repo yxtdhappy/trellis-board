@@ -53,7 +53,23 @@ const state = {
 const bridge = window.TrellisBridge.create()
 const { chip, confirm } = window.TrellisUI
 // 详情弹窗走插件自己的 /item-detail，不再依赖浏览器 WitOps 会话。
-const detailDialog = window.WitopsDetail?.create({ bridge }) ?? null
+const linkDialog = window.WitopsLinkDialog?.create({ bridge }) ?? null
+const detailDialog = window.WitopsDetail?.create({ bridge, linkDialog }) ?? null
+
+function openLinkDialog(item, onDone) {
+  if (!linkDialog || !item?.id) return
+  void linkDialog.open(item, (result, task) => {
+    onDone?.(result, task)
+    if (!onDone) {
+      state.notice = result?.mirrorError
+        ? `已关联 ${task?.relativeDir || task?.taskKey}，但 task.json 镜像失败：${result.mirrorError}`
+        : result?.syncStatus === 'db-only'
+          ? `已关联 ${task?.relativeDir || task?.taskKey}（归档任务只写数据库）`
+          : `已关联 ${task?.relativeDir || task?.taskKey}`
+      void load(true)
+    }
+  })
+}
 
 function openItemDetail(item) {
   if (!detailDialog || !item?.id) return
