@@ -199,3 +199,26 @@
 ### Status
 
 [OK] **Completed**
+
+
+## Session 72: 修复 Windows CI workflow 测试失败
+<!-- trellis-session: v=2 fp=e0b33d95f7665847 -->
+
+**Date**: 2026-12-03
+**Task**: 修复 Windows CI workflow 测试失败
+**Package**: server
+**Branch**: `main`
+
+### Summary
+
+修复 Windows CI (run 47016660076) 中 plugin-boundary 硬编码路径、task-uid 硬编码日期以及 trellis-kit overlay 未同步 task.py/task_store.py 导致的 7 个测试失败。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `ced1ed0` | fix(test): 修复 Windows CI 路径/日期硬编码并同步 trellis-kit overlay |
+
+### Status
+
+[OK] **Completed**
