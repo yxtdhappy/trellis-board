@@ -1,0 +1,49 @@
+{
+  "id": "fix-search-text-controlled-assignee",
+  "uid": "01a239e3-7a73-7ad6-956b-5d9e1d8ff922",
+  "name": "fix-search-text-controlled-assignee",
+  "title": "修复受控任务改派负责人后搜索被过滤",
+  "description": "修复控制面覆盖任务负责人/标题后 sync_task_index.search_text 未同步及待落地任务漏写入负责人导致顶部搜索过滤掉任务的问题，并兼容存量索引行查询",
+  "status": "completed",
+  "dev_type": null,
+  "task_type": "simple",
+  "work_type": "backend",
+  "scope": null,
+  "package": "server",
+  "priority": "P2",
+  "creator": "flyfly6",
+  "assignee": "flyfly6",
+  "createdAt": "2026-12-03",
+  "completedAt": "2026-12-03",
+  "branch": "main",
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": "f0b645c87ddb24eea8cf1fbab3c48f1c09b69870",
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "label_source": "user-explicit",
+    "check_binding": {
+      "commit": "f0b645c87ddb24eea8cf1fbab3c48f1c09b69870",
+      "base": "b800496957a51747c306ab2e6bc8fd2a53d48d34",
+      "scope": [
+        "packages/server/team/task-index/index-write.js",
+        "packages/server/team/task-index/query.js",
+        "packages/server/test/team-task-index-v10.test.js",
+        "packages/server/test/team-gitless-http.test.js"
+      ],
+      "diff": "sha256:58b3cd20ddec11bfa4d66323923006925976fab8cc5d8e9d97cff34474585485",
+      "report_sha256": "640f28a81725b1776832986278d486e43e8d840d9654d4c02bf597e2a195e5ef"
+    },
+    "commits": [
+      "f0b645c87ddb24eea8cf1fbab3c48f1c09b69870"
+    ],
+    "commit_set_at": "2026-12-03T11:27:21",
+    "task_type_updated_at": "2026-12-03T11:27:38",
+    "task_type_updated_reason": "修复索引写入与查询兜底，轻量简单任务"
+  }
+}
