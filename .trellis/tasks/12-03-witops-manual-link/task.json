@@ -31,6 +31,12 @@
     "commits": [
       "bc173b1cb1456af8070e2c1221aac91820a17f46"
     ],
-    "commit_set_at": "2026-12-03T16:55:48"
+    "commit_set_at": "2026-12-03T16:55:48",
+    "check_override": {
+      "by": "kanyifei",
+      "reason": "用户明确要求提交并归档；ego + 4401/4517 手工验收完成，插件 124/124、server 629/629 通过",
+      "commit": "bc173b1cb1456af8070e2c1221aac91820a17f46",
+      "at": "2026-12-03T16:58:41"
+    }
   }
 }
