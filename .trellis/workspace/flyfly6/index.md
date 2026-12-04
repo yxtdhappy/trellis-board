@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-2.md`
-- **Total Sessions**: 73
+- **Total Sessions**: 74
 - **Last Active**: 2026-12-03
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-2.md` | ~247 | Active |
+| `journal-2.md` | ~270 | Active |
 | `journal-1.md` | ~1990 | Archived |
 <!-- @@@/auto:active-documents -->
 
@@ -30,6 +30,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 74 | 2026-12-03 | 修复接入时本机配置未脱管 | `0241257` | `main` |
 | 73 | 2026-12-03 | 修复受控任务改派负责人后搜索被过滤 | `76342025` | `main` |
 | 72 | 2026-12-03 | 修复 Windows CI workflow 测试失败 | `ced1ed0` | `main` |
 | 71 | 2026-12-03 | 修复分支守卫暂停或解绑竞态下 BINDING_UNKNOWN 误报弹窗 | `f78a5da` | `main` |

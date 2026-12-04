@@ -245,3 +245,26 @@
 ### Status
 
 [OK] **Completed**
+
+
+## Session 74: 修复接入时本机配置未脱管
+<!-- trellis-session: v=2 fp=10393cf0d60dbb69 -->
+
+**Date**: 2026-12-03
+**Task**: 修复接入时本机配置未脱管
+**Package**: server
+**Branch**: `main`
+
+### Summary
+
+接入时按受管忽略规则取消 Git 跟踪并保留本地文件，保护暂存内容，兼容中文空格路径与初始化推送。独立检查及接入/Git回归通过。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `0241257` | fix(desktop): 接入时取消跟踪受管本机配置 |
+
+### Status
+
+[OK] **Completed**
