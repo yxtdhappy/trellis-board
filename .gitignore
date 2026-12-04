@@ -29,7 +29,6 @@ logs/
 
 # Local tooling and caches
 .playwright-mcp/
-/.agents/
 /.pi/
 /.claude/
 .cache/
@@ -78,7 +77,14 @@ packages/desktop/ui/
 # Local Paseo workspace config
 paseo.json
 
-# Trellis local state (local only)
-/.trellis/.template-hashes.json
 # Trellis local agent configs (local only)
 /.opencode/
+# Trellis shared initialization files (tracked by Board)
+!/.trellis/
+!/.trellis/**
+!/.gitignore
+!/AGENTS.md
+!/.gitattributes
+# Trellis local state (local only)
+/.agents/
+/.trellis/.template-hashes.json
