@@ -30,10 +30,13 @@ $('gen-run').addEventListener('click', async () => {
   button.disabled = true
   setGenHint('正在生成大纲，通常需要几十秒到两分钟…', 'muted')
   try {
-    const result = await bridge.post('/outlines/generate', {
+    const caseCount = Number($('gen-cases').value)
+    const job = await bridge.post('/outlines/generate', {
       title: $('gen-title').value,
       notes: $('gen-notes').value,
+      ...(Number.isInteger(caseCount) && caseCount > 0 ? { caseCount } : {}),
     })
+    const result = await waitOutlineJob(job.id)
     state.outlineDraft = result
     $('gen-preview').textContent = result.content
     $('gen-preview').hidden = false
@@ -75,3 +78,15 @@ $('gen-save').addEventListener('click', async () => {
     button.disabled = false
   }
 })
+
+/** 大纲生成改成异步任务后，这里按 2s 轮询；单次请求都很短，不受宿主 30s 超时影响。 */
+async function waitOutlineJob(jobId) {
+  for (let tick = 0; tick < 150; tick += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 2000))
+    const job = await bridge.get(`/outlines/generate?id=${encodeURIComponent(jobId)}`)
+    if (job.state === 'done' && job.result) return job.result
+    if (job.state === 'failed') throw new Error(job.error || '大纲生成失败')
+    setGenHint(`正在生成大纲，已等待 ${(tick + 1) * 2}s…`, 'muted')
+  }
+  throw new Error('大纲生成超时（5 分钟），请检查 LLM 配置后重试')
+}

@@ -71,6 +71,12 @@ function renderDetail(run) {
     ['阶段', run.paused ? `${run.stage}（已暂停，可继续下一阶段）` : run.stage || 'execute'],
     ['续跑', run.resumed ? '是（复用上次脚本）' : '否'],
     ['覆盖率', run.coveragePassed ? '通过' : '未通过'],
+    [
+      '脚本质量',
+      run.placeholderSteps
+        ? `占位步骤 ${run.placeholderSteps} 个、断言 ${run.assertionCount} 条（空壳用例 ${run.hollowCases.length} 个）`
+        : `占位步骤 0 个、断言 ${run.assertionCount} 条`,
+    ],
     ['地址', run.targetUrl],
     ['开始', formatTime(run.startedAt)],
     ['耗时', formatDuration(run.durationMs)],
@@ -83,6 +89,16 @@ function renderDetail(run) {
         el('span', { textContent: `${label}：` }),
         el('code', { textContent: String(value) }),
       ]),
+    )
+  }
+  if (run.hollowCases?.length) {
+    meta.append(
+      el('div', {
+        className: 'case-warning',
+        textContent: `以下用例没有任何可执行代码，执行时必然通过：${run.hollowCases
+          .map((item) => item.title || item.caseId)
+          .join('、')}`,
+      }),
     )
   }
   if (run.error) meta.append(el('div', { textContent: `错误：${run.error}` }))
@@ -98,8 +114,34 @@ function renderDetail(run) {
   const failedBox = $('failed-tests')
   failedBox.replaceChildren()
   const failed = Array.isArray(run.failedTests) ? run.failedTests : []
-  failedBox.hidden = failed.length === 0
-  if (failed.length) {
+  const cases = Array.isArray(run.caseResults) ? run.caseResults : []
+  failedBox.hidden = failed.length === 0 && cases.length === 0
+  if (cases.length) {
+    const passed = cases.filter((item) => item.status === 'passed').length
+    const failedCases = cases.filter((item) => item.status === 'failed').length
+    failedBox.append(
+      el('div', {
+        className: 'failed-title',
+        textContent: `用例结果（${passed} 通过 / ${failedCases} 失败 / 共 ${cases.length}）`,
+      }),
+    )
+    cases.forEach((item, index) => {
+      const row = el('div', { className: `case-row case-${item.status}` })
+      row.append(el('span', { className: 'case-status', textContent: CASE_STATUS[item.status] || item.status }))
+      row.append(el('span', { className: 'case-title', textContent: item.title }))
+      if (item.status === 'failed' && run.status !== 'running') {
+        const caseIndex = caseIndexFromTitle(item.title, index + 1)
+        const button = el('button', {
+          className: 'tb-btn tb-btn-ghost tb-btn-sm',
+          type: 'button',
+          textContent: '重跑此用例',
+        })
+        button.addEventListener('click', () => void rerunCase(run.id, caseIndex))
+        row.append(button)
+      }
+      failedBox.append(row)
+    })
+  } else if (failed.length) {
     failedBox.append(
       el('div', { className: 'failed-title', textContent: `失败用例（${failed.length}）` }),
     )
@@ -177,3 +219,29 @@ $('cancel').addEventListener('click', async () => {
     setHint(error.message)
   }
 })
+
+const CASE_STATUS = { passed: '通过', failed: '失败', skipped: '跳过', unknown: '未知' }
+
+/** Playwright 标题形如 `x.spec.ts › 用例 3：名称`，取其中的大纲用例编号用于单用例重跑。 */
+function caseIndexFromTitle(title, fallback) {
+  const match = /用例\s*(\d+)/.exec(String(title || ''))
+  const value = match ? Number(match[1]) : 0
+  return Number.isInteger(value) && value > 0 ? value : fallback
+}
+
+async function rerunCase(runId, caseIndex) {
+  setHint(`正在重跑用例 ${caseIndex}…`, 'muted')
+  try {
+    const result = await bridge.post('/runs/resume', {
+      id: runId,
+      action: 'cases',
+      caseIndexes: [caseIndex],
+    })
+    state.selected = result.run.id
+    setHint(`已下发用例 ${caseIndex} 的重跑`, 'muted')
+    await loadRuns()
+    startPolling()
+  } catch (error) {
+    setHint(error.message)
+  }
+}
