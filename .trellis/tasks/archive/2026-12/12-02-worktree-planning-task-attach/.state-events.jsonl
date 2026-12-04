@@ -1,5 +1,0 @@
-{"actor": "flyfly6", "at": "2026-12-02T09:11:15+00:00", "event": "task_type_set", "from": "planning", "from_value": null, "schemaVersion": 1, "task_type": "simple", "to": "planning"}
-{"actor": "flyfly6", "at": "2026-12-02T09:16:45+00:00", "event": "status_transition", "from": "planning", "reason": "task.py start", "schemaVersion": 1, "to": "in_progress"}
-{"actor": "flyfly6", "at": "2026-12-02T09:28:43+00:00", "base": "3dfb399fee7c3c0b20804ddc216f7de6e3784e6f", "diff": "sha256:b2ec668a29f921c9ed524ec7b98406942617d153cc5262913a5574fb17a1221c", "event": "check_stamped", "from": "in_progress", "schemaVersion": 1, "scope": ["packages/desktop/src-tauri/src/agent/worktree"], "to": "in_progress"}
-{"actor": "flyfly6", "at": "2026-12-02T09:32:10+00:00", "check_bound": true, "check_override_bound": false, "commit": "f0dd558b8565e7df1eb40daeec58e1212a6b546c", "event": "commit_set", "from": "in_progress", "schemaVersion": 1, "to": "in_progress"}
-{"actor": "flyfly6", "at": "2026-12-02T09:33:08+00:00", "event": "status_transition", "from": "in_progress", "reason": "task.py archive", "schemaVersion": 1, "to": "completed"}

@@ -254,6 +254,14 @@ HTTP 层把完整 board 持久化到 SQLite `scan_cache` 单行，并用 `SCAN_S
   active Agent。
 - `sync_task_command` 的 `pending -> delivered -> running -> succeeded|failed|cancelled` 状态变更必须
   使用条件更新；过期 `delivered/running` 租约恢复 `pending`，不能并发执行同一命令。
+- 建任务命令（`POST /api/tasks`，`commandType=create_task`）必须带 `projectId` 且等于目标 taskSpace 的
+  `project_id`；校验在落库前完成，失败不产生命令也不产生 `sync_task` 行。改派命令可省略 `projectId`，
+  填了就必须一致。
+- 取消从未被 Agent 领取的建任务命令时，必须在同一事务删除对应的 `sync_task`
+  `materialization_state='pending'` 行，并刷新索引；`readPendingTasks` 按
+  `materialization_state IN ('pending','claimed') AND archived=0` 投影卡片，只改命令状态会让卡片
+  永久停在「规划中」且没有删除入口。`claimed`/`materialized` 行不得删除，仍走
+  `rollbackCommandClaim` / 归档语义。
 - `sync_conflict` 只保存待处理冲突摘要；`sync_conflict_backup` 只在覆盖服务端时保存双方正文；
   `sync_file_audit` append-only，不保存完整历史正文。
 - `sync_task_space_scan_cache` 以 taskSpace、`indexed_revision` 和 `indexed_archive_revision` 隔离，

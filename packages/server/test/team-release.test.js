@@ -132,6 +132,7 @@ test('Team 发布边界不再依赖服务端 Git，命令成功前不生成正�
   const operation = runtime.services.taskCommands.enqueue(actor, {
     commandType: 'create_task',
     taskSpaceId: attached.taskSpace.id,
+    projectId: attached.project.id,
     assigneeUserId: user.id,
     title: '发布后创建',
     taskType: 'simple',

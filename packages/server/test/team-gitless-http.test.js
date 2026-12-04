@@ -263,6 +263,7 @@ test('Team HTTP 使用任务空间快照和在线 Agent 命令，不暴露旧 Gi
     cookie: session,
     body: {
       taskSpaceId,
+      projectId: attached.body.project.id,
       assigneeUserId: login.body.user.id,
       title: '零监听任务',
       priority: 'P2',
@@ -272,6 +273,50 @@ test('Team HTTP 使用任务空间快照和在线 Agent 命令，不暴露旧 Gi
       idempotencyKey: 'without-listener',
     },
   })
+  // 建任务必须声明 projectId，且必须与任务空间所属项目一致：服务端 400，不落命令也不落占位任务。
+  const commandCountBefore = runtime.db
+    .prepare('SELECT COUNT(*) AS count FROM sync_task_command')
+    .get().count
+  const taskCountBefore = runtime.db.prepare('SELECT COUNT(*) AS count FROM sync_task').get().count
+  const missingProject = await request(runtime, '/api/tasks', {
+    method: 'POST',
+    cookie: session,
+    body: {
+      taskSpaceId,
+      assigneeUserId: login.body.user.id,
+      title: '缺少项目',
+      priority: 'P2',
+      slug: 'missing-project',
+      idempotencyKey: 'missing-project',
+    },
+  })
+  assert.equal(missingProject.status, 400)
+  assert.match(missingProject.body.error, /创建任务必须声明 projectId/)
+
+  const mismatchedProject = await request(runtime, '/api/tasks', {
+    method: 'POST',
+    cookie: session,
+    body: {
+      taskSpaceId,
+      projectId: 'another-project',
+      assigneeUserId: login.body.user.id,
+      title: '项目不匹配',
+      priority: 'P2',
+      slug: 'mismatched-project',
+      idempotencyKey: 'mismatched-project',
+    },
+  })
+  assert.equal(mismatchedProject.status, 400)
+  assert.match(mismatchedProject.body.error, /任务空间不属于该项目/)
+  assert.equal(
+    runtime.db.prepare('SELECT COUNT(*) AS count FROM sync_task_command').get().count,
+    commandCountBefore,
+  )
+  assert.equal(
+    runtime.db.prepare('SELECT COUNT(*) AS count FROM sync_task').get().count,
+    taskCountBefore,
+  )
+
   assert.equal(withoutListener.status, 202)
   assert.equal(withoutListener.body.operation.status, 'pending')
   assert.equal(withoutListener.body.operation.targetUserId, login.body.user.id)
@@ -954,6 +999,7 @@ test('Team HTTP 使用任务空间快照和在线 Agent 命令，不暴露旧 Gi
     cookie: session,
     body: {
       taskSpaceId,
+      projectId: attached.body.project.id,
       assigneeUserId: enrolled.body.userId || login.body.user.id,
       title: '客户端创建任务',
       description: '由在线 Agent 创建',

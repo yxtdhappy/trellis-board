@@ -181,11 +181,26 @@ export function createTasks({ statements, views, leases, now = () => new Date() 
     return { rolledBack: Number(result.changes) === 1, leaseReleased }
   }
 
+  /**
+   * 撤回一条从未被 Agent 领取的建任务命令。
+   *
+   * 只靠 cancel() 改命令状态不够：`sync_task` 里那条 `materialization_state='pending'` 的占位行
+   * 会被 `readPendingTasks` 一直投影成看板上的「规划中」卡片，而取消后的命令不会再被领取，
+   * 于是卡片既不会被物化也不会消失，也没有删除入口。所以这里连带删掉占位行。
+   * 语句自带 `materialization_state='pending'` 条件，claimed/materialized 的行不会被误删。
+   */
+  function discardPendingTask(taskSpaceId, executionTaskKey) {
+    if (!taskSpaceId || !executionTaskKey) return false
+    const result = statements.deletePendingTask.run(taskSpaceId, executionTaskKey)
+    return Number(result.changes) === 1
+  }
+
   return {
     resolveAssignee,
     createPendingTask,
     assignPendingTask,
     completeCommand,
     rollbackCommandClaim,
+    discardPendingTask,
   }
 }

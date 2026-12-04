@@ -88,3 +88,4 @@ paseo.json
 # Trellis local state (local only)
 /.agents/
 /.trellis/.template-hashes.json
+.trellis/tasks/**/.state-events.jsonl
