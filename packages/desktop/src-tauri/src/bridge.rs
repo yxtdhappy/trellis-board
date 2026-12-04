@@ -255,7 +255,15 @@ impl Bridge {
                     .and_then(Value::as_str)
                     .unwrap_or("always")
                     .to_string();
-                appearance_save(&self.store.paths.root, &theme, &font_size, &notify_mode)?;
+                let show_task_count_badges =
+                    args.get("showTaskCountBadges").and_then(Value::as_bool);
+                appearance_save(
+                    &self.store.paths.root,
+                    &theme,
+                    &font_size,
+                    &notify_mode,
+                    show_task_count_badges,
+                )?;
                 Ok(
                     serde_json::to_value(appearance_load(&self.store.paths.root))
                         .unwrap_or(Value::Null),
@@ -920,6 +928,22 @@ struct Appearance {
     font_size: String,
     #[serde(default)]
     notify_mode: String,
+    #[serde(
+        default = "default_task_count_badges",
+        deserialize_with = "deserialize_task_count_badges"
+    )]
+    show_task_count_badges: bool,
+}
+
+fn default_task_count_badges() -> bool {
+    true
+}
+
+fn deserialize_task_count_badges<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<bool, D::Error> {
+    let value = <serde_json::Value as serde::Deserialize>::deserialize(deserializer)?;
+    Ok(value.as_bool().unwrap_or(true))
 }
 
 /// 外观偏好落在 Agent 数据目录内，避免 headless 进程往桌面端目录写文件。
@@ -932,6 +956,7 @@ fn appearance_load(root: &Path) -> Appearance {
         theme: "system".to_string(),
         font_size: "md".to_string(),
         notify_mode: "always".to_string(),
+        show_task_count_badges: true,
     };
     let Ok(raw) = std::fs::read_to_string(appearance_path(root)) else {
         return fallback();
@@ -955,6 +980,7 @@ fn appearance_save(
     theme: &str,
     font_size: &str,
     notify_mode: &str,
+    show_task_count_badges: Option<bool>,
 ) -> Result<(), String> {
     let parent = appearance_path(root);
     let temp = parent.with_extension(format!("json.{}.tmp", std::process::id()));
@@ -962,6 +988,7 @@ fn appearance_save(
         "theme": theme,
         "fontSize": font_size,
         "notifyMode": notify_mode,
+        "showTaskCountBadges": show_task_count_badges.unwrap_or_else(|| appearance_load(root).show_task_count_badges),
     }))
     .map_err(|error| format!("无法序列化外观偏好: {error}"))?;
     std::fs::write(&temp, payload).map_err(|error| format!("无法写入外观偏好: {error}"))?;

@@ -30,3 +30,11 @@ export function resolveTheme(theme, prefersDark) {
 export function fontPixels(size) {
   return FONT_SIZES[normalizeFontSize(size)]
 }
+
+export const DEFAULT_SHOW_TASK_COUNT_BADGES = true
+export const TASK_COUNT_BADGES_STORAGE_KEY = 'trellis-show-task-count-badges'
+
+export function normalizeShowTaskCountBadges(value) {
+  if (value === false || value === 'false') return false
+  return DEFAULT_SHOW_TASK_COUNT_BADGES
+}

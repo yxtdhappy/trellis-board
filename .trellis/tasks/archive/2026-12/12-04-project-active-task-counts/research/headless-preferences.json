@@ -1,0 +1,27 @@
+{
+  "initial": {
+    "fontSize": "md",
+    "notifyMode": "always",
+    "showTaskCountBadges": true,
+    "theme": "system"
+  },
+  "preserved": {
+    "fontSize": "md",
+    "notifyMode": "always",
+    "showTaskCountBadges": false,
+    "theme": "light"
+  },
+  "stored": {
+    "fontSize": "md",
+    "notifyMode": "always",
+    "showTaskCountBadges": false,
+    "theme": "light"
+  },
+  "pass": true,
+  "afterRestart": {
+    "fontSize": "md",
+    "notifyMode": "always",
+    "showTaskCountBadges": false,
+    "theme": "light"
+  }
+}

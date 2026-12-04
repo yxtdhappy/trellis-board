@@ -22,6 +22,7 @@ export type Project = {
   role?: string | null
   scanStatus?: string
   lastScanAt?: string | null
+  activeTaskCount?: number | null
   taskCount?: number
   ownershipInboxCount?: number
   [key: string]: unknown
@@ -42,6 +43,7 @@ export type TaskSpace = {
   status: string
   revision: number
   indexedRevision: number
+  boardActiveTaskCount?: number | null
   role?: string | null
   readOnly?: boolean
   canManage?: boolean

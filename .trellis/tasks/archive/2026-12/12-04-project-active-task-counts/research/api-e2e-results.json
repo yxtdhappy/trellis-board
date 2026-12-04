@@ -1,0 +1,321 @@
+{
+  "topology": {
+    "pid": 5084,
+    "startedAt": "2026-12-04T08:27:33.314Z",
+    "origin": "http://127.0.0.1:4399",
+    "dataDir": "C:\\projects\\_trellis-board-e2e\\project-active-task-counts\\server-1796372853258",
+    "main": {
+      "project": {
+        "id": "b8cf95cd-3718-440f-a593-66914b6ce595",
+        "name": "mdp-backend-service-with-long-project-name",
+        "remoteUrl": "https://example.com/qa/mdp-backend-service-with-long-project-name",
+        "remoteIdentityHash": "3871820aae85e8ffb728b21d35765d4de576948e68af73d9a7e27e9ee2639d44",
+        "baselineBranch": "main",
+        "ownerTeamId": "qa-team",
+        "ownerTeamName": "验收团队",
+        "teamId": "qa-team",
+        "teamName": "验收团队",
+        "status": "active",
+        "taskSpaces": [],
+        "trellisDevId": null,
+        "members": [],
+        "workspaceMembers": [
+          "badge-qa"
+        ],
+        "syncStatus": "current",
+        "health": "active"
+      },
+      "taskSpace": {
+        "id": "cf289dd8-9b63-4c70-a138-e074618461a6",
+        "projectId": "b8cf95cd-3718-440f-a593-66914b6ce595",
+        "branchName": "main",
+        "isBaseline": true,
+        "isWorktree": false,
+        "status": "active",
+        "revision": 0,
+        "indexedRevision": 0,
+        "lastError": null,
+        "role": "lead",
+        "readOnly": false,
+        "canManage": true,
+        "lifecycleStatus": "active",
+        "retiredAt": null,
+        "retiredByUserId": null,
+        "retiredReason": null,
+        "taskCount": 0,
+        "fileCount": 0,
+        "activeTaskCount": 0,
+        "archivedTaskCount": 0,
+        "lastActivityAt": null,
+        "unarchivedTaskTitles": [],
+        "approvedBindingCount": 1,
+        "onlineListenerCount": 0,
+        "listenerReportedBindingCount": 0,
+        "lastListenerAt": null,
+        "listenerState": "unknown_legacy"
+      },
+      "binding": {
+        "id": "347229d0-543d-43b3-ba04-3af6e02b0d23",
+        "agentId": "qa-agent",
+        "taskSpaceId": "cf289dd8-9b63-4c70-a138-e074618461a6",
+        "projectId": "b8cf95cd-3718-440f-a593-66914b6ce595",
+        "branchName": "main",
+        "status": "approved",
+        "readOnly": false
+      },
+      "replacedBindings": []
+    },
+    "feature": {
+      "project": {
+        "id": "b8cf95cd-3718-440f-a593-66914b6ce595",
+        "name": "mdp-backend-service-with-long-project-name",
+        "remoteUrl": "https://example.com/qa/mdp-backend-service-with-long-project-name",
+        "remoteIdentityHash": "3871820aae85e8ffb728b21d35765d4de576948e68af73d9a7e27e9ee2639d44",
+        "baselineBranch": "main",
+        "ownerTeamId": "qa-team",
+        "ownerTeamName": "验收团队",
+        "teamId": "qa-team",
+        "teamName": "验收团队",
+        "status": "active",
+        "taskSpaces": [],
+        "trellisDevId": null,
+        "members": [],
+        "workspaceMembers": [
+          "badge-qa"
+        ],
+        "syncStatus": "current",
+        "health": "active"
+      },
+      "taskSpace": {
+        "id": "1971d370-5b23-4dad-9e08-c50d05159b29",
+        "projectId": "b8cf95cd-3718-440f-a593-66914b6ce595",
+        "branchName": "fix/B72611-redundant-null-validation-and-workflowTaskParamMapper-regression-check",
+        "isBaseline": false,
+        "isWorktree": false,
+        "status": "active",
+        "revision": 0,
+        "indexedRevision": 0,
+        "lastError": null,
+        "role": "lead",
+        "readOnly": false,
+        "canManage": true,
+        "lifecycleStatus": "active",
+        "retiredAt": null,
+        "retiredByUserId": null,
+        "retiredReason": null,
+        "taskCount": 0,
+        "fileCount": 0,
+        "activeTaskCount": 0,
+        "archivedTaskCount": 0,
+        "lastActivityAt": null,
+        "unarchivedTaskTitles": [],
+        "approvedBindingCount": 1,
+        "onlineListenerCount": 0,
+        "listenerReportedBindingCount": 0,
+        "lastListenerAt": null,
+        "listenerState": "unknown_legacy"
+      },
+      "binding": {
+        "id": "27fddea8-da47-47d0-8c68-5f69a01cd905",
+        "agentId": "qa-agent",
+        "taskSpaceId": "1971d370-5b23-4dad-9e08-c50d05159b29",
+        "projectId": "b8cf95cd-3718-440f-a593-66914b6ce595",
+        "branchName": "fix/B72611-redundant-null-validation-and-workflowTaskParamMapper-regression-check",
+        "status": "approved",
+        "readOnly": false
+      },
+      "replacedBindings": []
+    },
+    "empty": {
+      "project": {
+        "id": "b8cf95cd-3718-440f-a593-66914b6ce595",
+        "name": "mdp-backend-service-with-long-project-name",
+        "remoteUrl": "https://example.com/qa/mdp-backend-service-with-long-project-name",
+        "remoteIdentityHash": "3871820aae85e8ffb728b21d35765d4de576948e68af73d9a7e27e9ee2639d44",
+        "baselineBranch": "main",
+        "ownerTeamId": "qa-team",
+        "ownerTeamName": "验收团队",
+        "teamId": "qa-team",
+        "teamName": "验收团队",
+        "status": "active",
+        "taskSpaces": [],
+        "trellisDevId": null,
+        "members": [],
+        "workspaceMembers": [
+          "badge-qa"
+        ],
+        "syncStatus": "current",
+        "health": "active"
+      },
+      "taskSpace": {
+        "id": "2513155f-c7b8-4e3f-87fe-eabb958e9043",
+        "projectId": "b8cf95cd-3718-440f-a593-66914b6ce595",
+        "branchName": "feature/no-active-tasks",
+        "isBaseline": false,
+        "isWorktree": false,
+        "status": "active",
+        "revision": 0,
+        "indexedRevision": 0,
+        "lastError": null,
+        "role": "lead",
+        "readOnly": false,
+        "canManage": true,
+        "lifecycleStatus": "active",
+        "retiredAt": null,
+        "retiredByUserId": null,
+        "retiredReason": null,
+        "taskCount": 0,
+        "fileCount": 0,
+        "activeTaskCount": 0,
+        "archivedTaskCount": 0,
+        "lastActivityAt": null,
+        "unarchivedTaskTitles": [],
+        "approvedBindingCount": 1,
+        "onlineListenerCount": 0,
+        "listenerReportedBindingCount": 0,
+        "lastListenerAt": null,
+        "listenerState": "unknown_legacy"
+      },
+      "binding": {
+        "id": "978eaee3-2f28-4fac-9e7e-325732368398",
+        "agentId": "qa-agent",
+        "taskSpaceId": "2513155f-c7b8-4e3f-87fe-eabb958e9043",
+        "projectId": "b8cf95cd-3718-440f-a593-66914b6ce595",
+        "branchName": "feature/no-active-tasks",
+        "status": "approved",
+        "readOnly": false
+      },
+      "replacedBindings": []
+    },
+    "second": {
+      "project": {
+        "id": "6d2df7d0-b10f-4bc9-aade-36a5147eb63b",
+        "name": "empty-project",
+        "remoteUrl": "https://example.com/qa/empty-project",
+        "remoteIdentityHash": "2657fbd8f51fdaf54939f0c0f9452b303da356d8cbe59aa6c9d4281cf97203fe",
+        "baselineBranch": "main",
+        "ownerTeamId": "qa-team",
+        "ownerTeamName": "验收团队",
+        "teamId": "qa-team",
+        "teamName": "验收团队",
+        "status": "active",
+        "taskSpaces": [],
+        "trellisDevId": null,
+        "members": [],
+        "workspaceMembers": [
+          "badge-qa"
+        ],
+        "syncStatus": "current",
+        "health": "active"
+      },
+      "taskSpace": {
+        "id": "a2ff7de9-1432-434e-a72f-22cf6d6cd20e",
+        "projectId": "6d2df7d0-b10f-4bc9-aade-36a5147eb63b",
+        "branchName": "main",
+        "isBaseline": true,
+        "isWorktree": false,
+        "status": "active",
+        "revision": 0,
+        "indexedRevision": 0,
+        "lastError": null,
+        "role": "lead",
+        "readOnly": false,
+        "canManage": true,
+        "lifecycleStatus": "active",
+        "retiredAt": null,
+        "retiredByUserId": null,
+        "retiredReason": null,
+        "taskCount": 0,
+        "fileCount": 0,
+        "activeTaskCount": 0,
+        "archivedTaskCount": 0,
+        "lastActivityAt": null,
+        "unarchivedTaskTitles": [],
+        "approvedBindingCount": 1,
+        "onlineListenerCount": 0,
+        "listenerReportedBindingCount": 0,
+        "lastListenerAt": null,
+        "listenerState": "unknown_legacy"
+      },
+      "binding": {
+        "id": "6f4f1d39-438f-4e6f-95dc-5f678dd97cf9",
+        "agentId": "qa-agent",
+        "taskSpaceId": "a2ff7de9-1432-434e-a72f-22cf6d6cd20e",
+        "projectId": "6d2df7d0-b10f-4bc9-aade-36a5147eb63b",
+        "branchName": "main",
+        "status": "approved",
+        "readOnly": false
+      },
+      "replacedBindings": []
+    }
+  },
+  "passed": true,
+  "checks": [
+    "project=108",
+    "main=105",
+    "branch=3",
+    "empty=0",
+    "page=100,total=108",
+    "ETag304",
+    "no permission: empty",
+    "filters independent",
+    "archived branch=0,project=105",
+    "ETag changes"
+  ],
+  "requests": [
+    {
+      "method": "POST",
+      "url": "/api/auth/login",
+      "status": 200,
+      "requestId": "937911fa-6e36-460a-8a08-eab73e631323"
+    },
+    {
+      "method": "GET",
+      "url": "/api/team/status",
+      "status": 200,
+      "requestId": "008f1d49-0c14-4797-bb84-ab92496379e7"
+    },
+    {
+      "method": "GET",
+      "url": "/api/tasks/query?projectIds=b8cf95cd-3718-440f-a593-66914b6ce595&limit=100",
+      "status": 200,
+      "requestId": "aeb777ff-7b50-440a-97b1-040adf584ba4"
+    },
+    {
+      "method": "GET",
+      "url": "/api/team/status",
+      "status": 304,
+      "requestId": "805e4e33-edac-4f1b-8268-e5a9be42f58a"
+    },
+    {
+      "method": "POST",
+      "url": "/api/auth/login",
+      "status": 200,
+      "requestId": "42e91db3-07b6-441e-af71-1d115b255012"
+    },
+    {
+      "method": "GET",
+      "url": "/api/team/status",
+      "status": 200,
+      "requestId": "0cebb7c6-b95a-4b37-8d75-58f96c1ea0bb"
+    },
+    {
+      "method": "GET",
+      "url": "/api/tasks/query?q=no-matches&scope=mine",
+      "status": 200,
+      "requestId": "007176c9-32f3-45b8-98f4-902ec752eecf"
+    },
+    {
+      "method": "GET",
+      "url": "/api/team/status",
+      "status": 200,
+      "requestId": "7f07eab8-a2e1-4188-9307-8b5b525c4d66"
+    },
+    {
+      "method": "GET",
+      "url": "/api/team/status",
+      "status": 200,
+      "requestId": "3806c7d6-b7f1-4439-b36a-c2faa3436224"
+    }
+  ]
+}

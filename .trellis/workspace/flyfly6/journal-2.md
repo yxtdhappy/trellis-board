@@ -295,3 +295,38 @@
 ### Next Steps
 
 - 构建新版客户端后现场验证真实 WitOps 登录与完整退出重启。
+
+
+## Session 76: 项目与分支任务统计徽标及显示偏好
+<!-- trellis-session: v=2 fp=f21d60c478f61a8b -->
+
+**Date**: 2026-12-04
+**Task**: 项目与分支任务统计徽标及显示偏好
+**Package**: web
+**Branch**: `main`
+
+### Summary
+
+完成项目和分支未归档任务计数、零值隐藏、长名称完整提示、图标避让及默认开启的本机显示开关；按用户要求 inline 实施与验证，已提交并归档。
+
+### Main Changes
+
+- 服务端批量聚合授权项目/分支任务数，复用基线副本规则，不受列表分页或筛选影响。
+- 项目栏首行名称和数字、次行状态和操作按钮；偏好设置统一开关，桌面和本机桥持久化并兼容旧配置。
+- 排查强制清理被执行策略拦截，以普通删除完成临时数据清理；用户级 Codex 审批配置按授权独立调整，未纳入仓库提交。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `bbc5869` | feat: 展示项目与分支任务统计并支持显示开关 |
+
+### Testing
+
+- [OK] yarn test：906 passed，26 skipped，0 failed；定向 server/web 33 passed。
+- [OK] TypeScript、Web lint、Web/desktop-ui 构建、Rust appearance 测试及 desktop/headless 编译通过。
+- [OK] 本机 API E2E、真实 Tauri/WebView2、Tabbit、四档字号与移动侧栏、偏好进程重启恢复验证通过。
+
+### Status
+
+[OK] **Completed**

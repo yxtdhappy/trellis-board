@@ -1,3 +1,4 @@
+import { normalizeTaskCount } from '@/lib/project-task-counts.js'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   api,
@@ -528,6 +529,7 @@ export function useBoard(): BoardController {
       teamName?: string
       syncBranch?: string | null
       taskSpaces?: Project['taskSpaces']
+      activeTaskCount?: unknown
       ownershipInboxCount?: unknown
       ownership_inbox_count?: unknown
     }
@@ -551,6 +553,7 @@ export function useBoard(): BoardController {
           teamName?: string
           syncBranch?: string | null
           taskSpaces?: Project['taskSpaces']
+          activeTaskCount?: unknown
           ownershipInboxCount?: unknown
           ownership_inbox_count?: unknown
         } => Boolean(row?.id) && (filters.teamId === 'all' || row.teamId === filters.teamId),
@@ -561,6 +564,11 @@ export function useBoard(): BoardController {
         name: row.name || row.id,
         path: row.path || '',
         syncBranch: row.syncBranch || null,
+        activeTaskCount: normalizeTaskCount(row.activeTaskCount),
+        taskSpaces: row.taskSpaces?.map((space) => ({
+          ...space,
+          boardActiveTaskCount: normalizeTaskCount(space.boardActiveTaskCount),
+        })),
         ownershipInboxCount: normalizeOwnershipInboxCount(
           row.ownershipInboxCount ?? row.ownership_inbox_count,
         ),

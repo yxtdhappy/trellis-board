@@ -1,3 +1,5 @@
+import { useAppearance } from '@/app/theme'
+import { ProjectNameButton } from './ProjectNameButton'
 import { useState } from 'react'
 import { BookOpenCheck, FolderGit2, Unlink2, Upload, Users } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -71,6 +73,7 @@ export function ProjectEntry(props: ProjectEntryProps) {
     onQuickAgent,
     onOpenCompanySpec,
   } = props
+  const { showTaskCountBadges } = useAppearance()
   const openConflicts = onOpenConflicts
   const openInitialReview = onOpenInitialReview
   const detachAssociation = onDetach
@@ -115,93 +118,95 @@ export function ProjectEntry(props: ProjectEntryProps) {
       <div
         className={
           current === project.id
-            ? 'flex items-center rounded-lg border border-primary/40 bg-primary/15 text-foreground'
-            : 'flex items-center rounded-lg border border-transparent hover:bg-sidebar-accent/60'
+            ? 'flex flex-col rounded-lg border border-primary/40 bg-primary/15 text-foreground'
+            : 'flex flex-col rounded-lg border border-transparent hover:bg-sidebar-accent/60'
         }
       >
-        <button
-          type="button"
-          onClick={() => onSelect(project.id)}
-          className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left"
-          title={project.name}
-        >
-          <StatusDot className={view?.dotClassName || 'bg-chart-3'} />
-          <span className="min-w-0">
-            <span className="block truncate text-xs font-medium">{project.name}</span>
-            {view ? (
-              <span
-                className={cn('block truncate text-2xs', view.textClassName)}
-                title={view.detail || view.label}
-                aria-live="polite"
-              >
-                {view.label}
-                {view.detail ? <span className="sr-only">，详情：{view.detail}</span> : null}
-              </span>
-            ) : null}
-          </span>
-        </button>
-        {current === 'all' && projectInboxCount > 0 ? (
-          <StatusPill
-            tone="warning"
-            size="xs"
-            className="mr-1 py-0.5"
-            title={`待归属任务 ${projectInboxCount}`}
-          >
-            待归属任务 {projectInboxCount}
-          </StatusPill>
-        ) : null}
-        {invoke && activeTaskSpace ? (
-          activeAssociation?.status === 'approved' ? (
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    variant="ghost"
-                    size="icon-xs"
-                    className="mr-0.5 shrink-0 text-muted-foreground"
-                    aria-label={`查看 ${project.name} 的公司开发规范`}
-                    onClick={() => onOpenCompanySpec(activeAssociation.repoPath)}
-                  />
-                }
-              >
-                <BookOpenCheck className="size-3.5" aria-hidden="true" />
-              </TooltipTrigger>
-              <TooltipContent>公司开发规范</TooltipContent>
-            </Tooltip>
-          ) : null
-        ) : null}
-        {invoke && activeTaskSpace ? (
-          activeAssociation?.status === 'approved' ? (
-            <ProjectEntryBranchActions
-              project={project}
-              taskSpace={activeTaskSpace}
-              association={activeAssociation}
-              viewLabel={activeView?.label || ''}
-              onRebind={setRebindAssociation}
-              onQuickAgent={setQuickAgentTaskSpaceId}
-            />
+        <ProjectNameButton
+          name={project.name}
+          count={project.activeTaskCount}
+          showCount={showTaskCountBadges}
+          dotClassName={view?.dotClassName || 'bg-chart-3'}
+          detail={view ? [view.label, view.detail].filter(Boolean).join('；') : null}
+          onSelect={() => onSelect(project.id)}
+        />
+        <div className="flex min-w-0 items-center gap-1 pr-1 pb-0.5 pl-5">
+          {view ? (
+            <span
+              className={cn('min-w-0 flex-1 truncate text-2xs', view.textClassName)}
+              title={view.detail || view.label}
+              aria-live="polite"
+            >
+              {view.label}
+            </span>
           ) : (
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    variant="ghost"
-                    size="icon-xs"
-                    className="mr-1.5 shrink-0 text-muted-foreground"
-                    aria-label={`${activeAssociation ? '重新关联' : '关联'} ${project.name} ${activeTaskSpace.branchName} 的本地 Git 仓库`}
-                    disabled={inspectingProject}
-                    onClick={() => void onStartOnboarding()}
-                  />
-                }
+            <span className="flex-1" />
+          )}
+          <div className="flex shrink-0 items-center gap-0.5">
+            {current === 'all' && projectInboxCount > 0 ? (
+              <StatusPill
+                tone="warning"
+                size="xs"
+                className="mr-1 py-0.5"
+                title={`待归属任务 ${projectInboxCount}`}
               >
-                <FolderGit2 className="size-3.5" aria-hidden="true" />
-              </TooltipTrigger>
-              <TooltipContent>
-                {activeAssociation ? '重新关联本地 Git 仓库' : '关联本地 Git 仓库'}
-              </TooltipContent>
-            </Tooltip>
-          )
-        ) : null}
+                待归属任务 {projectInboxCount}
+              </StatusPill>
+            ) : null}
+            {invoke && activeTaskSpace ? (
+              activeAssociation?.status === 'approved' ? (
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <Button
+                        variant="ghost"
+                        size="icon-xs"
+                        className="mr-0.5 shrink-0 text-muted-foreground"
+                        aria-label={`查看 ${project.name} 的公司开发规范`}
+                        onClick={() => onOpenCompanySpec(activeAssociation.repoPath)}
+                      />
+                    }
+                  >
+                    <BookOpenCheck className="size-3.5" aria-hidden="true" />
+                  </TooltipTrigger>
+                  <TooltipContent>公司开发规范</TooltipContent>
+                </Tooltip>
+              ) : null
+            ) : null}
+            {invoke && activeTaskSpace ? (
+              activeAssociation?.status === 'approved' ? (
+                <ProjectEntryBranchActions
+                  project={project}
+                  taskSpace={activeTaskSpace}
+                  association={activeAssociation}
+                  viewLabel={activeView?.label || ''}
+                  onRebind={setRebindAssociation}
+                  onQuickAgent={setQuickAgentTaskSpaceId}
+                />
+              ) : (
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <Button
+                        variant="ghost"
+                        size="icon-xs"
+                        className="mr-1.5 shrink-0 text-muted-foreground"
+                        aria-label={`${activeAssociation ? '重新关联' : '关联'} ${project.name} ${activeTaskSpace.branchName} 的本地 Git 仓库`}
+                        disabled={inspectingProject}
+                        onClick={() => void onStartOnboarding()}
+                      />
+                    }
+                  >
+                    <FolderGit2 className="size-3.5" aria-hidden="true" />
+                  </TooltipTrigger>
+                  <TooltipContent>
+                    {activeAssociation ? '重新关联本地 Git 仓库' : '关联本地 Git 仓库'}
+                  </TooltipContent>
+                </Tooltip>
+              )
+            ) : null}
+          </div>
+        </div>
       </div>
       {conflictAssociation ? (
         <button
@@ -328,119 +333,114 @@ export function ProjectEntry(props: ProjectEntryProps) {
                       : 'flex flex-col rounded-md border border-transparent text-2xs text-muted-foreground hover:bg-sidebar-accent/50 hover:text-foreground'
                   }
                 >
-                  <div className="flex items-center">
-                    <button
-                      type="button"
-                      onClick={() => onSelectTaskSpace(taskSpace.id)}
-                      className="flex min-w-0 flex-1 items-start gap-1.5 px-2 py-1 text-left"
-                      title={branchTitle || taskSpace.branchName}
-                    >
-                      <span
-                        className={cn(
-                          'mt-1 size-1 shrink-0 rounded-full',
-                          listenerView?.dotClassName || branchView?.dotClassName || 'bg-chart-3',
-                        )}
-                        aria-hidden="true"
-                      />
-                      <span className="min-w-0 flex-1">
-                        <span className="flex items-center gap-1">
-                          <span className="min-w-0 flex-1 truncate">{taskSpace.branchName}</span>
-                          {branchPaused ? (
-                            <span className="shrink-0 text-2xs font-medium text-destructive">
-                              已暂停
-                            </span>
-                          ) : null}
+                  <ProjectNameButton
+                    name={taskSpace.branchName}
+                    count={taskSpace.boardActiveTaskCount}
+                    showCount={showTaskCountBadges}
+                    detail={branchTitle}
+                    dotClassName={
+                      listenerView?.dotClassName || branchView?.dotClassName || 'bg-chart-3'
+                    }
+                    onSelect={() => onSelectTaskSpace(taskSpace.id)}
+                  />
+                  <div className="flex min-w-0 items-center gap-1 pr-1 pb-1 pl-5">
+                    <div className="min-w-0 flex-1" title={branchTitle}>
+                      {branchPaused ? (
+                        <span className="block text-2xs font-medium text-destructive">已暂停</span>
+                      ) : null}
+                      {listenerView ? (
+                        <>
+                          <span className="block truncate text-2xs leading-3 text-muted-foreground">
+                            {listenerView.counts}
+                          </span>
+                          <span
+                            className={cn(
+                              'block truncate text-2xs leading-3',
+                              listenerView.textClassName,
+                            )}
+                          >
+                            {listenerView.label}
+                          </span>
+                        </>
+                      ) : null}
+                      {detachPending ? (
+                        <span className="block truncate text-2xs leading-3 text-warning">
+                          服务端解绑待确认
                         </span>
-                        {listenerView ? (
-                          <>
-                            <span className="block truncate text-2xs leading-3 text-muted-foreground">
-                              {listenerView.counts}
-                            </span>
-                            <span
-                              className={cn(
-                                'block truncate text-2xs leading-3',
-                                listenerView.textClassName,
-                              )}
-                            >
-                              {listenerView.label}
-                            </span>
-                          </>
-                        ) : null}
-                        {detachPending ? (
-                          <span className="block truncate text-2xs leading-3 text-warning">
-                            服务端解绑待确认
-                          </span>
-                        ) : null}
-                        {worktreeStatus?.archiveSyncPending ? (
-                          <span className="block truncate text-2xs leading-3 text-warning">
-                            等待归档同步
-                          </span>
-                        ) : null}
-                        {worktreeStatus?.lastVisibilityError ? (
-                          <span className="block truncate text-2xs leading-3 text-warning">
-                            可见性检查失败
-                          </span>
-                        ) : null}
-                      </span>
-                    </button>
-                    {branchAssociation?.status === 'approved' &&
-                    !branchAssociation.readOnly &&
-                    branchAssociation.deferredCount > 0 ? (
-                      <Button
-                        variant="ghost"
-                        size="icon-xs"
-                        className="mr-1 size-5 shrink-0 text-warning hover:bg-background hover:text-warning disabled:opacity-60"
-                        aria-label={`上传 ${taskSpace.branchName} 的 ${branchAssociation.deferredCount} 个本地任务`}
-                        title={`上传本地任务${deferredDetails ? `：${deferredDetails}` : ''}`}
-                        disabled={syncingDeferredTaskSpace !== null}
-                        onClick={() => void syncDeferredTasks(branchAssociation)}
-                      >
-                        <Upload
-                          className={
-                            syncingDeferredTaskSpace === taskSpace.id
-                              ? 'size-3 animate-pulse'
-                              : 'size-3'
-                          }
-                          aria-hidden="true"
-                        />
-                      </Button>
-                    ) : null}
-                    {taskSpace.canManage ? (
-                      <Tooltip>
-                        <TooltipTrigger
-                          render={
-                            <Button
-                              variant="ghost"
-                              size="icon-xs"
-                              className="mr-1 size-5 shrink-0 text-muted-foreground hover:bg-background"
-                              aria-label={`查看 ${taskSpace.branchName} 的分支监听详情`}
-                              onClick={() => setListenerTaskSpace(taskSpace)}
-                            />
-                          }
+                      ) : null}
+                      {worktreeStatus?.archiveSyncPending ? (
+                        <span className="block truncate text-2xs leading-3 text-warning">
+                          等待归档同步
+                        </span>
+                      ) : null}
+                      {worktreeStatus?.lastVisibilityError ? (
+                        <span className="block truncate text-2xs leading-3 text-warning">
+                          可见性检查失败
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="flex shrink-0 items-center gap-0.5">
+                      {branchAssociation?.status === 'approved' &&
+                      !branchAssociation.readOnly &&
+                      branchAssociation.deferredCount > 0 ? (
+                        <Button
+                          variant="ghost"
+                          size="icon-xs"
+                          className="shrink-0 text-warning hover:bg-background hover:text-warning disabled:opacity-60"
+                          aria-label={`上传 ${taskSpace.branchName} 的 ${branchAssociation.deferredCount} 个本地任务`}
+                          title={`上传本地任务${deferredDetails ? `：${deferredDetails}` : ''}`}
+                          disabled={syncingDeferredTaskSpace !== null}
+                          onClick={() => void syncDeferredTasks(branchAssociation)}
                         >
-                          <Users className="size-3" aria-hidden="true" />
-                        </TooltipTrigger>
-                        <TooltipContent>查看分支监听详情</TooltipContent>
-                      </Tooltip>
-                    ) : null}
-                    {branchAssociation?.status === 'approved' ? (
-                      <Button
-                        variant="ghost"
-                        size="icon-xs"
-                        className="mr-1 size-5 shrink-0 text-muted-foreground hover:bg-background hover:text-destructive"
-                        aria-label={`不再同步 ${taskSpace.branchName}`}
-                        title={detachPending ? '服务端解绑待确认' : '不再同步此分支'}
-                        disabled={detachPending || detachingTaskSpace !== null}
-                        onClick={() => void detachAssociation(branchAssociation)}
-                      >
-                        <Unlink2
-                          className={
-                            detachingTaskSpace === taskSpace.id ? 'size-3 animate-pulse' : 'size-3'
-                          }
-                          aria-hidden="true"
-                        />
-                      </Button>
-                    ) : null}
+                          <Upload
+                            className={
+                              syncingDeferredTaskSpace === taskSpace.id
+                                ? 'size-3 animate-pulse'
+                                : 'size-3'
+                            }
+                            aria-hidden="true"
+                          />
+                        </Button>
+                      ) : null}
+                      {taskSpace.canManage ? (
+                        <Tooltip>
+                          <TooltipTrigger
+                            render={
+                              <Button
+                                variant="ghost"
+                                size="icon-xs"
+                                className="shrink-0 text-muted-foreground hover:bg-background"
+                                aria-label={`查看 ${taskSpace.branchName} 的分支监听详情`}
+                                onClick={() => setListenerTaskSpace(taskSpace)}
+                              />
+                            }
+                          >
+                            <Users className="size-3" aria-hidden="true" />
+                          </TooltipTrigger>
+                          <TooltipContent>查看分支监听详情</TooltipContent>
+                        </Tooltip>
+                      ) : null}
+                      {branchAssociation?.status === 'approved' ? (
+                        <Button
+                          variant="ghost"
+                          size="icon-xs"
+                          className="shrink-0 text-muted-foreground hover:bg-background hover:text-destructive"
+                          aria-label={`不再同步 ${taskSpace.branchName}`}
+                          title={detachPending ? '服务端解绑待确认' : '不再同步此分支'}
+                          disabled={detachPending || detachingTaskSpace !== null}
+                          onClick={() => void detachAssociation(branchAssociation)}
+                        >
+                          <Unlink2
+                            className={
+                              detachingTaskSpace === taskSpace.id
+                                ? 'size-3 animate-pulse'
+                                : 'size-3'
+                            }
+                            aria-hidden="true"
+                          />
+                        </Button>
+                      ) : null}
+                    </div>
                   </div>
                   {showOwnershipAction || showInitialReviewAction ? (
                     <div className="flex flex-wrap items-center gap-1 pr-2 pb-1 pl-4.5">

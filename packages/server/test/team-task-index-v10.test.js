@@ -8,7 +8,7 @@ import { createTaskSnapshotService } from '../team/task-snapshot-service.js'
 import { createTaskSpaceIndex } from '../team/task-space-index.js'
 import { createTaskSpaceService } from '../team/task-space-service.js'
 
-function setup({ autoIndex = true, withTaskControl = false } = {}) {
+function setup({ autoIndex = true, withTaskControl = false, snapshotNow } = {}) {
   const db = openDatabase({
     databaseFile: ':memory:',
     fallbackRepositories: [],
@@ -56,6 +56,7 @@ function setup({ autoIndex = true, withTaskControl = false } = {}) {
   let index = null
   const taskControl = withTaskControl ? createTaskControlService({ db }) : null
   const snapshots = createTaskSnapshotService({
+    ...(snapshotNow ? { now: snapshotNow } : {}),
     db,
     taskSpaces,
     taskControl,
@@ -1360,6 +1361,13 @@ test('全部项目查询覆盖多个项目与分支，并保持权限、筛选�
       (error) => error.status === 400 && error.code === 'INVALID_INPUT',
     )
 
+    const counts = ctx.index.activeTaskCounts(actor)
+    assert.equal(counts.projects.get(dev.project.id), 3)
+    assert.equal(counts.projects.get(other.project.id), 1)
+    assert.equal(counts.taskSpaces.get(ctx.taskSpaceId), 2)
+    assert.equal(counts.taskSpaces.get(dev.taskSpace.id), 1)
+    assert.equal(counts.taskSpaces.get(other.taskSpace.id), 1)
+
     const oneProject = ctx.index.queryTasks(actor, { projectIds: [dev.project.id] })
     assert.equal(oneProject.total, 3)
     assert.ok(oneProject.tasks.every((task) => task.projectId === dev.project.id))
@@ -1584,6 +1592,66 @@ test('存量索引行 search_text 滞后时仍可按 assignee_dev_id 和 title �
     assert.equal(ctx.index.queryTasks(actor, { q: '%' }).total, 0)
     assert.equal(ctx.index.queryTasks(actor, { q: '_' }).total, 0)
     assert.equal(ctx.index.queryTasks(actor, { q: '\\' }).total, 0)
+  } finally {
+    await ctx.index.close()
+    ctx.db.close()
+  }
+})
+
+test('项目与分支计数不受单页限制，排除归档与失去权限或停用的空间', async () => {
+  let tick = Date.now()
+  const ctx = setup({ autoIndex: false, snapshotNow: () => new Date((tick += 1100)) })
+  try {
+    const actor = ctx.taskSpaces.actorContext('user-1')
+    const projectId = ctx.taskSpaces.listReadable(actor)[0].id
+    assert.equal(ctx.index.activeTaskCounts(actor).projects.get(projectId), 0)
+    assert.equal(ctx.index.activeTaskCounts(actor).taskSpaces.get(ctx.taskSpaceId), 0)
+    const tasks = Array.from({ length: 105 }, (_, i) =>
+      withTaskFields(files(`count-${i}`), {
+        status: ['planning', 'in_progress', 'completed'][i % 3],
+        ...(i === 0 ? { children: ['count-1'] } : i === 1 ? { parent: 'count-0' } : {}),
+      }),
+    )
+    tasks.forEach((files, i) =>
+      ctx.snapshots.applyChanges(ctx.agent, ctx.taskSpaceId, {
+        batchId: `batch-counts-${i}`,
+        clientSequence: i + 1,
+        files,
+      }),
+    )
+    await ctx.index.materializeNow(ctx.taskSpaceId)
+    const counts = () => ctx.index.activeTaskCounts(actor)
+    const page = ctx.index.queryTasks(actor, { limit: 100 })
+    assert.equal(page.tasks.length, 100)
+    assert.equal(page.total, 105)
+    assert.equal(counts().projects.get(projectId), 105)
+    assert.equal(counts().taskSpaces.get(ctx.taskSpaceId), 105)
+    assert.equal(ctx.index.queryTasks(actor, { q: 'not-found', scope: 'mine' }).total, 0)
+    assert.equal(counts().projects.get(projectId), 105)
+    ctx.db
+      .prepare(
+        'UPDATE sync_task_index SET archived = 1 WHERE task_space_id = ? AND execution_task_key = ?',
+      )
+      .run(ctx.taskSpaceId, `${ctx.taskSpaceId}::count-0`)
+    assert.equal(counts().projects.get(projectId), 104)
+    ctx.db
+      .prepare('DELETE FROM sync_task_index WHERE task_space_id = ? AND execution_task_key = ?')
+      .run(ctx.taskSpaceId, `${ctx.taskSpaceId}::count-1`)
+    assert.equal(counts().projects.get(projectId), 103)
+    ctx.db
+      .prepare("UPDATE sync_task_space SET status = 'disabled' WHERE id = ?")
+      .run(ctx.taskSpaceId)
+    assert.equal(counts().projects.get(projectId), 0)
+    assert.equal(counts().taskSpaces.has(ctx.taskSpaceId), false)
+    ctx.db
+      .prepare("UPDATE sync_task_space SET status = 'active', retired_at = ? WHERE id = ?")
+      .run(new Date().toISOString(), ctx.taskSpaceId)
+    assert.equal(counts().projects.get(projectId), 0)
+    ctx.db.prepare('UPDATE sync_task_space SET retired_at = NULL WHERE id = ?').run(ctx.taskSpaceId)
+    assert.equal(counts().projects.get(projectId), 103)
+    ctx.db.prepare('DELETE FROM sync_project_team_access WHERE project_id = ?').run(projectId)
+    assert.equal(counts().projects.has(projectId), false)
+    assert.equal(counts().taskSpaces.size, 0)
   } finally {
     await ctx.index.close()
     ctx.db.close()

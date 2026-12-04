@@ -791,3 +791,8 @@ pub fn take_pending_share_link(
 
 - `agent/heartbeat.rs` 单测：`classify` 四分类、超时后仍调度下一轮、退避翻倍且封顶 60s、`bounded` 超时返回 `false`。
 - 手工：重启服务端后 60s 内 `agent_device.last_seen_at` 恢复前进，`desktop.log` 出现「心跳失败 → 心跳恢复」。
+
+
+## Scenario: 任务统计徽标设备偏好
+
+`appearance_load/save` 新增兼容字段 `showTaskCountBadges`（默认 true）。保存调用保持 `ensure_board_caller` 校验；参数省略时保留已存值。本机桥的对应结构和读写必须同步。字段校验、旧配置、原子保存与测试契约见 [项目与分支任务计数](../../frontend/project-task-counts.md)。
