@@ -18,3 +18,7 @@ export function normalizeFontSize(value: unknown): FontSize
 export function normalizeNotifyMode(value: unknown): NotifyMode
 export function resolveTheme(theme: unknown, prefersDark: boolean): 'light' | 'dark'
 export function fontPixels(size: unknown): number
+
+export const DEFAULT_SHOW_TASK_COUNT_BADGES: boolean
+export const TASK_COUNT_BADGES_STORAGE_KEY: string
+export function normalizeShowTaskCountBadges(value: unknown): boolean

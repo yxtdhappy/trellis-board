@@ -9,6 +9,7 @@ import {
   addDays,
   normalizeFilters,
   bindList,
+  withoutBaselineDuplicateSql,
   stableTaskIdSql,
   publicRow,
   stringList,
@@ -65,18 +66,7 @@ export function queryTasks(deps, actor, input = {}) {
   const where = [
     `t.task_space_id IN (${bindList(scope.taskSpaceIds)})`,
     't.archived = ?',
-    `NOT EXISTS (
-      SELECT 1
-      FROM sync_project owner
-      JOIN sync_task_space baseline
-        ON baseline.project_id = owner.id
-       AND baseline.branch_name = owner.baseline_branch
-      JOIN sync_task_index baseline_task
-        ON baseline_task.task_space_id = baseline.id
-       AND baseline_task.execution_task_key = baseline.id || '::' || ${stableTaskIdSql('t')}
-      WHERE owner.id = t.project_id
-        AND baseline.id <> t.task_space_id
-    )`,
+    withoutBaselineDuplicateSql(),
   ]
   const params = [...scope.taskSpaceIds, filters.archived ? 1 : 0]
   if (filters.scope === 'mine') {
@@ -317,4 +307,27 @@ export function resolveQueryScope(deps, actor, input) {
       ),
     ].sort(),
   }
+}
+
+// Project rail totals share the default query scope and baseline suppression, but no UI filters.
+export function activeTaskCounts(deps, actor) {
+  const scope = resolveQueryScope(deps, actor, {})
+  const projects = new Map(scope.projectIds.map((id) => [id, 0]))
+  const taskSpaces = new Map(scope.taskSpaceIds.map((id) => [id, 0]))
+  if (!scope.taskSpaceIds.length) return { projects, taskSpaces }
+  const rows = deps.db
+    .prepare(`
+    SELECT t.project_id, t.task_space_id, COUNT(*) AS count
+    FROM sync_task_index t
+    WHERE t.task_space_id IN (${bindList(scope.taskSpaceIds)})
+      AND t.archived = 0 AND ${withoutBaselineDuplicateSql()}
+    GROUP BY t.project_id, t.task_space_id
+  `)
+    .all(...scope.taskSpaceIds)
+  for (const row of rows) {
+    const count = Number(row.count)
+    taskSpaces.set(row.task_space_id, count)
+    projects.set(row.project_id, (projects.get(row.project_id) || 0) + count)
+  }
+  return { projects, taskSpaces }
 }

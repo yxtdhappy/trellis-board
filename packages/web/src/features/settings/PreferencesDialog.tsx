@@ -1,4 +1,5 @@
 import { XIcon } from 'lucide-react'
+import { Switch } from '@/components/ui/switch'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -79,6 +80,8 @@ export function PreferencesDialog({
     fontSize,
     fontPixels,
     notifyMode,
+    showTaskCountBadges,
+    setShowTaskCountBadges,
     setTheme,
     setFontSize,
     setNotifyMode,
@@ -177,6 +180,23 @@ export function PreferencesDialog({
                 调整后文字与间距一起等比缩放，界面整体随之放大。
               </p>
             </div>
+          </section>
+
+          <section className="flex items-center justify-between gap-4">
+            <div className="min-w-0">
+              <label htmlFor="task-count-badges" className="text-xs font-semibold text-foreground">
+                显示任务统计徽标
+              </label>
+              <p id="task-count-badges-description" className="mt-1 text-xs text-muted-foreground">
+                同时显示项目和分支的进行中任务数，零任务不显示。
+              </p>
+            </div>
+            <Switch
+              id="task-count-badges"
+              checked={showTaskCountBadges}
+              onCheckedChange={setShowTaskCountBadges}
+              aria-describedby="task-count-badges-description"
+            />
           </section>
 
           <section className="flex flex-col gap-2.5">

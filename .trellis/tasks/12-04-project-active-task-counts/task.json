@@ -26,6 +26,20 @@
   "relatedFiles": [],
   "notes": "",
   "meta": {
-    "label_source": "user-explicit"
+    "label_source": "user-explicit",
+    "frontend_evidence": [
+      {
+        "type": "e2e",
+        "artifact": ".trellis/tasks/12-04-project-active-task-counts/e2e-report.md",
+        "at": "2026-12-04T17:00:13"
+      }
+    ],
+    "frontend_evidence_at": "2026-12-04T17:00:13",
+    "check_override": {
+      "by": "flyfly6",
+      "reason": "用户明确要求 inline 模式且不使用子智能体；主会话已完成全量测试、API E2E、真实客户端与浏览器验证，采用 inline-self-check。提交后将覆盖绑定到最终工作提交。",
+      "commit": null,
+      "at": "2026-12-04T17:00:53"
+    }
   }
 }

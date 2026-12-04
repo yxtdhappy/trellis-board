@@ -9,6 +9,7 @@ export type Project = {
   taskSpaces?: TaskSpace[]
   trellisDevId?: string | null
   ownershipInboxCount?: number
+  activeTaskCount?: number | null
 }
 
 export type LiveSyncStatus = 'pending' | 'syncing' | 'ready' | 'error'

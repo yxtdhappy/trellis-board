@@ -364,6 +364,22 @@ test('Team HTTP 使用任务空间快照和在线 Agent 命令，不暴露旧 Gi
   assert.equal(statusProject.agents.approved, 1)
   assert.equal(statusProject.agents.online, 1)
   assert.equal(statusProject.ownershipInboxCount, 0)
+  const countPage = await request(
+    runtime,
+    `/api/tasks/query?taskSpaceId=${encodeURIComponent(taskSpaceId)}`,
+    { cookie: session },
+  )
+  assert.equal(statusProject.activeTaskCount, countPage.body.total)
+  assert.equal(
+    statusProject.taskSpaces.find((space) => space.id === taskSpaceId).boardActiveTaskCount,
+    countPage.body.total,
+  )
+  assert.equal(
+    status.body.associationProjects.find((project) => project.id === statusProject.id)
+      .activeTaskCount,
+    countPage.body.total,
+  )
+
   assert.equal('ownershipPendingCount' in statusProject, false)
 
   const initialStatusEtag = status.headers.etag

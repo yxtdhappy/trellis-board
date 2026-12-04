@@ -92,6 +92,8 @@ ETag、缓存键和游标绑定用户、团队、项目/taskSpace 集合哈希�
 改变归档查询的 ETag、缓存键和游标。`/api/team/status` 同时返回 `queryRevision` 与 `archiveRevision`，
 `statusEtag` 覆盖两者；不新增 SSE 事件名。
 
+`/api/team/status` 还提供 `projects[].activeTaskCount` 与 `taskSpaces[].boardActiveTaskCount`，与默认未归档任务查询共享授权空间和基线副本排除规则；`associationProjects` 同步这些字段。原始分支 `activeTaskCount` 保持管理统计语义。详细契约见 [项目与分支任务计数](../frontend/project-task-counts.md)。
+
 ### SQLite v15
 
 新模式只使用以下表；旧 `project_live_*`、`team_project`、`git_operation`、`git_credential`

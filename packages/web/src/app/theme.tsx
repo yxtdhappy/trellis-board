@@ -2,6 +2,9 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { ReactNode } from 'react'
 import { applyMarkdownTheme } from '@/lib/markdown-theme'
 import {
+  DEFAULT_SHOW_TASK_COUNT_BADGES,
+  TASK_COUNT_BADGES_STORAGE_KEY,
+  normalizeShowTaskCountBadges,
   DEFAULT_FONT_SIZE,
   DEFAULT_NOTIFY_MODE,
   DEFAULT_THEME,
@@ -25,6 +28,8 @@ type AppearanceContextValue = {
   notifyMode: NotifyMode
   setTheme: (theme: ThemePreference) => void
   setFontSize: (fontSize: FontSize) => void
+  showTaskCountBadges: boolean
+  setShowTaskCountBadges: (show: boolean) => void
   setNotifyMode: (mode: NotifyMode) => void
   resetAppearance: () => void
 }
@@ -47,6 +52,14 @@ function readInitialNotifyMode(): NotifyMode {
     return normalizeNotifyMode(localStorage.getItem(NOTIFY_MODE_STORAGE_KEY))
   } catch {
     return DEFAULT_NOTIFY_MODE
+  }
+}
+
+function readInitialTaskCountBadges(): boolean {
+  try {
+    return normalizeShowTaskCountBadges(localStorage.getItem(TASK_COUNT_BADGES_STORAGE_KEY))
+  } catch {
+    return DEFAULT_SHOW_TASK_COUNT_BADGES
   }
 }
 
@@ -91,6 +104,7 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
   const [theme, setThemeState] = useState<ThemePreference>(readInitialTheme)
   const [fontSize, setFontSizeState] = useState<FontSize>(readInitialFontSize)
   const [notifyMode, setNotifyModeState] = useState<NotifyMode>(readInitialNotifyMode)
+  const [showTaskCountBadges, setTaskCountBadgesState] = useState(readInitialTaskCountBadges)
   const [systemDark, setSystemDark] = useState(readSystemDark)
   const touched = useRef(false)
 
@@ -105,6 +119,10 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
         setThemeState(loaded.theme)
         setFontSizeState(loaded.fontSize)
         setNotifyModeState(loaded.notifyMode)
+        // Old desktop versions omit this field; retain the per-origin fallback.
+        if (payload && typeof payload === 'object' && 'showTaskCountBadges' in payload) {
+          setTaskCountBadgesState(normalizeShowTaskCountBadges(payload.showTaskCountBadges))
+        }
       })
       .catch(() => {
         /* 读取设备偏好失败时保持当前外观 */
@@ -142,15 +160,19 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
     storePreference(NOTIFY_MODE_STORAGE_KEY, notifyMode)
   }, [notifyMode])
 
+  useEffect(() => {
+    storePreference(TASK_COUNT_BADGES_STORAGE_KEY, String(showTaskCountBadges))
+  }, [showTaskCountBadges])
+
   // 只在用户真正改过外观时落盘，挂载时的初始值不回写设备偏好。
   useEffect(() => {
     if (!touched.current) return
     const invoke = desktopInvoke()
     if (!invoke) return
-    invoke('appearance_save', { theme, fontSize, notifyMode }).catch(() => {
+    invoke('appearance_save', { theme, fontSize, notifyMode, showTaskCountBadges }).catch(() => {
       /* 导航中或权限变化时保存失败，忽略 */
     })
-  }, [theme, fontSize, notifyMode])
+  }, [theme, fontSize, notifyMode, showTaskCountBadges])
 
   const setTheme = useCallback((next: ThemePreference) => {
     touched.current = true
@@ -164,11 +186,16 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
     touched.current = true
     setNotifyModeState(normalizeNotifyMode(next))
   }, [])
+  const setShowTaskCountBadges = useCallback((show: boolean) => {
+    touched.current = true
+    setTaskCountBadgesState(normalizeShowTaskCountBadges(show))
+  }, [])
   const resetAppearance = useCallback(() => {
     touched.current = true
     setThemeState(DEFAULT_THEME)
     setFontSizeState(DEFAULT_FONT_SIZE)
     setNotifyModeState(DEFAULT_NOTIFY_MODE)
+    setTaskCountBadgesState(DEFAULT_SHOW_TASK_COUNT_BADGES)
   }, [])
 
   const value = useMemo(
@@ -178,6 +205,8 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
       fontSize,
       fontPixels: fontPixels(fontSize),
       notifyMode,
+      showTaskCountBadges,
+      setShowTaskCountBadges,
       setTheme,
       setFontSize,
       setNotifyMode,
@@ -188,6 +217,8 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
       resolvedTheme,
       fontSize,
       notifyMode,
+      showTaskCountBadges,
+      setShowTaskCountBadges,
       setTheme,
       setFontSize,
       setNotifyMode,
