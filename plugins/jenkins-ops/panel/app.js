@@ -31,7 +31,7 @@ function mountCredentials() {
   if (!root || !window.TrellisCredentialsWidget) return
   credentialsWidget = window.TrellisCredentialsWidget.mount({
     root,
-    request: rpc,
+    request: (method, path, body) => bridge.request(method, path, body),
     systemId: 'jenkins',
   })
 }

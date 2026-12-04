@@ -1,0 +1,32 @@
+{
+  "id": "jenkins-ops-panel-init",
+  "uid": "01a23ea5-3c2d-742f-84ca-0c2a8c3f2444",
+  "name": "jenkins-ops-panel-init",
+  "title": "修复 jenkins-ops 面板初始化与凭据组件",
+  "description": "修复 jenkins-ops 面板：初始化时序竞态导致状态不加载、app.js 残留 rpc 引用导致凭据组件不挂载、凭据组件 CSS 绝对路径在客户端模式下失效",
+  "status": "in_progress",
+  "dev_type": null,
+  "task_type": "simple",
+  "work_type": "frontend",
+  "scope": null,
+  "package": "server",
+  "priority": "P2",
+  "creator": "kanyifei",
+  "assignee": "kanyifei",
+  "createdAt": "2026-12-04",
+  "completedAt": null,
+  "branch": "main",
+  "base_branch": "team-board",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "label_source": "user-explicit",
+    "task_type_updated_at": "2026-12-04T09:22:38"
+  }
+}
