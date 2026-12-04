@@ -268,3 +268,30 @@
 ### Status
 
 [OK] **Completed**
+
+
+## Session 75: 修复桌面插件凭据重启丢失
+<!-- trellis-session: v=2 fp=79004387b86489c7 -->
+
+**Date**: 2026-12-04
+**Task**: 修复桌面插件凭据重启丢失
+**Package**: desktop
+**Branch**: `main`
+
+### Summary
+
+补齐桌面共享 secrets 的 DPAPI 原子持久化与私有管道读写，统一配置引用与运行时读取，保护迁移及失败数据；Rust 12/12、Node 定向与独立检查通过，真实宿主 API E2E 覆盖保存、修改、重启读取、清除后重启。完整 EXE UI、安装升级及真实 WitOps 登录未验证，未推送或发布。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `111fef24` | fix(desktop): 修复客户端重启后插件账号密码丢失 |
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 构建新版客户端后现场验证真实 WitOps 登录与完整退出重启。
