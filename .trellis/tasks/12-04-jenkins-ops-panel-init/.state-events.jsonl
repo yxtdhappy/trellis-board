@@ -1,2 +1,0 @@
-{"actor": "kanyifei", "at": "2026-12-04T01:22:38+00:00", "event": "task_type_set", "from": "planning", "from_value": null, "schemaVersion": 1, "task_type": "simple", "to": "planning"}
-{"actor": "kanyifei", "at": "2026-12-04T01:27:55+00:00", "event": "status_transition", "from": "planning", "reason": "task.py start", "schemaVersion": 1, "to": "in_progress"}
