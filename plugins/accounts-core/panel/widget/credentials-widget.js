@@ -4,7 +4,7 @@
  * 用法（宿主面板内）：
  *   TrellisCredentialsWidget.mount({
  *     root: document.getElementById('credentials'),
- *     request: (method, path) => rpc(method, path),   // 该面板自己的 postMessage 桥
+ *     request: (method, path, body) => bridge.request(method, path, body),
  *     systemId: 'jenkins',
  *   })
  *
@@ -12,7 +12,12 @@
  * 因此 widget 不直接访问 accounts-core 的接口，也不接触密码。
  */
 ;(function (global) {
-  const CSS_HREF = '/api/plugins/accounts-core/panel/widget/credentials-widget.css'
+  // 面板 HTML 里的 /api/plugins/ 会被本机宿主改写成 /s/<secret>/，但 JS 运行时拼出的
+  // 绝对路径不会；这里基于脚本自身的加载地址推导同目录 CSS，兼容直连与代理两种模式。
+  const SCRIPT_SRC = document.currentScript && document.currentScript.src
+  const CSS_HREF = SCRIPT_SRC
+    ? new URL('credentials-widget.css', SCRIPT_SRC).href
+    : '/api/plugins/accounts-core/panel/widget/credentials-widget.css'
   const SOURCE_LABEL = { accounts: '统一账号', local: '本地配置', mixed: '混合', none: '未配置' }
 
   function ensureStyle() {

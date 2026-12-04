@@ -1,0 +1,2 @@
+{"file": ".trellis/spec/backend/plugin-runtime.md", "reason": "验收面板加载顺序与资源白名单"}
+{"file": ".trellis/spec/backend/plugin-testing.md", "reason": "验收定向插件测试与 L3 真实入口"}

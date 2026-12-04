@@ -6,6 +6,7 @@ const state = {
   job: null,
   theme: 'light',
   pollTimer: null,
+  initialized: false,
 }
 
 const bridge = window.TrellisBridge.create()
@@ -41,7 +42,14 @@ function clear(node, ...children) {
 bridge.onInit(() => {
   if (state.initialized) return
   state.initialized = true
-  void load()
+  // 宿主收到 trellis:ready 会立刻回 trellis:init，此时 views/jobs.js 可能还没执行，
+  // 直接调用 load() 会抛 ReferenceError 并被 bridge 吞掉。等脚本全部解析完再加载。
+  const start = () => void load()
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', start, { once: true })
+  } else {
+    start()
+  }
 })
 
 function toast(message, kind = 'info') {
@@ -97,4 +105,3 @@ function dot(status) {
     title: statusLabel(status),
   })
 }
-
