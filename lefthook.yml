@@ -9,5 +9,6 @@ pre-commit:
       stage_fixed: true
     rustfmt:
       glob: '*.rs'
-      run: rustfmt --edition 2021 {staged_files}
+      # 不递归 mod 声明：只格式化本次暂存的 Rust 文件。
+      run: rustfmt --edition 2021 --config skip_children=true {staged_files}
       stage_fixed: true
