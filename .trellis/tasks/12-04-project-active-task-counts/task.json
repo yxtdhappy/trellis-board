@@ -1,0 +1,31 @@
+{
+  "id": "project-active-task-counts",
+  "uid": "01a24006-b5b9-7fb1-97a6-aa9554008b7b",
+  "name": "project-active-task-counts",
+  "title": "客户端项目列表展示进行中任务数",
+  "description": "在客户端左侧每个项目旁展示与看板口径一致的进行中任务总数，覆盖多分支、权限与实时刷新。",
+  "status": "in_progress",
+  "dev_type": null,
+  "task_type": "complex",
+  "work_type": "fullstack",
+  "scope": null,
+  "package": "web",
+  "priority": "P2",
+  "creator": "flyfly6",
+  "assignee": "flyfly6",
+  "createdAt": "2026-12-04",
+  "completedAt": null,
+  "branch": "main",
+  "base_branch": "team-board",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "label_source": "user-explicit"
+  }
+}
