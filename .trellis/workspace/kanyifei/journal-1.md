@@ -322,3 +322,43 @@ task_external_ref(v21) + /api/external-refs + ctx.external + witops provider；�
 ### Next Steps
 
 - 按需继续拆分 create-workitems、scenario、workbench 等超大聚合层
+
+
+## Session 10: 修复 jenkins-ops 面板初始化与凭据组件
+<!-- trellis-session: v=2 fp=da6fc50d20ad5039 -->
+
+**Date**: 2026-12-04
+**Task**: 修复 jenkins-ops 面板初始化与凭据组件
+**Package**: server
+**Branch**: `main`
+
+### Summary
+
+修复 jenkins-ops 面板 init 时序竞态、app.js 残留 rpc 引用、凭据组件 CSS 绝对路径三个缺陷，并在 4403 真实页面完成验收。
+
+### Main Changes
+
+- core/state.js 将首次 load() 延后到 DOMContentLoaded，避免 jobs.js 未执行时抛 load is not defined
+- app.js 用 bridge.request(method, path, body) 替换已不存在的 rpc，恢复凭据卡片挂载
+- credentials-widget.js 基于 document.currentScript.src 推导同目录 CSS，兼容直连与 /s/<secret>/ 代理
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `ec6d014c` | fix(plugins): 修复 jenkins-ops 面板初始化与凭据组件 |
+| `4cb4d2f6` | chore(task): archive 12-04-jenkins-ops-panel-init |
+
+### Testing
+
+- [OK] node --test plugins/jenkins-ops/test/*.test.js：29 pass / 0 fail
+- [OK] node --test plugins/accounts-core/test/*.test.js：11 pass / 0 fail
+- [OK] ego 4403：conn=Jenkins 2.361.4、2 个 job、凭据卡片 Z0328、CSS 200、无 console 错误
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 如需在 4401 dev 页面验收，先登录 4402 后再检查 Jenkins 面板
