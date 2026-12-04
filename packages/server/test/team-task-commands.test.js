@@ -105,6 +105,7 @@ function setup() {
       taskControlChanges.push(taskSpaceId)
     },
   })
+  defaultProjectId = second.project.id
   return {
     db,
     taskSpaces,
@@ -115,6 +116,7 @@ function setup() {
     taskControlChanges,
     actor: taskSpaces.actorContext('user-a'),
     taskSpaceId: second.taskSpace.id,
+    projectId: second.project.id,
     targetAgentId: 'agent-b',
     targetBindingId: second.binding.id,
   }
@@ -150,10 +152,14 @@ function insertIndexedTask(db, taskSpaceId, payload, revision = 1) {
   )
 }
 
+// setup() 里的项目 ID 在同一个用例内固定，createInput 默认用它，避免每个调用点都传。
+let defaultProjectId = null
+
 function createInput(taskSpaceId, overrides = {}) {
   return {
     commandType: 'create_task',
     taskSpaceId,
+    projectId: overrides.projectId ?? defaultProjectId,
     assigneeUserId: 'user-b',
     title: '客户端创建任务',
     description: '由在线 Agent 创建',
@@ -616,6 +622,107 @@ test('命令失败或取消时回滚认领副作用，任务不会永久停在�
       materialization_state: 'pending',
       handoff_state: 'handoff_pending',
     })
+  } finally {
+    db.close()
+  }
+})
+
+test('创建任务必须声明 projectId，缺失或与任务空间不符都直接拒绝', () => {
+  const { db, commands, actor, taskSpaceId } = setup()
+  try {
+    assert.throws(
+      () => commands.enqueue(actor, createInput(taskSpaceId, { projectId: undefined })),
+      (error) => error.status === 400 && error.code === 'INVALID_INPUT',
+    )
+    assert.throws(
+      () =>
+        commands.enqueue(
+          actor,
+          createInput(taskSpaceId, { projectId: 'another-project', idempotencyKey: 'wrong-project' }),
+        ),
+      (error) =>
+        error.status === 400 &&
+        error.code === 'INVALID_INPUT' &&
+        /任务空间不属于该项目/.test(error.message),
+    )
+    // 校验发生在落库之前：既没有命令，也没有占位任务，看板不会多出一张卡片。
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM sync_task_command').get().count, 0)
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM sync_task').get().count, 0)
+
+    const queued = commands.enqueue(actor, createInput(taskSpaceId))
+    assert.equal(queued.statusCode, 202)
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM sync_task').get().count, 1)
+  } finally {
+    db.close()
+  }
+})
+
+test('取消未交付的建任务命令会连占位任务一起撤回，看板不再投影规划中卡片', () => {
+  const {
+    db,
+    commands,
+    actor,
+    taskSpaceId,
+    controlEvents,
+    taskControlChanges,
+  } = setup()
+  try {
+    const queued = commands.enqueue(
+      actor,
+      createInput(taskSpaceId, { slug: 'cancel-discard', idempotencyKey: 'cancel-discard' }),
+    )
+    const executionTaskKey = queued.operation.payload.executionTaskKey
+    assert.equal(
+      db
+        .prepare('SELECT COUNT(*) AS count FROM sync_task WHERE execution_task_key = ?')
+        .get(executionTaskKey).count,
+      1,
+    )
+
+    const cancelled = commands.cancel(actor, queued.operation.id)
+    assert.equal(cancelled.operation.status, 'cancelled')
+    assert.equal(cancelled.idempotent, false)
+    // 占位任务被删除：pendingTasks 不会再返回它，索引投影随之消失。
+    assert.equal(
+      db
+        .prepare('SELECT COUNT(*) AS count FROM sync_task WHERE execution_task_key = ?')
+        .get(executionTaskKey).count,
+      0,
+    )
+    // 入队走 onTaskControlChanged，取消再走一次（reason=create_task_cancelled），共 2 次；
+    // notifyTaskControlChanged 只有取消这次会发，用来通知索引立即重算。
+    assert.deepEqual(controlEvents, [taskSpaceId])
+    assert.deepEqual(taskControlChanges, [taskSpaceId, taskSpaceId])
+
+    // 幂等：重复取消不再报错，也不会二次刷新。
+    const replay = commands.cancel(actor, queued.operation.id)
+    assert.equal(replay.idempotent, true)
+    assert.deepEqual(controlEvents, [taskSpaceId])
+    assert.deepEqual(taskControlChanges, [taskSpaceId, taskSpaceId])
+  } finally {
+    db.close()
+  }
+})
+
+test('取消已物化的建任务命令不会删除真实任务行', () => {
+  const { db, commands, actor, taskSpaceId } = setup()
+  try {
+    const queued = commands.enqueue(
+      actor,
+      createInput(taskSpaceId, { slug: 'cancel-materialized', idempotencyKey: 'cancel-materialized' }),
+    )
+    const executionTaskKey = queued.operation.payload.executionTaskKey
+    db.prepare(
+      "UPDATE sync_task SET materialization_state = 'materialized' WHERE execution_task_key = ?",
+    ).run(executionTaskKey)
+
+    commands.cancel(actor, queued.operation.id)
+    assert.equal(
+      db
+        .prepare('SELECT materialization_state FROM sync_task WHERE execution_task_key = ?')
+        .get(executionTaskKey).materialization_state,
+      'materialized',
+    )
   } finally {
     db.close()
   }

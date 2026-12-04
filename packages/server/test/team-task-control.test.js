@@ -104,6 +104,7 @@ function setup(clock = () => new Date()) {
     agentB: { id: 'agent-b', userId: 'user-b' },
     actor: taskSpaces.actorContext('user-a'),
     taskSpaceId: second.taskSpace.id,
+    projectId: second.project.id,
   }
 }
 
@@ -238,7 +239,7 @@ test('首次上传以认证用户建立权威任务，其他用户不能读取�
 })
 
 test('目标用户离线时命令和待交付任务仍持久化，上线后按本人绑定领取', () => {
-  const { db, commands, snapshots, agentB, actor, taskSpaceId } = setup()
+  const { db, commands, snapshots, agentB, actor, taskSpaceId, projectId } = setup()
   try {
     db.prepare(`
       UPDATE sync_agent_binding
@@ -252,6 +253,7 @@ test('目标用户离线时命令和待交付任务仍持久化，上线后按�
     const queued = commands.enqueue(actor, {
       commandType: 'create_task',
       taskSpaceId,
+      projectId,
       assigneeUserId: 'user-b',
       title: '离线任务',
       description: '目标客户端稍后领取',
