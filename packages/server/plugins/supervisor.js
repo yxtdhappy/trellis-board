@@ -111,6 +111,7 @@ export class PluginSupervisor {
     entriesProvider = null,
     orderWriter = null,
     userProvider = null,
+    secretsStore = null,
   }) {
     this.db = db
     this.appDir = appDir
@@ -135,6 +136,7 @@ export class PluginSupervisor {
       listCapabilities: () => this.capabilityCatalog(),
       invokeCapability: (request) => this.invokeBrokeredCapability(request),
     })
+    this.secretsStore = secretsStore
     this.store = store
     this.configFile = configFile
     this.secretsFile = env.TRELLIS_BOARD_SECRETS_FILE || defaultSecretsFile(configFile)
@@ -167,14 +169,15 @@ export class PluginSupervisor {
   }
 
   async readPluginConfig() {
+    const secretRefs = this.secretsStore ? await this.secretsStore.snapshot() : null
     if (typeof this.entriesProvider === 'function') {
       const entries = await this.entriesProvider()
       return normalizePluginConfigDocument(
         { version: 1, plugins: Array.isArray(entries) ? entries : [] },
-        { env: this.env, secretsFile: this.secretsFile },
+        { env: this.env, secretsFile: this.secretsFile, secretRefs },
       )
     }
-    return loadPluginConfigFile(this.configFile, { env: this.env })
+    return loadPluginConfigFile(this.configFile, { env: this.env, secretRefs })
   }
 
   async load() {
@@ -1456,7 +1459,9 @@ export class PluginSupervisor {
           throw appError(ERROR_CODES.NOT_FOUND, '团队版不向插件下发密钥')
         }
         const key = this.requirePluginSecretKey(state, params)
-        const { refs } = loadSecretsFile(this.secretsFile, { keyFile: this.secretsKeyFile })
+        const refs = this.secretsStore
+          ? await this.secretsStore.snapshot()
+          : loadSecretsFile(this.secretsFile, { keyFile: this.secretsKeyFile }).refs
         return { key, value: refs.has(key) ? refs.get(key) : null }
       }
       case 'secrets/set': {
@@ -1468,7 +1473,8 @@ export class PluginSupervisor {
         if (typeof value !== 'string' || value === '') {
           throw invalidParams('secrets/set 需要非空字符串 value')
         }
-        writeSecretRef(this.secretsFile, key, value, { keyFile: this.secretsKeyFile })
+        if (this.secretsStore) await this.secretsStore.set(key, value)
+        else writeSecretRef(this.secretsFile, key, value, { keyFile: this.secretsKeyFile })
         this.audit(state, 'secrets', { ok: true, action: 'set', key })
         return { key, stored: true, encrypted: true }
       }
@@ -1477,7 +1483,9 @@ export class PluginSupervisor {
           throw appError(ERROR_CODES.NOT_FOUND, '团队版不向插件下发密钥')
         }
         const key = this.requirePluginSecretKey(state, params)
-        const result = deleteSecretRef(this.secretsFile, key)
+        const result = this.secretsStore
+          ? await this.secretsStore.delete(key)
+          : deleteSecretRef(this.secretsFile, key)
         this.audit(state, 'secrets', { ok: true, action: 'delete', key, deleted: result.deleted })
         return { key, deleted: result.deleted }
       }

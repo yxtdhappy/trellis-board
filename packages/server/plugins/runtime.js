@@ -84,6 +84,7 @@ export function createPluginRuntime({
   entriesProvider = null,
   orderWriter = null,
   userProvider = null,
+  secretsStore = null,
   now = () => new Date().toISOString(),
 }) {
   const pluginStore = store ?? createPluginStore({ db })
@@ -115,6 +116,7 @@ export function createPluginRuntime({
     entriesProvider,
     orderWriter,
     userProvider,
+    secretsStore,
     now,
   })
   const disabled = String(env.TRELLIS_PLUGINS_DISABLED || '') === '1'

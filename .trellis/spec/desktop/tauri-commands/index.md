@@ -589,7 +589,8 @@ git push origin refs/heads/<branch>:refs/heads/<branch>
   （重命名为 `plugins.json.migrated`；`witops-core` 遗留 `developerMap`/`assignee` 迁入插件 `store`），
   不再落盘 `plugins/plugins.json`。
 - 数据目录按 `(serverHash, userId)` 隔离：`.../desktop-plugins/<hash>/<user>/`；`secrets.dpapi` 用
-  Windows DPAPI（CurrentUser）加密，宿主 ready 后删除解密出的 `secrets.json`。
+  Windows DPAPI（CurrentUser）加密并持久保存；私有父子进程管道提供读写，ready 前即可服务。
+  `secrets.json` 仅为旧版迁移输入，成功持久化后才清理；完整契约见 [插件凭据持久化](./plugin-secrets-persistence.md)。
 - 运行时通过 `--user-json` 向核心能力注入当前登录用户（`trellis.user.current`，权限 `user:read`）及
   仓库开发者列表（`trellis.projects.developers`，权限 `projects:read`）。
 - 宿主需要 Node.js ≥ 22.5（`node:sqlite`）；低版本返回明确错误，不启动半可用进程。

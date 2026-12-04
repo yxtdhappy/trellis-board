@@ -96,6 +96,7 @@ fn embedded_assets_cover_host_and_builtin_plugins() {
     let names = assets::asset_names();
     assert!(names.contains(&"host.mjs"));
     assert!(names.contains(&"agent-audit.js"));
+    assert!(names.contains(&"secrets.js"));
     assert!(names.contains(&"plugins/witops-core/agent-skill/witops-workitem/SKILL.md"));
     assert!(names.contains(&"plugins/witops-core/agent-skill/witops-workitem/references/api.md"));
     assert!(

@@ -29,6 +29,7 @@ const SECRETS_ALGORITHM: &str = "WindowsDPAPI-CurrentUser";
 const PLUGIN_HOST_NODE_VERSION: &str = "22.5.0";
 
 mod assets;
+mod secrets;
 #[path = "plugin_host/tests.rs"]
 #[cfg(test)]
 mod tests;
@@ -102,7 +103,6 @@ pub async fn stop(app: &AppHandle) {
     if let Some(state) = app.try_state::<PluginHostState>() {
         let scope = state.inner.lock().await.scope.clone();
         if let Some(scope) = scope {
-            let _ = tokio::fs::remove_file(scope.join("secrets.json")).await;
             let _ = tokio::fs::remove_file(scope.join("audit-upload.json")).await;
         }
     }
@@ -231,8 +231,7 @@ async fn ensure_running(app: &AppHandle) -> Result<bool, String> {
     let scope_ctx = match current_scope().await {
         Ok(value) => value,
         Err(_) => {
-            let _ =
-                tokio::fs::remove_file(config::data_dir().join("plugin-agent-api.json")).await;
+            let _ = tokio::fs::remove_file(config::data_dir().join("plugin-agent-api.json")).await;
             return Ok(false);
         }
     };
@@ -241,8 +240,7 @@ async fn ensure_running(app: &AppHandle) -> Result<bool, String> {
     let state_file = scope.join("plugin-state.json");
     let entries = ensure_state_file(&scope, &state_file)?;
     if !entries.any_enabled() {
-        let _ =
-            tokio::fs::remove_file(config::data_dir().join("plugin-agent-api.json")).await;
+        let _ = tokio::fs::remove_file(config::data_dir().join("plugin-agent-api.json")).await;
         let _ = tokio::fs::remove_file(scope.join("audit-upload.json")).await;
         return Ok(false);
     }
@@ -255,7 +253,7 @@ async fn ensure_running(app: &AppHandle) -> Result<bool, String> {
         "serverUrl": scope_ctx.server_url,
     }))
     .unwrap_or_else(|_| "{}".to_string());
-    prepare_secrets(&scope).await;
+
     let audit_config_file = scope.join("audit-upload.json");
     let _ = tokio::fs::remove_file(&audit_config_file).await;
     if let Some(credential) = scope_ctx.credential.as_deref() {
@@ -300,9 +298,9 @@ async fn ensure_running(app: &AppHandle) -> Result<bool, String> {
         .arg("0")
         .env("TRELLIS_BOARD_DATA_DIR", &scope)
         .env("TRELLIS_BOARD_PLUGINS_DIR", scope.join("plugins"))
-        .env("TRELLIS_BOARD_SECRETS_FILE", scope.join("secrets.json"))
+        .env("TRELLIS_DESKTOP_SECRETS_PIPE", "1")
         .env("NO_COLOR", "1")
-        .stdin(Stdio::null())
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     if let Some(python) = python_env_for_host(
@@ -318,7 +316,6 @@ async fn ensure_running(app: &AppHandle) -> Result<bool, String> {
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(error) => {
-            let _ = tokio::fs::remove_file(scope.join("secrets.json")).await;
             let _ = tokio::fs::remove_file(scope.join("audit-upload.json")).await;
             return Err(format!("无法启动插件宿主：{error}"));
         }
@@ -337,18 +334,17 @@ async fn ensure_running(app: &AppHandle) -> Result<bool, String> {
         });
     }
     let pid = child.id();
-    let port = wait_ready(stdout).await;
+    let stdin = child.stdin.take().ok_or("无法读取插件宿主管道")?;
+    let port = secrets::serve(stdout, stdin, scope.clone()).await;
     let port = match port {
         Ok(port) => port,
         Err(error) => {
             let _ = child.start_kill();
             crate::agent::process::kill_process_tree(pid).await;
-            let _ = tokio::fs::remove_file(scope.join("secrets.json")).await;
             let _ = tokio::fs::remove_file(scope.join("audit-upload.json")).await;
             return Err(error);
         }
     };
-    let _ = tokio::fs::remove_file(scope.join("secrets.json")).await;
     let _ = tokio::fs::remove_file(scope.join("audit-upload.json")).await;
     inner.child = Some(child);
     inner.port = Some(port);
@@ -357,30 +353,6 @@ async fn ensure_running(app: &AppHandle) -> Result<bool, String> {
     inner.scope = Some(scope);
     logging::info(&format!("插件宿主已启动 port={port}"));
     Ok(true)
-}
-
-async fn wait_ready(stdout: tokio::process::ChildStdout) -> Result<u16, String> {
-    let mut lines = BufReader::new(stdout).lines();
-    let read = async {
-        while let Ok(Some(line)) = lines.next_line().await {
-            let Ok(value) = serde_json::from_str::<Value>(&line) else {
-                continue;
-            };
-            if value.get("event").and_then(Value::as_str) != Some("ready") {
-                continue;
-            }
-            if let Some(port) = value.get("port").and_then(Value::as_u64) {
-                if port > 0 && port <= u16::MAX as u64 {
-                    return Ok(port as u16);
-                }
-            }
-        }
-        Err("插件宿主未返回就绪端口".to_string())
-    };
-    match tokio::time::timeout(READY_TIMEOUT, read).await {
-        Ok(result) => result,
-        Err(_) => Err("插件宿主启动超时".to_string()),
-    }
 }
 
 async fn resolve_node(app: &AppHandle) -> Result<PathBuf, String> {
@@ -418,41 +390,6 @@ async fn resolve_node(app: &AppHandle) -> Result<PathBuf, String> {
         })
 }
 
-async fn prepare_secrets(scope: &Path) {
-    let _ = tokio::fs::remove_file(scope.join("secrets.json")).await;
-    let Ok(record) = tokio::fs::read_to_string(scope.join("secrets.dpapi")).await else {
-        return;
-    };
-    let Ok(value) = serde_json::from_str::<Value>(&record) else {
-        return;
-    };
-    let valid = value.get("schemaVersion").and_then(Value::as_u64)
-        == Some(SECRETS_SCHEMA_VERSION as u64)
-        && value.get("algorithm").and_then(Value::as_str) == Some(SECRETS_ALGORITHM);
-    if !valid {
-        logging::warn("插件凭据文件格式无效，已忽略");
-        return;
-    }
-    let Some(ciphertext) = value.get("ciphertext").and_then(Value::as_str) else {
-        return;
-    };
-    let Ok(ciphertext) = base64::engine::general_purpose::STANDARD.decode(ciphertext) else {
-        logging::warn("插件凭据无法解码，已忽略");
-        return;
-    };
-    let plaintext = match dpapi_unprotect(&ciphertext) {
-        Ok(value) => value,
-        Err(error) => {
-            if error.code != "DPAPI_UNAVAILABLE" {
-                logging::warn(&format!("插件凭据解密失败：{}", error.message));
-            }
-            return;
-        }
-    };
-    let _ = tokio::fs::create_dir_all(scope.join("plugins")).await;
-    let _ = tokio::fs::write(scope.join("secrets.json"), plaintext).await;
-}
-
 fn write_audit_upload_config(
     file: &Path,
     server_url: &str,
@@ -485,8 +422,7 @@ fn write_audit_upload_config(
     Ok(())
 }
 
-/// 供后续设置界面写入：DPAPI 保护的凭据 JSON。
-#[allow(dead_code)]
+/// DPAPI 保护的凭据 JSON。
 pub fn protect_secrets(plaintext: &[u8]) -> Result<Value, String> {
     let ciphertext = dpapi_protect(plaintext).map_err(|error| error.message)?;
     Ok(json!({
@@ -731,13 +667,7 @@ async fn push_repositories(app: &AppHandle) -> Result<(), String> {
 
 async fn reload_with_secrets(app: &AppHandle) -> Result<Value, String> {
     let state = state(app)?;
-    let scope = {
-        let inner = state.inner.lock().await;
-        inner.scope.clone()
-    };
-    if let Some(scope) = scope.as_deref() {
-        prepare_secrets(scope).await;
-    }
+
     let result = request_json(
         &state,
         reqwest::Method::POST,
@@ -745,9 +675,7 @@ async fn reload_with_secrets(app: &AppHandle) -> Result<Value, String> {
         Some(json!({})),
     )
     .await;
-    if let Some(scope) = scope.as_deref() {
-        let _ = tokio::fs::remove_file(scope.join("secrets.json")).await;
-    }
+
     let value = result?;
     let _ = push_repositories(app).await;
     Ok(value)

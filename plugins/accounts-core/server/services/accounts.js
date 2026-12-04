@@ -43,7 +43,7 @@ export async function createAccountsService({ ctx, config }) {
         try {
           return [account.id, text(await ctx.secrets.get(passwordKey(account.id)))]
         } catch {
-          return [account.id, '']
+          throw ctx.error(1001, '账号密码读取失败，请检查凭据存储')
         }
       }),
     )
@@ -247,7 +247,7 @@ export async function createAccountsService({ ctx, config }) {
     try {
       password = text(await ctx.secrets.get(passwordKey(account.id)))
     } catch {
-      password = ''
+      throw ctx.error(1001, '账号密码读取失败，请检查凭据存储')
     }
     if (!password) throw ctx.error(1004, `账号未设置密码: ${account.username}`)
     ctx.log.info('凭据已解析', { system: systemId, account: account.id })

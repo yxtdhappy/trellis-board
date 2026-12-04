@@ -101,7 +101,8 @@ plugins/<id>/
   `enabled` 插件时直接返回，不解析 Node、不创建子进程。停用最后一个插件或退出托盘时回收进程树。
 - 隔离目录：`%LOCALAPPDATA%/TrellisBoard/data/desktop-plugins/<serverHash>/<userId>/`；`plugins.json`
   保存 enabled/sort/config，`secrets.dpapi` 使用 Windows DPAPI（CurrentUser）绑定当前账号，
-  启动前解密为 `secrets.json` 并在宿主 ready 后删除。
+  由私有父子进程管道读写，保存操作在加密原子落盘后才成功；不依赖临时 `secrets.json`。
+  详见 [桌面插件凭据持久化](../desktop/tauri-commands/plugin-secrets-persistence.md)。
 - 内置资源由 `src-tauri/build.rs` 在编译期嵌入 EXE，`plugin_host::assets::ensure_runtime` 按
   `版本 + 内容戳` 释放到 `%LOCALAPPDATA%/TrellisBoard/runtime/plugins/`，保持绿色包单 EXE。
 - 用户覆盖目录 `%LOCALAPPDATA%/TrellisBoard/plugins/<id>/` 需同时存在 `index.js` 与 `plugin.json`，

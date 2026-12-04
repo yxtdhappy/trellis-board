@@ -10,6 +10,7 @@
 import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
+import { createDesktopSecrets } from './secrets.js'
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import {
@@ -404,7 +405,10 @@ if (
   }
 }
 
+const secretsStore =
+  process.env.TRELLIS_DESKTOP_SECRETS_PIPE === '1' ? createDesktopSecrets({ dataDir }) : null
 const runtime = createPluginRuntime({
+  secretsStore,
   db,
   appDir,
   dataDir,

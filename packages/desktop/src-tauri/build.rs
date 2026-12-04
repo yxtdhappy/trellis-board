@@ -84,6 +84,9 @@ fn main() {
         assets.push(("agent-audit.js".to_string(), agent_audit));
     }
 
+    let secrets = repo_root.join("packages/desktop/plugin-host/secrets.js");
+    println!("cargo:rerun-if-changed={}", secrets.display());
+    assets.push(("secrets.js".to_string(), secrets));
     assets.sort_by(|left, right| left.0.cmp(&right.0));
     assets.dedup_by(|left, right| left.0 == right.0);
 
