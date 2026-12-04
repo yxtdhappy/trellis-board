@@ -42,6 +42,7 @@ const ASSETS = new Map([
   ['/views/tasks.js', ['views/tasks.js', 'text/javascript; charset=utf-8']],
   ['/views/runs.js', ['views/runs.js', 'text/javascript; charset=utf-8']],
   ['/dialogs/outline.js', ['dialogs/outline.js', 'text/javascript; charset=utf-8']],
+  ['/dialogs/settings.js', ['dialogs/settings.js', 'text/javascript; charset=utf-8']],
   ['/app.css', ['app.css', 'text/css; charset=utf-8']],
 ])
 
@@ -223,9 +224,13 @@ function summaryOf(run) {
     stage: run.stage,
     paused: Boolean(run.paused),
     coveragePassed: run.coveragePassed !== false,
+    placeholderSteps: run.placeholderSteps || 0,
+    assertionCount: run.assertionCount || 0,
+    hollowCases: run.hollowCases || [],
     nextStage: run.nextStage || '',
     resumed: Boolean(run.resumed),
     failedTests: run.failedTests || [],
+    caseResults: run.caseResults || [],
     statePath: run.statePath || '',
     targetUrl: run.targetUrl,
     noRun: run.noRun,
@@ -242,7 +247,6 @@ function summaryOf(run) {
 import { registerRoutes } from '../routes/index.js'
 
 export async function startScenario(ctx) {
-    const config = normalizeConfig(ctx.config)
     const dataDir = text(ctx.paths?.dataDir)
     let projectPaths = []
     try {
@@ -251,22 +255,54 @@ export async function startScenario(ctx) {
     } catch {
       // 项目能力不可用时退化为插件数据目录。
     }
-    if (!config.workspaceDir) {
-      config.workspaceDir = projectPaths[0] || path.join(dataDir || PLUGIN_DIR, 'workspace')
+    const baseConfig = normalizeConfig(ctx.config)
+    // 宿主不再向插件注入 config（b64c51d5 之后恒为 {}），面板「配置」把非密钥项持久化到
+    // plugin store，密钥（llmApiKey/password）走 ctx.secrets 加密落盘，启动时合并回配置。
+    const storedSettings = await ctx.store.get('settings').catch(() => null)
+    let settings = settingsFromRecord(storedSettings)
+    let settingsUpdatedAt = text(storedSettings?.updatedAt)
+    const secretNames = ['llmApiKey', 'password']
+    const secretValues = { llmApiKey: '', password: '' }
+    for (const name of secretNames) {
+      try {
+        const value = await ctx.secrets.get(`${PLUGIN_ID}/${name}`)
+        if (value) secretValues[name] = String(value)
+      } catch {
+        // 密钥不可用时保持空值，由面板提示补齐。
+      }
     }
-    if (!config.outlinesDir) {
-      config.outlinesDir = path.join(config.workspaceDir, '.trellis', 'scenario-outlines')
+
+    function settingsFromRecord(record) {
+      if (!record || typeof record !== 'object') return {}
+      const value = record.config
+      return value && typeof value === 'object' ? { ...value } : {}
     }
-    if (!config.outputRoot) {
-      config.outputRoot = path.join(dataDir || path.join(os.homedir(), '.scenario'), 'output')
+
+    function buildConfig() {
+      const merged = normalizeConfig({ ...baseConfig, ...settings })
+      for (const name of secretNames) {
+        if (!merged[name]) merged[name] = secretValues[name]
+      }
+      if (!merged.workspaceDir) {
+        merged.workspaceDir = projectPaths[0] || path.join(dataDir || PLUGIN_DIR, 'workspace')
+      }
+      if (!merged.outlinesDir) {
+        merged.outlinesDir = path.join(merged.workspaceDir, '.trellis', 'scenario-outlines')
+      }
+      if (!merged.outputRoot) {
+        merged.outputRoot = path.join(dataDir || path.join(os.homedir(), '.scenario'), 'output')
+      }
+      if (!merged.storageState) {
+        const candidate = path.join(
+          dataDir || path.join(os.homedir(), '.scenario'),
+          'storage-state.json',
+        )
+        if (fs.existsSync(candidate)) merged.storageState = candidate
+      }
+      return merged
     }
-    if (!config.storageState) {
-      const candidate = path.join(
-        dataDir || path.join(os.homedir(), '.scenario'),
-        'storage-state.json',
-      )
-      if (fs.existsSync(candidate)) config.storageState = candidate
-    }
+
+    const config = buildConfig()
 
     function scenarioRootCandidates() {
       const values = []
@@ -406,9 +442,13 @@ export async function startScenario(ctx) {
       const stoppedAfter = text(result.stoppedAfter) || 'execute'
       run.resumed = Boolean(result.resumed)
       run.failedTests = Array.isArray(result.failedTests) ? result.failedTests : []
+      run.caseResults = Array.isArray(result.caseResults) ? result.caseResults : []
       run.statePath = text(result.statePath)
       if (text(result.scriptPath)) run.scriptPath = text(result.scriptPath)
       run.coveragePassed = result.coveragePassed === true
+      run.placeholderSteps = Number(result.placeholderSteps) || 0
+      run.assertionCount = Number(result.assertionCount) || 0
+      run.hollowCases = Array.isArray(result.hollowCases) ? result.hollowCases : []
       run.paused = Boolean(stoppedAfter) && stoppedAfter !== 'execute'
       run.nextStage = run.paused ? NEXT_STAGE[stoppedAfter] || '' : ''
     }
@@ -795,6 +835,16 @@ export async function startScenario(ctx) {
       const cliPath = path.join(scenarioRoot, 'dist', 'bin', 'scenario-copilot.js')
       const specDir = path.join(outputRoot(), 'scripts')
       fs.mkdirSync(specDir, { recursive: true })
+      // CLI 在 spec 同目录写 playwright.config.ts，`@playwright/test` 按 spec 目录向上解析；
+      // spec 落在插件数据目录时找不到依赖，这里按 workspace 的做法链一份 momRoot 的 node_modules。
+      const specModulesLink = path.join(specDir, 'node_modules')
+      if (!fs.existsSync(specModulesLink)) {
+        try {
+          fs.symlinkSync(path.join(momRoot, 'node_modules'), specModulesLink, 'dir')
+        } catch {
+          // 无法建链时保持原样，由 CLI 报出具体缺失依赖。
+        }
+      }
       const numbers =
         subject.kind === 'trellis'
           ? taskNumbers(task, subject.taskKey)
@@ -835,7 +885,17 @@ export async function startScenario(ctx) {
       if (input.resume === true) args.push('--resume')
       if (input.regenerate === true) args.push('--regenerate')
       if (input.onlyFailed === true) args.push('--only-failed')
+      const onlyCases = parseList(input.onlyCases || input.caseIndexes)
+        .map((value) => Number(value))
+        .filter((value) => Number.isInteger(value) && value > 0)
+      if (onlyCases.length) args.push('--only-cases', onlyCases.join(','))
       if (text(input.grep)) args.push('--grep', text(input.grep))
+      // 用例级超时与并发：以前把流水线总预算（15 分钟）当成单用例超时，
+      // 一个卡住的用例就能吃掉整轮执行时间。
+      const testTimeout = Number(input.testTimeoutMs ?? config.testTimeoutMs)
+      if (Number.isFinite(testTimeout) && testTimeout > 0) args.push('--test-timeout', String(testTimeout))
+      const workers = Number(input.workers ?? config.workers)
+      if (Number.isFinite(workers) && workers > 0) args.push('--workers', String(workers))
       if (noRun && stage === 'execute') args.push('--no-run')
       const env = {
         ...process.env,
@@ -880,6 +940,7 @@ export async function startScenario(ctx) {
         nextStage: '',
         resumed: false,
         failedTests: [],
+        caseResults: [],
         statePath: '',
         input: {
           taskKey: subject.kind === 'trellis' ? subject.taskKey : '',
@@ -973,7 +1034,86 @@ export async function startScenario(ctx) {
         outputRoot: outputRoot(),
         outlines: listOutlines(config),
         canGenerateOutline: Boolean(cliEntry()),
+        canGenerateWithLlm: Boolean(cliEntry() && config.llmBaseUrl && config.llmModel),
       }
+    }
+
+    // 面板「配置」持久化的字段：密钥（llmApiKey/password）不进 store，只报是否存在。
+    const SETTINGS_FIELDS = [
+      'scenarioRoot',
+      'workspaceDir',
+      'outlinesDir',
+      'outputRoot',
+      'targetUrl',
+      'defaultOutline',
+      'orgName',
+      'username',
+      'storageState',
+      'knowledgePath',
+      'llmBaseUrl',
+      'llmModel',
+      'llmApiKey',
+      'password',
+      'effort',
+      'effortField',
+      'timeoutMs',
+      'testTimeoutMs',
+      'workers',
+      'outlineTimeoutMs',
+      'maxHealingRetries',
+      'maxTokens',
+    ]
+    const SECRET_FIELDS = ['llmApiKey', 'password']
+
+    function settingsResult() {
+      const values = {}
+      for (const field of SETTINGS_FIELDS) {
+        if (SECRET_FIELDS.includes(field)) continue
+        values[field] = config[field] ?? ''
+      }
+      return {
+        values,
+        hasSecret: {
+          llmApiKey: Boolean(config.llmApiKey),
+          password: Boolean(config.password),
+        },
+        effective: {
+          scenarioRoot: text(config.scenarioRoot),
+          outlinesDir: text(config.outlinesDir),
+          workspaceDir: workspaceDir(),
+          outputRoot: outputRoot(),
+          cliEntry: cliEntry(),
+          canGenerateOutline: Boolean(cliEntry()),
+          canGenerateWithLlm: Boolean(cliEntry() && config.llmBaseUrl && config.llmModel),
+        },
+        updatedAt: settingsUpdatedAt,
+      }
+    }
+
+    async function setSettings(input = {}) {
+      const patch = {}
+      for (const field of SETTINGS_FIELDS) {
+        if (SECRET_FIELDS.includes(field)) continue
+        if (!(field in input)) continue
+        patch[field] = input[field] === null ? '' : input[field]
+      }
+      settings = { ...settings, ...patch }
+      const updatedAt = new Date().toISOString()
+      await ctx.store.set('settings', { config: settings, updatedAt })
+      for (const name of SECRET_FIELDS) {
+        const clearKey = `clear${name[0].toUpperCase()}${name.slice(1)}`
+        const value = text(input[name])
+        if (input[clearKey] === true) {
+          await ctx.secrets.delete(`${PLUGIN_ID}/${name}`).catch(() => false)
+          secretValues[name] = ''
+        } else if (value) {
+          await ctx.secrets.set(`${PLUGIN_ID}/${name}`, value)
+          secretValues[name] = value
+        }
+      }
+      Object.assign(config, buildConfig())
+      settingsUpdatedAt = updatedAt
+      return settingsResult()
     }
 
     async function bindingsResult(params = {}) {
@@ -1172,14 +1312,16 @@ export async function startScenario(ctx) {
           args.push('--input', tempFile)
         }
         if (text(input.title)) args.push('--title', text(input.title).slice(0, 120))
-        if (text(input.notes)) args.push('--text', text(input.notes).slice(0, 12_000))
+        if (text(input.notes)) args.push('--text', text(input.notes).slice(0, 40_000))
         if (text(input.requirementId)) args.push('--requirement-id', text(input.requirementId))
         if (text(input.targetRoute)) args.push('--route', text(input.targetRoute))
         const knowledge = text(config.knowledgePath)
         if (knowledge && fs.existsSync(knowledge)) args.push('--knowledge', knowledge)
         const caseCount = Number(input.caseCount)
+        // 不再硬压到 8 个：大需求（如 R35872 的 F1–F9 + AC 清单）需要十几到几十个用例，
+        // 上限交给 CLI 统一收敛（1–50）。
         if (Number.isFinite(caseCount) && caseCount > 0) {
-          args.push('--cases', String(Math.min(8, Math.round(caseCount))))
+          args.push('--cases', String(Math.min(50, Math.round(caseCount))))
         }
         const stdout = await runCliJson(args, config.outlineTimeoutMs)
         const start = stdout.indexOf('{')
@@ -1198,6 +1340,60 @@ export async function startScenario(ctx) {
         throw ctx.error(2006, `大纲生成失败: ${message}`)
       } finally {
         if (tempDir) fs.rmSync(tempDir, { recursive: true, force: true })
+      }
+    }
+
+    // 大纲生成是长任务（单次 LLM 调用 30s~2min），宿主对 http/request 的超时是 30s，
+    // 面板直接等待必然超时。这里改成「先返回任务号，再轮询」，每次请求都很短。
+    const outlineJobs = new Map()
+    const OUTLINE_JOB_TTL_MS = 30 * 60 * 1000
+    const OUTLINE_JOB_LIMIT = 20
+
+    function pruneOutlineJobs(now = Date.now()) {
+      for (const [id, job] of outlineJobs) {
+        if (now - Date.parse(job.startedAt) > OUTLINE_JOB_TTL_MS) outlineJobs.delete(id)
+      }
+      while (outlineJobs.size > OUTLINE_JOB_LIMIT) {
+        const oldest = outlineJobs.keys().next().value
+        if (!oldest) break
+        outlineJobs.delete(oldest)
+      }
+    }
+
+    function startOutlineJob(input = {}) {
+      pruneOutlineJobs()
+      const id = `og-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+      const job = {
+        id,
+        state: 'running',
+        startedAt: new Date().toISOString(),
+        requirementId: text(input.requirementId),
+      }
+      outlineJobs.set(id, job)
+      generateOutline(input)
+        .then((result) => {
+          job.state = 'done'
+          job.result = result
+          job.finishedAt = new Date().toISOString()
+        })
+        .catch((error) => {
+          job.state = 'failed'
+          job.error = String(error?.message || error)
+          job.finishedAt = new Date().toISOString()
+        })
+      return { id: job.id, state: job.state, startedAt: job.startedAt }
+    }
+
+    function outlineJobResult(id) {
+      const job = outlineJobs.get(text(id))
+      if (!job) throw ctx.error(2015, '大纲生成任务不存在或已过期')
+      return {
+        id: job.id,
+        state: job.state,
+        startedAt: job.startedAt,
+        finishedAt: job.finishedAt || '',
+        result: job.result || null,
+        error: job.error || '',
       }
     }
 
@@ -1307,14 +1503,21 @@ export async function startScenario(ctx) {
       if (!run.input?.taskKey && !run.input?.requirementId) {
         throw ctx.error(2014, '该运行缺少原始任务信息（插件升级前创建），请重新发起测试')
       }
-      const action = ['next', 'only-failed', 'regenerate'].includes(text(input.action))
+      const action = ['next', 'only-failed', 'regenerate', 'cases'].includes(text(input.action))
         ? text(input.action)
         : 'next'
       if (action === 'next' && !run.paused) throw ctx.error(2012, '该运行没有待继续的阶段')
       if (action === 'only-failed' && !(run.failedTests || []).length) {
         throw ctx.error(2013, '上一次运行没有失败用例')
       }
-      const stage = action === 'next' ? run.nextStage : run.stage || 'execute'
+      const caseIndexes = parseList(input.caseIndexes || input.onlyCases)
+        .map((value) => Number(value))
+        .filter((value) => Number.isInteger(value) && value > 0)
+      if (action === 'cases' && !caseIndexes.length) {
+        throw ctx.error(2014, '请指定要重跑的用例编号')
+      }
+      const stage =
+        action === 'next' ? run.nextStage : action === 'cases' ? 'execute' : run.stage || 'execute'
       if (!stage) throw ctx.error(2012, '没有可继续的阶段')
       const base = run.input && typeof run.input === 'object' ? run.input : {}
       const next = await startRun({
@@ -1327,6 +1530,8 @@ export async function startScenario(ctx) {
         resume: action !== 'regenerate',
         regenerate: action === 'regenerate',
         onlyFailed: action === 'only-failed',
+        // 用例级重跑：只跑指定用例，其余用例的脚本与状态保持不变
+        onlyCases: action === 'cases' ? caseIndexes : undefined,
       })
       return summaryOf(next)
     }
@@ -1335,7 +1540,8 @@ export async function startScenario(ctx) {
       ASSETS, fs, path, PANEL_DIR, defaultsResult, listOutlines, config, generateOutline,
       saveOutline, resolveBatch, associateOutline, listBindings, listRuns, maxRuns, startRun,
       summaryOf, runs, text, cancelRun, resumeRun, groups, groupSummary, startRegression,
-      getRegression, cancelRegression, regressionPreflight,
+      getRegression, cancelRegression, regressionPreflight, settingsResult, setSettings,
+      startOutlineJob, outlineJobResult,
     })
     ctx.capabilities.register('scenario.copilot', {
       'defaults.get': async () => defaultsResult(),

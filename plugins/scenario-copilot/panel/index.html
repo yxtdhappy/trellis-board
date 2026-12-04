@@ -16,7 +16,10 @@
           <h1>场景自动化测试</h1>
           <p class="subtitle tb-muted tb-small">scenario-copilot · Trellis 任务验收</p>
         </div>
-        <span id="status-pill" class="tb-chip">未连接</span>
+        <div class="topbar-actions">
+          <button id="open-settings" class="tb-btn tb-btn-ghost tb-btn-sm" type="button">配置</button>
+          <span id="status-pill" class="tb-chip">未连接</span>
+        </div>
       </header>
       <main class="layout">
         <section class="card form-card">
@@ -117,6 +120,17 @@
           <textarea id="gen-notes" class="tb-input" rows="6"></textarea>
         </label>
         <label class="field">
+          <span>目标用例数</span>
+          <input
+            id="gen-cases"
+            class="tb-input"
+            type="number"
+            min="1"
+            max="50"
+            placeholder="留空则按验收点全量覆盖"
+          />
+        </label>
+        <label class="field">
           <span>保存文件名</span>
           <input id="gen-name" class="tb-input" placeholder="留空则按标题生成" spellcheck="false" />
         </label>
@@ -129,12 +143,77 @@
         </footer>
       </div>
     </dialog>
+    <dialog id="settings-dialog" class="outline-dialog">
+      <form id="settings-form" class="dialog-shell" method="dialog">
+        <h2>插件配置</h2>
+        <p class="hint tb-muted tb-small">
+          非密钥项持久化到插件 store；LLM Key 与账号密码写入宿主加密 secrets（留空表示不修改）。
+        </p>
+        <div class="grid-two">
+          <label class="field">
+            <span>scenario-copilot CLI 目录</span>
+            <input id="cfg-scenario-root" class="tb-input" spellcheck="false" />
+          </label>
+          <label class="field">
+            <span>工作目录（spec / runs）</span>
+            <input id="cfg-workspace" class="tb-input" spellcheck="false" />
+          </label>
+          <label class="field">
+            <span>测试大纲目录</span>
+            <input id="cfg-outlines-dir" class="tb-input" spellcheck="false" />
+          </label>
+          <label class="field">
+            <span>默认目标地址</span>
+            <input id="cfg-target" class="tb-input" type="url" spellcheck="false" />
+          </label>
+          <label class="field">
+            <span>默认大纲</span>
+            <input id="cfg-default-outline" class="tb-input" spellcheck="false" />
+          </label>
+          <label class="field">
+            <span>组织名</span>
+            <input id="cfg-org" class="tb-input" spellcheck="false" />
+          </label>
+          <label class="field">
+            <span>测试账号</span>
+            <input id="cfg-username" class="tb-input" autocomplete="off" spellcheck="false" />
+          </label>
+          <label class="field">
+            <span>测试密码（secret）</span>
+            <input id="cfg-password" class="tb-input" type="password" autocomplete="off" />
+          </label>
+          <label class="field">
+            <span>storageState 文件</span>
+            <input id="cfg-storage-state" class="tb-input" spellcheck="false" />
+          </label>
+          <label class="field">
+            <span>LLM Base URL</span>
+            <input id="cfg-llm-base" class="tb-input" spellcheck="false" />
+          </label>
+          <label class="field">
+            <span>LLM 模型</span>
+            <input id="cfg-llm-model" class="tb-input" spellcheck="false" />
+          </label>
+          <label class="field">
+            <span>LLM Key（secret）</span>
+            <input id="cfg-llm-key" class="tb-input" type="password" autocomplete="off" />
+          </label>
+        </div>
+        <p id="settings-effective" class="hint tb-muted tb-small"></p>
+        <p id="settings-hint" class="hint"></p>
+        <footer class="dialog-actions">
+          <button id="settings-save" class="tb-btn" type="button">保存</button>
+          <button id="settings-close" class="tb-btn tb-btn-ghost" type="button">关闭</button>
+        </footer>
+      </form>
+    </dialog>
     <script src="/plugin-ui/v1/bridge.js"></script>
     <script src="/plugin-ui/v1/ui.js"></script>
     <script src="/api/plugins/scenario-copilot/core/state.js"></script>
     <script src="/api/plugins/scenario-copilot/views/tasks.js"></script>
     <script src="/api/plugins/scenario-copilot/views/runs.js"></script>
     <script src="/api/plugins/scenario-copilot/dialogs/outline.js"></script>
+    <script src="/api/plugins/scenario-copilot/dialogs/settings.js"></script>
     <script src="/api/plugins/scenario-copilot/app.js"></script>
   </body>
 </html>

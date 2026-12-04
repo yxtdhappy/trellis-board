@@ -20,7 +20,9 @@
     "panels",
     "capabilities:call",
     "projects:read",
-    "tasks:read:all"
+    "tasks:read:all",
+    "secrets:read",
+    "secrets:write"
   ],
   "provides": [
     {

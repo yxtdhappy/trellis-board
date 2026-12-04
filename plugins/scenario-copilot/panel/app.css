@@ -272,3 +272,49 @@ h2 {
   font-family: var(--tb-mono);
   word-break: break-word;
 }
+
+.topbar-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.case-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 3px 0;
+  font-size: 12px;
+}
+
+.case-row .case-status {
+  flex: 0 0 34px;
+  font-weight: 600;
+}
+
+.case-row.case-passed .case-status {
+  color: var(--tb-success-fg, #1c7c54);
+}
+
+.case-row.case-failed .case-status {
+  color: var(--tb-danger-fg, #a12a2a);
+}
+
+.case-row .case-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--tb-mono);
+}
+
+.case-warning {
+  margin: 6px 0;
+  padding: 6px 8px;
+  border-left: 3px solid #d48806;
+  background: #fffbe6;
+  color: #874d00;
+  font-size: 12px;
+  line-height: 1.6;
+}
