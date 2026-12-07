@@ -231,7 +231,13 @@
       const dialog = dialogNode()
       if (!dialog) return
       dialog.addEventListener('ok', () => void submit())
-      byId('link-project')?.addEventListener('change', () => void load())
+      // load() 里的 projectSelect() 会用 ui.repositoryId 重建下拉框，
+      // 必须先记录用户的选择，否则每次切换都会被重置回默认项目。
+      byId('link-project')?.addEventListener('change', () => {
+        const select = byId('link-project')
+        if (select?.value) ui.repositoryId = select.value
+        void load()
+      })
       byId('link-archived')?.addEventListener('change', () => void load())
       let timer = null
       byId('link-search')?.addEventListener('input', () => {

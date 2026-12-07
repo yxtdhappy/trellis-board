@@ -226,3 +226,51 @@ test('关联弹窗：409 冲突在弹窗内提示，不关闭', async () => {
   assert.equal(dom.registry.get('link-dialog').open, true)
   assert.match(dom.registry.get('link-hint').textContent, /已关联其它 WitOps 工作项/)
 })
+
+test('关联弹窗：切换项目后按新项目重新加载任务', async () => {
+  const dom = makeDom()
+  const requests = []
+  const bridge = {
+    async get(path) {
+      requests.push(path)
+      if (path === '/projects') {
+        return {
+          projects: [
+            { repositoryId: 'repo-a', name: 'Repo A' },
+            { repositoryId: 'repo-b', name: 'Repo B' },
+          ],
+          defaultRepositoryId: 'repo-a',
+        }
+      }
+      const repositoryId = new URL(path, 'http://localhost').searchParams.get('repositoryId')
+      return {
+        items: [
+          {
+            taskKey: `${repositoryId}::12-01-task`,
+            relativeDir: '12-01-task',
+            title: `任务 ${repositoryId}`,
+            status: 'planning',
+            archived: false,
+            witops: null,
+          },
+        ],
+      }
+    },
+  }
+
+  const dialog = loadDialog(bridge, dom)
+  await dialog.open({ type: 4, id: '10001' })
+  await flush()
+
+  const select = dom.registry.get('link-project')
+  assert.equal(select.value, 'repo-a')
+  assert.match(requests.at(-1), /repositoryId=repo-a/)
+
+  select.value = 'repo-b'
+  select.dispatchEvent({ type: 'change' })
+  await flush()
+
+  assert.equal(select.value, 'repo-b')
+  assert.match(requests.at(-1), /repositoryId=repo-b/)
+  assert.equal(dom.registry.get('link-list').children[0].dataset.taskKey, 'repo-b::12-01-task')
+})
