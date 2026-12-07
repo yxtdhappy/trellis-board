@@ -153,3 +153,6 @@ node --test plugins/witops-core/test/index.test.js \
 `plugin.json` 的 `config` 为空：`repositoryId` 缺省时取 `trellis.projects` 的第一个关联项目，
 账号密码通过 `accounts-core` 的 `accounts.credentials` 解析；桌面宿主下任务直接写入本地
 `.trellis/tasks/**`，再由 Rust `TaskSync` 上行同步。
+
+桌面宿主 `GET /session` 在无 session 时会用统一账号自动登录一次；用户在面板显式退出后，
+本次宿主进程不再自动登录，重启宿主后恢复。

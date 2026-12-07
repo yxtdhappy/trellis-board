@@ -42,6 +42,25 @@ export function registerRoutes(ctx, api) {
     }
   })
 
+  // 宿主自动登录：accounts-core 已提供账号密码时换一次 token；密码不离开插件。
+  ctx.http.route('POST', '/session/auto', async () => {
+    try {
+      if (!api.getAccountCredential()) await refreshAccounts({ reason: 'auto-login' })
+      const credential = api.getAccountCredential()
+      if (!credential?.account || !credential.password) {
+        return failure(
+          ctx.error(1001, '统一账号未配置 WitOps 账号密码', { reason: 'missing-credentials' }),
+        )
+      }
+      return respond(
+        200,
+        await session.login({ account: credential.account, password: credential.password }),
+      )
+    } catch (error) {
+      return failure(error)
+    }
+  })
+
   // 面板内联详情：只读。列表字段复用 normalizeItem，这里只补描述/附件/预计工时。
   function linkFailure(error) {
     if (error instanceof ManualLinkError) {

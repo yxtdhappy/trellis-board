@@ -91,6 +91,37 @@ test('credentialSource=local 时忽略统一账号', async () => {
     assert.equal(auth.body.credentialSource, 'local')
     const mine = await context.json(PLUGIN_ID, 'GET', '/mine')
     assert.equal(mine.status, 401)
+
+    const auto = await context.json(PLUGIN_ID, 'POST', '/session/auto')
+    assert.equal(auto.status, 401)
+  } finally {
+    await context.cleanup()
+  }
+})
+
+test('统一账号可用时 /session/auto 换取 token，且不暴露密码', async () => {
+  const context = await setup()
+  try {
+    await context.seedAccount()
+
+    const credentials = await context.json(PLUGIN_ID, 'GET', '/credentials')
+    assert.equal(credentials.status, 200)
+    assert.equal(credentials.body.available, true)
+    assert.equal(credentials.body.source, 'accounts')
+    assert.equal(credentials.body.username, 'alice')
+    assert.equal(credentials.body.hasPassword, true)
+    assert.equal(credentials.body.password, undefined)
+    assert.equal(credentials.body.token, undefined)
+
+    const auto = await context.json(PLUGIN_ID, 'POST', '/session/auto')
+    assert.equal(auto.status, 200)
+    assert.equal(typeof auto.body.token, 'string')
+    assert.equal(auto.body.account, 'alice')
+    assert.equal(typeof auto.body.userId, 'number')
+
+    const auth = await context.json(PLUGIN_ID, 'GET', '/auth')
+    assert.equal(auth.body.status, 'anonymous')
+    assert.equal(auth.body.credentialSource, 'accounts')
   } finally {
     await context.cleanup()
   }

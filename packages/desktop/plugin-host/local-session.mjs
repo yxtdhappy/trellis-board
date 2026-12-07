@@ -15,7 +15,7 @@ function parseBody(result) {
 
 /**
  * 本机面板会话：token 存 `local-sessions.json`，可选密码存宿主 secrets。
- * 插件自己的 `/session/open` 仍负责换 token；这里只做宿主侧的保存/恢复。
+ * 插件 `/session/open` 与 `/session/auto` 负责换 token；这里只做宿主侧的保存/恢复。
  */
 export function createLocalSessionHandler({
   sessions,
@@ -26,6 +26,9 @@ export function createLocalSessionHandler({
   forwardPanel,
 }) {
   const rememberSupported = Boolean(secretsStore)
+  // 用户显式退出后，本次宿主进程不再自动登录；重启后重新允许。
+  const autoDisabled = new Set()
+  const sessionKey = (pluginId) => `${userId}\u0000${pluginId}`
 
   async function readRemembered() {
     if (!secretsStore) return null
@@ -78,6 +81,30 @@ export function createLocalSessionHandler({
     return { result, entry }
   }
 
+  async function auto(pluginId, base) {
+    const actorRef = actors.issue({ actor, pluginId }).ref
+    const result = await forwardPanel(
+      pluginId,
+      'session/auto',
+      '',
+      base,
+      'POST',
+      '{}',
+      { 'content-type': 'application/json' },
+      actorRef,
+    )
+    const data = parseBody(result)
+    const status = Number.isInteger(result?.status) ? result.status : 200
+    if (status >= 400 || !data?.token) return null
+    return sessions.create({
+      userId,
+      pluginId,
+      account: data.account ?? '',
+      token: data.token,
+      witopsUserId: data.userId ?? null,
+    })
+  }
+
   async function restoreRemembered(pluginId, base) {
     const remembered = await readRemembered()
     if (!remembered) return null
@@ -91,6 +118,13 @@ export function createLocalSessionHandler({
     if (method === 'GET') {
       let entry = sessions.statusOf(userId, pluginId)
       if (!entry) entry = await restoreRemembered(pluginId, base)
+      if (!entry && !autoDisabled.has(sessionKey(pluginId))) {
+        try {
+          entry = await auto(pluginId, base)
+        } catch {
+          entry = null
+        }
+      }
       return {
         status: 200,
         body: {
@@ -107,6 +141,7 @@ export function createLocalSessionHandler({
     if (method === 'DELETE') {
       sessions.revokeUser(userId, pluginId, { reason: 'logout' })
       await clearRemembered()
+      autoDisabled.add(sessionKey(pluginId))
       return { status: 200, body: { online: false } }
     }
 
@@ -129,6 +164,7 @@ export function createLocalSessionHandler({
 
     const { result, entry } = await open(pluginId, base, account, password)
     if (!entry) return result
+    autoDisabled.delete(sessionKey(pluginId))
     if (remember && rememberSupported) await saveRemembered({ account, password })
     else await clearRemembered()
     return {

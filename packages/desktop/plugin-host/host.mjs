@@ -980,6 +980,11 @@ async function handleInternal(request, response, url, body) {
       })
       return
     }
+    // 自动登录入口只允许宿主内部调用；面板直接访问时隐藏 token。
+    if (requestPath === '/session/auto') {
+      sendJson(response, 404, { error: 'not found' })
+      return
+    }
     const result = await runtime.supervisor.forwardHttp(state, {
       method,
       path: requestPath,
@@ -1130,6 +1135,11 @@ async function handle(request, response) {
     if (subPath === 'session') {
       const result = await localSession.handle({ pluginId, method, body, base })
       writePluginResult(response, result, options.secret, options.panelPrefix)
+      return
+    }
+    // 自动登录入口只允许宿主内部调用；面板直接访问时隐藏 token。
+    if (subPath === 'session/auto') {
+      sendJson(response, 404, { error: 'not found' })
       return
     }
     const actorRef =

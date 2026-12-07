@@ -1,0 +1,31 @@
+{
+  "id": "witops-accounts-auto-login",
+  "uid": "01a24f98-b391-7a40-af10-2f920de96711",
+  "name": "witops-accounts-auto-login",
+  "title": "witops-core 统一账号自动登录",
+  "description": "accounts-core 已配置账号密码时，面板加载无宿主 session 自动登录，避免仍提示手动登录；显式退出后本次宿主进程不再自动登录。",
+  "status": "in_progress",
+  "dev_type": null,
+  "task_type": "simple",
+  "work_type": "fullstack",
+  "scope": null,
+  "package": "server",
+  "priority": "P1",
+  "creator": "kanyifei",
+  "assignee": "kanyifei",
+  "createdAt": "2026-12-07",
+  "completedAt": null,
+  "branch": "main",
+  "base_branch": "team-board",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "label_source": "user-explicit"
+  }
+}
