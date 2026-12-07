@@ -4,7 +4,7 @@
   "name": "witops-accounts-auto-login",
   "title": "witops-core 统一账号自动登录",
   "description": "accounts-core 已配置账号密码时，面板加载无宿主 session 自动登录，避免仍提示手动登录；显式退出后本次宿主进程不再自动登录。",
-  "status": "in_progress",
+  "status": "completed",
   "dev_type": null,
   "task_type": "simple",
   "work_type": "fullstack",
@@ -14,11 +14,11 @@
   "creator": "kanyifei",
   "assignee": "kanyifei",
   "createdAt": "2026-12-07",
-  "completedAt": null,
+  "completedAt": "2026-12-07",
   "branch": "main",
   "base_branch": "team-board",
   "worktree_path": null,
-  "commit": null,
+  "commit": "b92e58a58482f7da56c2e5cd2a9a063694e2c7ef",
   "pr_url": null,
   "subtasks": [],
   "children": [],
@@ -26,6 +26,10 @@
   "relatedFiles": [],
   "notes": "",
   "meta": {
-    "label_source": "user-explicit"
+    "label_source": "user-explicit",
+    "commits": [
+      "b92e58a58482f7da56c2e5cd2a9a063694e2c7ef"
+    ],
+    "commit_set_at": "2026-12-07T17:10:27"
   }
 }
