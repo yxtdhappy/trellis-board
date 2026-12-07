@@ -19,6 +19,7 @@ import {
   extractAuditResponse,
   readAuditUploadConfig,
 } from './agent-audit.js'
+import { createLocalSessionHandler } from './local-session.mjs'
 
 const HOST_DIR = path.dirname(fileURLToPath(import.meta.url))
 const MIME_TYPES = new Map([
@@ -354,6 +355,8 @@ fs.mkdirSync(path.join(dataDir, 'logs'), { recursive: true })
 const { getDefaultDatabase } = await import('@trellis-board/server/database.js')
 const { createPluginStore } = await import('@trellis-board/server/plugins/store.js')
 const { createPluginRuntime } = await import('@trellis-board/server/plugins/runtime.js')
+const { createActorContext } = await import('@trellis-board/server/plugins/actor-context.js')
+const { createSessionStore } = await import('@trellis-board/server/plugins/session-store.js')
 
 const logger = {
   info: (...args) => process.stderr.write(`[info] ${args.map(formatLog).join(' ')}\n`),
@@ -407,6 +410,28 @@ if (
 
 const secretsStore =
   process.env.TRELLIS_DESKTOP_SECRETS_PIPE === '1' ? createDesktopSecrets({ dataDir }) : null
+
+// 本机宿主只有一个用户；actor 仍走同一套签名/解析，插件不需要知道宿主角色。
+const localUserId = String(parsedUserInfo?.userId ?? parsedUserInfo?.id ?? 'local')
+const localActor = {
+  userId: localUserId,
+  user: {
+    id: localUserId,
+    userId: localUserId,
+    username: parsedUserInfo?.username ?? null,
+    displayName: parsedUserInfo?.displayName ?? parsedUserInfo?.username ?? '本机用户',
+    serverUrl: parsedUserInfo?.serverUrl ?? null,
+  },
+  systemAdmin: true,
+  teams: [],
+  projects: [],
+  activeTeamId: null,
+}
+const actors = createActorContext({ db: null })
+const sessions = createSessionStore({
+  db: null,
+  persistFile: path.join(dataDir, 'local-sessions.json'),
+})
 const runtime = createPluginRuntime({
   secretsStore,
   db,
@@ -418,9 +443,23 @@ const runtime = createPluginRuntime({
   store: pluginStore,
   entriesProvider: () => buildRuntimeEntries(),
   orderWriter: (ordered, sorts) => updateOrderInStateFile(ordered, sorts),
-  userProvider: () => parsedUserInfo,
+  userProvider: () => ({
+    userId: localActor.userId,
+    ...localActor.user,
+  }),
+  actorContext: actors,
+  localActor,
+  sessionResolver: (userId, pluginId) => sessions.entryOf(userId, pluginId),
   logger,
   env: process.env,
+})
+const localSession = createLocalSessionHandler({
+  sessions,
+  actors,
+  actor: localActor,
+  userId: localUserId,
+  secretsStore,
+  forwardPanel,
 })
 
 let stopping = false
@@ -645,6 +684,8 @@ async function handleAgentApi(request, response, pluginId, subPath, url) {
   }
   try {
     const base = `http://${request.headers.host || '127.0.0.1'}/s/${options.secret}/${pluginId}`
+    const sessionEntry = sessions.statusOf(localUserId, pluginId)
+    const actorRef = sessionEntry ? actors.issue({ actor: localActor, pluginId }).ref : null
     const result = await runtime.supervisor.forwardHttp(state, {
       method,
       path: `/${subPath}${url.search || ''}`,
@@ -654,7 +695,7 @@ async function handleAgentApi(request, response, pluginId, subPath, url) {
         'x-trellis-base': base,
       },
       body,
-      anonymous: true,
+      actorRef,
     })
     const status = Number.isInteger(result?.status) ? result.status : 200
     let responseBody = result?.body ?? null
@@ -760,6 +801,7 @@ async function forwardPanel(
   method = 'GET',
   body = '',
   headers = {},
+  actorRef = null,
 ) {
   const state = runtime.supervisor.plugins.get(pluginId)
   if (!state) return { status: 404, body: { error: `未知插件: ${pluginId}` } }
@@ -768,7 +810,7 @@ async function forwardPanel(
     path: `/${subPath}${search || ''}`,
     headers: { ...headers, ...(base ? { 'x-trellis-base': base } : {}) },
     body,
-    anonymous: true,
+    actorRef,
   })
   return result && typeof result === 'object'
     ? result
@@ -922,6 +964,22 @@ async function handleInternal(request, response, url, body) {
       sendJson(response, 400, { error: '插件请求路径必须以 / 开头' })
       return
     }
+    if (requestPath === '/session') {
+      const base = `http://${request.headers.host || '127.0.0.1'}`
+      const result = await localSession.handle({
+        pluginId: id,
+        method,
+        body: body?.body ?? {},
+        base,
+      })
+      sendJson(response, 200, {
+        ok: result.status >= 200 && result.status < 300,
+        status: result.status,
+        contentType: 'application/json',
+        data: result.body ?? null,
+      })
+      return
+    }
     const result = await runtime.supervisor.forwardHttp(state, {
       method,
       path: requestPath,
@@ -930,7 +988,7 @@ async function handleInternal(request, response, url, body) {
         'x-trellis-base': `http://${request.headers.host || '127.0.0.1'}`,
       },
       body: body?.body == null ? '' : JSON.stringify(body.body),
-      anonymous: true,
+      actorRef: actors.issue({ actor: localActor, pluginId: id }).ref,
     })
     const status = Number.isInteger(result?.status) ? result.status : 200
     const contentType = String(result?.headers?.['content-type'] || 'application/json')
@@ -1036,7 +1094,6 @@ async function handle(request, response) {
         path: `${url.pathname}${url.search}`,
         headers,
         body,
-        anonymous: true,
       })
       writePluginResult(response, result, options.secret, options.panelPrefix)
     } catch (error) {
@@ -1070,7 +1127,25 @@ async function handle(request, response) {
     const body = method === 'GET' || method === 'HEAD' ? '' : await readTextBody(request)
     const headers = {}
     if (request.headers['content-type']) headers['content-type'] = request.headers['content-type']
-    const result = await forwardPanel(pluginId, subPath, url.search, base, method, body, headers)
+    if (subPath === 'session') {
+      const result = await localSession.handle({ pluginId, method, body, base })
+      writePluginResult(response, result, options.secret, options.panelPrefix)
+      return
+    }
+    const actorRef =
+      subPath === 'app' || subPath.startsWith('app/') || subPath.startsWith('session/')
+        ? actors.issue({ actor: localActor, pluginId }).ref
+        : null
+    const result = await forwardPanel(
+      pluginId,
+      subPath,
+      url.search,
+      base,
+      method,
+      body,
+      headers,
+      actorRef,
+    )
     writePluginResult(response, result, options.secret, options.panelPrefix)
     return
   }
@@ -1106,6 +1181,8 @@ async function shutdown() {
   stopping = true
   removeAgentApiFile()
   await agentAudit.stop()
+  actors.stop()
+  sessions.stop()
   try {
     server?.close()
   } catch {

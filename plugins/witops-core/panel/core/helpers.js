@@ -30,26 +30,29 @@ function dispatchable(item) {
 }
 
 function authLabel(auth) {
-  if (!auth) return '未登录'
-  if (auth.status === 'authenticated') {
-    return auth.account ? `${auth.account} · 已登录` : '已登录'
-  }
-  if (auth.mode === 'token') return auth.status === 'token-expired' ? 'token 已失效' : 'token 模式'
-  if (auth.status === 'expired') return '会话过期'
-  return '未登录'
+  if (!auth?.online) return '未登录'
+  return auth.account ? `${auth.account} · 已登录` : '已登录'
 }
 
 function renderAuth() {
   const auth = state.auth
   byId('auth-chip').textContent = authLabel(auth)
-  byId('auth-chip').dataset.state = auth?.status || 'anonymous'
-  const needsLogin = auth?.mode !== 'token' && auth?.status !== 'authenticated'
+  byId('auth-chip').dataset.state = auth?.online ? 'authenticated' : 'anonymous'
+  const needsLogin = !auth?.online
   byId('login').hidden = !needsLogin
-  byId('logout').hidden = auth?.status !== 'authenticated'
+  byId('logout').hidden = Boolean(!auth?.online)
+  const remember = byId('remember')
+  if (remember) {
+    remember.checked = auth?.remember === true
+    remember.disabled = auth?.rememberSupported === false
+  }
   if (needsLogin) {
-    byId('login-hint').textContent = auth?.hasStoredPassword
-      ? '已保存加密密码；可直接登录，或点登录复用。'
-      : '密码默认不落盘；勾选记住密码后用宿主密钥加密保存。'
+    byId('login-hint').textContent =
+      auth?.rememberSupported === false
+        ? '当前宿主未启用凭据存储；密码不会保存。'
+        : auth?.remember
+          ? '已保存加密密码；token 过期后会自动重登。'
+          : '密码默认不落盘；勾选记住密码后由本机宿主加密保存。'
   }
 }
 

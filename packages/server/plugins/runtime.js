@@ -84,6 +84,9 @@ export function createPluginRuntime({
   entriesProvider = null,
   orderWriter = null,
   userProvider = null,
+  actorContext = null,
+  localActor = null,
+  sessionResolver = null,
   secretsStore = null,
   now = () => new Date().toISOString(),
 }) {
@@ -116,6 +119,9 @@ export function createPluginRuntime({
     entriesProvider,
     orderWriter,
     userProvider,
+    actorContext,
+    localActor,
+    sessionResolver,
     secretsStore,
     now,
   })

@@ -383,7 +383,7 @@ test('插件宿主：无 plugins.json 启动不生成 plugins.json 并向插件�
     user: {
       userId: 'u-42',
       username: 'kanyifei',
-      displayName: null,
+      displayName: 'kanyifei',
       serverUrl: 'http://board.internal:4317',
     },
   })

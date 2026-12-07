@@ -33,7 +33,7 @@ for (const id of ['filter-priority', 'filter-status', 'filter-categories', 'filt
 }
 on('logout', 'click', async () => {
   try {
-    state.auth = (await bridge.post('/logout', {}))?.auth ?? null
+    state.auth = (await bridge.delete('/session')) ?? { online: false }
     state.notice = '已退出登录'
   } catch (error) {
     state.error = error.message || '退出失败'
@@ -158,12 +158,12 @@ on('login', 'submit', async (event) => {
   state.notice = ''
   render()
   try {
-    const result = await bridge.post('/login', {
+    const result = await bridge.post('/session', {
       account: byId('account').value.trim(),
       password: byId('password').value,
       remember: byId('remember').checked,
     })
-    state.auth = result?.auth ?? null
+    state.auth = result ?? { online: true }
     byId('password').value = ''
     state.notice = '登录成功'
     await credentialsWidget?.refresh()

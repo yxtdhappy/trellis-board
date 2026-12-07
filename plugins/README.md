@@ -1,6 +1,6 @@
 # 插件命名、架构与目录约定
 
-> **主线演进定位**：`standalone` 模式已降级不再维护新功能；生产 Team 服务器默认屏蔽插件。仓库随附的 6 大内置插件（`witops-core`、`scenario-copilot`、`jenkins-ops`、`accounts-core`、`acp-dispatch`、`a2a-intake`）主线演进方向为入驻 Windows 桌面 EXE 本机插件宿主——`plugin.json` 应保持极简，技术调优项下沉为代码默认值，除账号/凭据相关信息外做到启用即用。
+> **主线定位**：插件只随本机桌面 EXE 或独立 `plugin-host/host.mjs` 运行；Team 服务端不承载插件。仓库随附的 6 大内置插件（`witops-core`、`scenario-copilot`、`jenkins-ops`、`accounts-core`、`acp-dispatch`、`a2a-intake`）都是 client 角色下的全能力插件，不再区分 `standalone` / `team`。`plugin.json` 应保持极简，技术调优项下沉为代码默认值，除账号/凭据相关信息外做到启用即用。
 
 ## 零配置清单
 
@@ -9,7 +9,7 @@
   - 工作区/分支/负责人：宿主下发的 `trellis.projects`（桌面端来自 `localAssociations`）；
   - 插件可写目录：SDK `ctx.paths.dataDir`（`<dataDir>/plugin-data/<pluginId>`）；
   - 回调地址与本地 Token：桌面 loopback 宿主与插件自动生成并持久化。
-- `targets` 声明插件的主线目标，内置插件为 `["desktop"]`；缺省表示兼容全部宿主。
+- `targets` 声明插件的主线目标，内置插件为 `["desktop"]`；服务端目标已移除。
 - 需要区分环境的技术参数仍可写入 `config` 覆盖默认值，但不得再要求手工填写本机绝对路径。
 
 - 插件目录名必须等于 `plugin.json` 的 `id`，例如 `plugins/scenario-copilot/` ↔ `"id": "scenario-copilot"`。
@@ -141,7 +141,7 @@ plugins/<id>/
 
 ### 文件与命名约束
 
-- 文件名使用小写 kebab-case，例如 `create-workitems.js`、`team-view.js`；存量 camelCase 不强制改名。
+- 文件名使用小写 kebab-case，例如 `create-workitems.js`、`task-normalize.js`；存量 camelCase 不强制改名。
 - `index.js` 与 `panel/` 必须留在插件根目录，这是当前宿主入口和静态资源路由的硬约束。
 - 面板新增文件必须登记到插件的 `panelAssets` 白名单（例如 `plugins/witops-core/index.js`），漏登记会得到 404。
 - 建议文件上限：`index.js`/`app.js` ≤ 150 行，`routes/*` ≤ 250 行，`services/*` ≤ 400 行，`views/*` ≤ 300 行。

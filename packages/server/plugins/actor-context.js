@@ -1,11 +1,10 @@
 import crypto from 'node:crypto'
-import { ERROR_CODES, appError } from '../../plugins/protocol.js'
-import { ERROR_CODES as TEAM_CODES, teamError } from '../errors.js'
+import { ERROR_CODES, appError } from './protocol.js'
 
 /**
- * actor 上下文：把"这次请求是谁发起的"安全地传给插件进程。
+ * actor 上下文：把“这次请求是谁发起的”安全地传给插件进程。
  *
- * - 插件进程是全局单实例，靠 `actorRef` 区分用户（design.md §4）；
+ * - 插件进程是全局单实例，靠 `actorRef` 区分请求；
  * - `actorRef` 只在宿主内存里，绑定 pluginId、默认 60s 过期；
  * - 载荷里绝不含密码、token、session cookie。
  */
@@ -13,8 +12,14 @@ import { ERROR_CODES as TEAM_CODES, teamError } from '../errors.js'
 export const DEFAULT_ACTOR_TTL_MS = 60_000
 export const DEFAULT_MAX_ACTORS = 2_000
 
+function actorError(code, message, httpStatus) {
+  const error = appError(code, message)
+  if (httpStatus) error.httpStatus = httpStatus
+  return error
+}
+
 export function createActorContext({
-  db,
+  db = null,
   ttlMs = DEFAULT_ACTOR_TTL_MS,
   maxEntries = DEFAULT_MAX_ACTORS,
   now = () => Date.now(),
@@ -61,9 +66,11 @@ export function createActorContext({
 
   function issue({ actor, pluginId }) {
     if (!actor?.userId) {
-      throw teamError(401, TEAM_CODES.AUTH_REQUIRED, '需要登录')
+      throw actorError(ERROR_CODES.PERMISSION_DENIED, '需要登录', 401)
     }
-    if (!pluginId) throw teamError(400, TEAM_CODES.INVALID_INPUT, '缺少插件 id')
+    if (!pluginId) {
+      throw actorError(ERROR_CODES.NOT_FOUND, '缺少插件 id', 400)
+    }
     sweep()
     evictIfNeeded()
     const stamp = now()
@@ -96,18 +103,18 @@ export function createActorContext({
    */
   function resolve({ ref, pluginId }) {
     if (!ref) {
-      throw appError(ERROR_CODES.PERMISSION_DENIED, 'team 模式调用缺少 actor 上下文')
+      throw actorError(ERROR_CODES.PERMISSION_DENIED, '调用缺少 actor 上下文', 403)
     }
     const entry = refs.get(String(ref))
     if (!entry) {
-      throw appError(ERROR_CODES.PERMISSION_DENIED, 'actor 上下文无效或已过期')
+      throw actorError(ERROR_CODES.PERMISSION_DENIED, 'actor 上下文无效或已过期', 403)
     }
     if (entry.expiresAt <= now()) {
       refs.delete(String(ref))
-      throw appError(ERROR_CODES.PERMISSION_DENIED, 'actor 上下文已过期')
+      throw actorError(ERROR_CODES.PERMISSION_DENIED, 'actor 上下文已过期', 403)
     }
     if (pluginId && entry.pluginId !== String(pluginId)) {
-      throw appError(ERROR_CODES.PERMISSION_DENIED, 'actor 上下文不属于该插件')
+      throw actorError(ERROR_CODES.PERMISSION_DENIED, 'actor 上下文不属于该插件', 403)
     }
     return entry.payload
   }

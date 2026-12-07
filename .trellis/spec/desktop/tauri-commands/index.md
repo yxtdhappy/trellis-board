@@ -607,7 +607,7 @@ git push origin refs/heads/<branch>:refs/heads/<branch>
   宿主必须在启动阶段读入内存并删除。无有效凭据时仍启动宿主，但审计上传状态为 `blocked`，队列保留。
 - 宿主为 Agent API 生成脱敏 JSONL 队列，异步批量上传 Team Board；上传失败不回滚或阻塞 Agent 业务响应。
   `/internal/health` 与 `/agent/status` 必须返回审计 backlog、最近结果和 blocked/error 状态。
-- 面板 iframe 指向 loopback `/s/<secret>/<plugin>/<entry>`；只有 `isTauri && teamMode` 渲染
+- 面板 iframe 指向 loopback `/s/<secret>/<plugin>/<entry>`；只有 `isTauri`（client 角色）渲染
   「本机插件」入口，纯浏览器不拉取、不显示任何本机插件数据。
 
 ### 4. Validation & Error Matrix

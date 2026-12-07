@@ -20,8 +20,6 @@ function testConfig(extra = {}) {
     agentStaleMs: 60_000,
     trustProxy: false,
     allowLocalGitRemotes: false,
-    pluginsDisabled: true,
-    pluginAllowlist: [],
     ...extra,
   }
 }

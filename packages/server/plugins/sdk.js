@@ -74,15 +74,14 @@ function matchesEvent(pattern, name) {
 }
 
 /**
- * team 模式下每次插件调用都要带上"当前是谁"。
+ * 每次插件调用都要带上"当前是谁"。
  * 用 AsyncLocalStorage 而不是给每个 handler 加参数：既有代码不用改，
- * 也不会因为漏传上下文把 A 用户的 token 用成 B 用户的。
+ * 也不会因为漏传上下文把当前用户的 token 用错。
  */
 const requestScope = new AsyncLocalStorage()
 
 /**
- * team 模式下宿主按 actor 给 store 分区（`user:<userId>:<key>`），
- * 所以每次 store 调用都要带上当前请求的 actorRef，否则会被当成"缺少 actor 上下文"拒绝。
+ * 宿主按 actor 注入凭据；store 仍是全局的，但插件调用仍要带上当前请求的 actorRef。
  */
 function actorRefOf() {
   return requestScope.getStore()?.actor?.ref ?? null
@@ -247,7 +246,6 @@ export function startPluginRuntime(
       apiVersion: plugin.apiVersion,
       hostVersion: null,
     },
-    mode: 'standalone',
     // 插件专属可写目录；由宿主在 initialize 时下发，未下发时为 null。
     paths: { dataDir: null },
     currentActor: () => requestScope.getStore()?.actor ?? null,
@@ -416,7 +414,6 @@ export function startPluginRuntime(
     const params = message.params ?? {}
     config = params.config ?? {}
     ctx.plugin.hostVersion = params.hostVersion ?? null
-    ctx.mode = params.mode === 'team' ? 'team' : 'standalone'
     ctx.paths.dataDir = params.pluginDataDir ?? params.dataDir ?? null
     if (Number.isInteger(params.apiVersion) && params.apiVersion <= plugin.apiVersion) {
       timeoutMs = 30_000

@@ -3,7 +3,11 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { createHarness, startHttpServer } from '@trellis-board/test-support/plugin-runtime.js'
+import {
+  createHarness,
+  createHostTestContext,
+  startHttpServer,
+} from '@trellis-board/test-support/plugin-runtime.js'
 import {
   createTaskRepository,
   createWitopsFixture,
@@ -16,6 +20,7 @@ const PLUGIN_MODULE = fileURLToPath(new URL('../index.js', import.meta.url))
 async function setup() {
   const fixture = await createWitopsFixture()
   const repo = createTaskRepository()
+  const host = createHostTestContext()
   const harness = await createHarness({
     plugins: [
       {
@@ -26,6 +31,9 @@ async function setup() {
       },
     ],
     repositories: repo.repositories,
+    actorContext: host.actorContext,
+    localActor: host.localActor,
+    sessionResolver: host.sessionResolver,
     hostVersion: '0.2.0',
   })
   const http = await startHttpServer(harness.runtime)

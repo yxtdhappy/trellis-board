@@ -316,7 +316,7 @@ export function validateManifest(
     }
   }
   if (raw.targets !== undefined) {
-    const allowed = ['desktop', 'server', 'standalone']
+    const allowed = ['desktop']
     if (
       !Array.isArray(raw.targets) ||
       raw.targets.length === 0 ||

@@ -3,7 +3,7 @@
 适用：所有插件宿主代码与 `plugins/<id>/` 下的插件实现。设计依据见
 [.trellis/tasks/11-04-plugin-architecture/prd.md](../../../.trellis/tasks/11-04-plugin-architecture/prd.md)。
 
-> **演进边界（2026-11-23）**：`standalone` 可执行代码已移除；Team 服务端固定关闭插件（`teamPluginsEnabled()` 恒 `false`，白名单与 `TRELLIS_PLUGINS_DISABLED` 仅保留兼容）。插件只随桌面 EXE 或独立 `plugin-host/host.mjs` 运行。新插件与插件改造应优先遵循「`plugin.json` 极简化、除账号凭据外启用即用」原则。
+> **演进边界（2026-12-07）**：插件是 client 角色下的全能力能力单元，只随桌面 EXE 或独立 `plugin-host/host.mjs` 运行；Team 服务端插件宿主已删除，`ctx.mode`、`teamMode`、Team 白名单不再存在；本机 `plugin-host` 仍保留 `TRELLIS_PLUGINS_DISABLED=1` 作为故障开关。插件 store 为单用户全局 store，secrets 始终可用；新插件与插件改造遵循「`plugin.json` 极简化、除账号凭据外启用即用」原则。
 
 ## 1. 进程与协议
 
@@ -79,19 +79,14 @@ plugins/<id>/
 - 根路径冲突或占用核心前缀（`/`、`/api`）的插件直接 `blocked`，不 spawn。
 - 停插件顺序：`shutdown` → 3s 等待 → `terminateTree`（`packages/server/team/process.js`）。
 
-### 3.1 Team 服务端插件门禁
+### 3.1 服务端插件边界
 
-- `parseTeamConfig()` 解析 `TRELLIS_PLUGINS_DISABLED`（`1` / `true`）与 `TRELLIS_TEAM_PLUGINS_ALLOWLIST`
-  （逗号分隔插件 ID；未设置、空串、`none`、`false`、`0` 均解析为空数组 `[]`）。
-- **生产 Team 服务器默认屏蔽全部插件**：`pluginsDisabled === true` 或白名单为空时，不扫描插件目录、
-  不创建 `createTeamPluginHost()`、不启动任何插件子进程，`plugin_registry` 也不会新增登记。
-- 关闭态契约：`GET /api/panels` → `{ panels: [] }`；`GET /api/plugins` →
-  `{ disabled: true, mode: 'team', plugins: [] }`；其余 `/api/plugins/:id/*`（含 `/app/panel*` 匿名静态资源）
-  与 `/api/events` → `404 PLUGIN_DISABLED`。
-- `/api/runtime` 未登录与已登录响应都带 `features.pluginsEnabled`；前端据此隐藏顶栏插件入口、
-  跳过 `/api/panels` 拉取，管理页隐藏「插件」Tab。
-- 显式放行时 `witops-core` 的读缓存、需求索引与分组需求缓存必须按 `ctx.currentActor().userId` 分区；
-  用户触发的刷新（`POST /refresh`）只清本人缓存。
+- Team 服务端不创建插件宿主、不扫描插件目录、不启动插件子进程，也没有白名单/关闭开关。
+- `GET /api/panels` 返回 `{ panels: [] }`；`GET /api/plugins` 返回 `{ disabled: true, plugins: [] }`；
+  其余 `/api/plugins/:id/*` 与 `/api/events` 返回 `404 PLUGIN_DISABLED`。
+- `/api/runtime` 的 `features.pluginsEnabled` 恒为 `false`；网页端据此隐藏顶栏插件入口、跳过
+  `/api/panels` 拉取，管理页隐藏「插件」Tab。
+- 插件只在本机 `plugin-host` 运行；`witops-core` 的读缓存按本机 actor 的 `userId` 分区。
 
 ### 3.2 桌面本机插件宿主
 

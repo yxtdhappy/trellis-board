@@ -84,6 +84,16 @@ fn main() {
         assets.push(("agent-audit.js".to_string(), agent_audit));
     }
 
+    let local_session = repo_root
+        .join("packages")
+        .join("desktop")
+        .join("plugin-host")
+        .join("local-session.mjs");
+    if local_session.is_file() {
+        println!("cargo:rerun-if-changed={}", local_session.display());
+        assets.push(("local-session.mjs".to_string(), local_session));
+    }
+
     let secrets = repo_root.join("packages/desktop/plugin-host/secrets.js");
     println!("cargo:rerun-if-changed={}", secrets.display());
     assets.push(("secrets.js".to_string(), secrets));

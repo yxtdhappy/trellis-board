@@ -26,6 +26,12 @@
   "relatedFiles": [],
   "notes": "",
   "meta": {
-    "label_source": "user-explicit"
+    "label_source": "user-explicit",
+    "check_override": {
+      "by": "kanyifei",
+      "reason": "用户要求继续 Trellis 流程并提交代码；主会话按 inline-self-check 完成验证",
+      "commit": null,
+      "at": "2026-12-07T15:03:58"
+    }
   }
 }

@@ -1,5 +1,5 @@
 /**
- * team 模式的平台会话：token 由宿主保管，插件只在单次请求里看到它。
+ * 宿主会话：token 由宿主保管，插件只在单次请求里看到它。
  *
  * - 宿主转发请求时把 `credential` 放进 RPC 载荷，SDK 用 AsyncLocalStorage 暴露给这里；
  * - 插件**不缓存 token**，也不落盘、不读 secrets；
@@ -19,18 +19,27 @@ function isCredentialRejection(error) {
   return error.code !== null
 }
 
-export function createTeamSession({ ctx, client }) {
+export function resolveAuthMode(credentials = {}) {
+  const explicit = text(credentials.mode)
+  if (explicit === 'token' || explicit === 'password') return explicit
+  if (text(credentials.token)) return 'token'
+  return 'password'
+}
+
+export function createHostSession({ ctx, client }) {
   function credential() {
     const value = ctx.currentCredential?.() ?? null
     return value && text(value.token) ? value : null
   }
 
   function missing() {
-    return ctx.error(1001, '先登录 WitOps 账号，再查看任务', { reason: 'missing-credentials' })
+    return ctx.error(1001, '请先在面板登录 WitOps 账号，再查看任务', {
+      reason: 'missing-credentials',
+    })
   }
 
   function expired() {
-    return ctx.error(1001, '你和 WitOps 的连接已断开，需要重新输入密码', {
+    return ctx.error(1001, 'WitOps 登录状态已失效，请重新输入密码', {
       reason: 'connection-lost',
     })
   }
@@ -59,7 +68,7 @@ export function createTeamSession({ ctx, client }) {
     }
     const userId =
       numberOrNull(data?.user?.id ?? data?.userId ?? data?.id) ?? decodeUserId(token) ?? null
-    ctx.log.info('平台登录成功', { account: maskAccount(account), mode: 'team' })
+    ctx.log.info('平台登录成功', { account: maskAccount(account), source: 'host' })
     return { token, account: text(account), userId }
   }
 
@@ -109,7 +118,6 @@ export function createTeamSession({ ctx, client }) {
   function status() {
     const current = credential()
     return {
-      mode: 'team',
       status: current ? 'authenticated' : 'anonymous',
       source: current ? 'host' : null,
       account: current?.account ? maskAccount(current.account) : null,
@@ -118,12 +126,20 @@ export function createTeamSession({ ctx, client }) {
       hasToken: Boolean(current),
       hasConfigPassword: false,
       hasStoredPassword: false,
+      hasStoredSession: false,
       rememberEnabled: false,
     }
   }
 
   return {
-    mode: 'team',
+    get state() {
+      const current = credential()
+      return {
+        userId: numberOrNull(current?.witopsUserId),
+        account: current?.account ?? null,
+        status: current ? 'authenticated' : 'anonymous',
+      }
+    },
     login,
     logout,
     ensureToken,

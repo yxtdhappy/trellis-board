@@ -264,14 +264,11 @@ yarn test --scope=plugins
 - [ ] 单测：
   ```bash
   yarn test --scope=plugins --file=witops-core
-  node --test packages/server/test/plugin-supervisor.test.js \
-    packages/server/test/plugin-actor-context.test.js \
-    packages/server/test/plugin-session-store.test.js \
-    packages/server/test/plugin-store.test.js \
-    packages/server/test/plugin-secrets-write.test.js \
-    packages/server/test/server-plugin-disabled.test.js
-  node --test packages/desktop/plugin-host/test/local-session.test.js \
-    packages/desktop/plugin-host/test/local-context.test.js
+  yarn test --scope=server --file=plugin-supervisor.test.js
+  yarn test --scope=server --file=plugin-actor-context.test.js
+  yarn test --scope=server --file=plugin-session-store.test.js
+  yarn test --scope=server --file=plugin-http.test.js
+  yarn test --scope=desktop --file=local-session.test.js
   ```
 - [ ] 本机 host API e2e：
   - `GET /session` → `{online:false}`；`POST /session` 测试账号 → `{online:true}`；`GET /app/...` → 200；`DELETE /session` → `{online:false}`；再 `GET /app/...` → 401 `CREDENTIALS_MISSING`。
@@ -306,3 +303,23 @@ yarn test --scope=plugins
 - [ ] 两个既有修复未被覆盖。
 - [ ] 其他 6 个插件无 standalone/ctx.mode/teamMode；仅域内 mode 保留。
 - [ ] `role` 相关文件无改动。
+
+
+## 11. 实施结果（2026-12-07）
+
+- 插件核心：`PluginSupervisor` 删除 `mode`/`userConfigProvider`/`storeScope`，改为 `actorContext` + `localActor` + `sessionResolver`；store 全局；secrets 始终可用；`initialize` 不再下发 `mode`；`ctx.mode` 删除；manifest `targets` 只允许 `desktop`。
+- Team 宿主：`packages/server/team/plugins/` 全部删除；`packages/server/team/http.js` 只保留 `/api/plugins` 与 `/api/panels` 空响应，其余插件端点 404；`packages/server/config.js` 删除白名单/`pluginsDisabled`。
+- 通用迁移：`packages/server/plugins/actor-context.js`、`packages/server/plugins/session-store.js`；session store 支持 `local-sessions.json` 0600 持久化。
+- 本机 host：`host.mjs` 注入 actor/session，新增 `local-session.mjs`（GET/POST/DELETE `/session`、可选记住密码、token 过期自动重登）；`build.rs` 嵌入 `local-session.mjs`。
+- witops-core：`host-auth.js`、`task-normalize.js`；删除 standalone auth、team-auth、team-view、team 面板、team 路由；只保留个人工作台 `/panel`；Agent API 保留，需面板登录。
+- 文档：`plugins/README.md`、`.trellis/spec/backend/plugin-runtime.md`、`docs/team-operations.md`、`.env.example` 已同步 client-only。
+
+验证：
+- `yarn test --scope=server`：579 pass / 0 fail。
+- `yarn test --scope=desktop`：62 pass / 0 fail（1 skip）。
+- `yarn test --scope=plugins`：193 pass / 0 fail（1 skip）。
+- `yarn test --scope=web`：164 pass / 0 fail。
+- `cargo check`（`packages/desktop/src-tauri`）通过，仅有既存 unused warnings。
+- `yarn test` 全量：866 pass / 16 fail，16 个均为 `scripts/test/trellis-kit.test.js` 调用 `python` 时 `spawnSync python ENOENT`，与本次插件改造无关。
+- `npx oxfmt --check` 本次改动的 JS/MJS/JSON/HTML 文件通过。
+- 未执行真实 WitOps 登录与浏览器 e2e；本机 host `/session` 行为由 `packages/desktop/test/local-session.test.js` 覆盖。

@@ -8,7 +8,7 @@ async function load(force) {
   state.error = ''
   render()
   try {
-    state.auth = await bridge.get('/auth')
+    state.auth = await bridge.get('/session')
     if (force) await bridge.post('/refresh', {})
     const data = await bridge.get(mineQuery(force))
     state.items = Array.isArray(data?.items) ? data.items : []

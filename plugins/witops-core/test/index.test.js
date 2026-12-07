@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createHarness, startHttpServer } from '@trellis-board/test-support/plugin-runtime.js'
+import { createActorContext } from '@trellis-board/server/plugins/actor-context.js'
 import { readExecutionMap } from '../../../packages/server/execution-store.js'
 import {
   createTaskRepository,
@@ -30,21 +31,59 @@ async function setup({
   config: configOverrides,
   secrets = null,
   userProvider = null,
+  credential = undefined,
 } = {}) {
   const fixture = await createWitopsFixture(fixtureOptions)
   const repo = createTaskRepository()
+  const baseConfig = pluginConfig({ baseUrl: fixture.baseUrl, ...configOverrides })
+  let hostCredential = credential
+  if (hostCredential === undefined) {
+    const configured = baseConfig.credentials
+    if (configured?.mode === 'token') {
+      hostCredential = {
+        token: configured.token,
+        account: configured.account || 'alice',
+        witopsUserId: 900,
+        expiresAt: Date.now() + 60 * 60 * 1000,
+      }
+    } else {
+      const loginClient = createWitopsClient(baseConfig)
+      const data = await loginClient.login(
+        configured?.account || 'alice',
+        configured?.password || 'secret',
+      )
+      hostCredential = {
+        token: data.token,
+        account: configured?.account || 'alice',
+        witopsUserId: data.userId ?? 900,
+        expiresAt: Date.now() + 60 * 60 * 1000,
+      }
+    }
+  }
+  const actorContext = createActorContext({ db: null })
+  const localActor = {
+    userId: null,
+    user: { displayName: '测试用户' },
+    systemAdmin: true,
+    teams: [],
+    projects: [],
+    activeTeamId: null,
+  }
   const harness = await createHarness({
     plugins: [
       {
         id: PLUGIN_ID,
         module: PLUGIN_MODULE,
         enabled: true,
-        config: pluginConfig({ baseUrl: fixture.baseUrl, ...configOverrides }),
+        config: baseConfig,
       },
     ],
     repositories: repo.repositories,
     secrets,
     userProvider,
+    actorContext,
+    localActor,
+    sessionResolver: () => hostCredential,
     hostVersion: '0.2.0',
   })
   const http = await startHttpServer(harness.runtime)
@@ -54,6 +93,9 @@ async function setup({
     harness,
     http,
     secretsFile: harness.workspace.secretsFile,
+    setCredential(value) {
+      hostCredential = value
+    },
     async cleanup() {
       await http.close()
       await harness.cleanup()
@@ -644,37 +686,33 @@ test('keepRaw 时写入 HTML 原文', async () => {
   }
 })
 
-test('密码模式遇到 40300 自动重登一次', async () => {
+test('宿主 token 失效时返回 401，不自动重登', async () => {
   const context = await setup()
   try {
     const listed = await call(context.http, `/api/plugins/${PLUGIN_ID}/mine`)
     assert.equal(listed.status, 200)
     context.fixture.expireTokens()
     const dispatched = await dispatch(context, { businessId: '10001' })
-    assert.equal(dispatched.status, 200)
-    assert.equal(dispatched.json.summary.imported, 1)
-    assert.equal(context.fixture.state.logins, 2)
+    assert.equal(dispatched.status, 401)
+    assert.match(dispatched.text, /连接已断开|重新输入密码/)
+    assert.equal(context.fixture.state.logins, 1)
   } finally {
     await context.cleanup()
   }
 })
-
-test('token 模式不重试，直接返回 token 失效', async () => {
+test('宿主 token 无效时返回 401，不触发登录', async () => {
   const context = await setup({
     config: { credentials: { mode: 'token', token: 'bad-token' } },
   })
   try {
     const response = await dispatch(context, { businessId: '10001' })
     assert.equal(response.status, 401)
-    assert.match(response.text, /token 已失效/)
+    assert.match(response.text, /连接已断开|重新输入密码/)
     assert.equal(context.fixture.state.logins, 0)
-    const status = await call(context.http, `/api/plugins/${PLUGIN_ID}/status`)
-    assert.equal(status.json.auth.mode, 'token')
   } finally {
     await context.cleanup()
   }
 })
-
 test('缺少负责人时跳过而不创建任务', async () => {
   const noOwner = {
     businessId: '10002',
@@ -795,62 +833,46 @@ test('按需求号读取详情时转换为平台 id/type 契约', async () => {
   }
 })
 
-test('未配置密码时提示登录，面板登录后可以下发', async () => {
-  const context = await setup({
-    config: { credentials: { mode: 'password', account: 'alice' } },
-  })
+test('无宿主会话时提示登录，注入宿主会话后可以下发', async () => {
+  const context = await setup({ credential: null })
   try {
     const before = await call(context.http, `/api/plugins/${PLUGIN_ID}/mine`)
     assert.equal(before.status, 401)
-    assert.match(before.text, /未登录/)
+    assert.match(before.text, /登录/)
 
     const auth = await call(context.http, `/api/plugins/${PLUGIN_ID}/auth`)
     assert.equal(auth.json.status, 'anonymous')
     assert.equal(auth.json.hasStoredPassword, false)
 
-    const login = await call(context.http, `/api/plugins/${PLUGIN_ID}/login`, {
+    const login = await call(context.http, `/api/plugins/${PLUGIN_ID}/session/open`, {
       method: 'POST',
       body: { account: 'alice', password: 'secret' },
     })
     assert.equal(login.status, 200)
-    assert.equal(login.json.auth.status, 'authenticated')
-    assert.equal(login.json.auth.account, 'a***e')
+    assert.equal(typeof login.json.token, 'string')
+    context.setCredential({
+      token: login.json.token,
+      account: 'alice',
+      witopsUserId: login.json.userId,
+      expiresAt: Date.now() + 60 * 60 * 1000,
+    })
+
+    const authenticated = await call(context.http, `/api/plugins/${PLUGIN_ID}/auth`)
+    assert.equal(authenticated.json.status, 'authenticated')
+    assert.equal(authenticated.json.account, 'a***e')
 
     const dispatched = await dispatch(context, { businessId: '10001' })
     assert.equal(dispatched.json.summary.imported, 1)
 
-    const logout = await call(context.http, `/api/plugins/${PLUGIN_ID}/logout`, { method: 'POST' })
-    assert.equal(logout.json.auth.status, 'anonymous')
+    context.setCredential(null)
+    const anonymous = await call(context.http, `/api/plugins/${PLUGIN_ID}/auth`)
+    assert.equal(anonymous.json.status, 'anonymous')
     assert.equal(context.fixture.state.logins, 1)
   } finally {
     await context.cleanup()
   }
 })
-
-test('记住密码：加密写入 secrets，可再次读取', async () => {
-  const context = await setup({
-    config: { credentials: { mode: 'password', account: 'alice' } },
-  })
-  try {
-    const login = await call(context.http, `/api/plugins/${PLUGIN_ID}/login`, {
-      method: 'POST',
-      body: { account: 'alice', password: 'secret', remember: true },
-    })
-    assert.equal(login.status, 200)
-    assert.equal(login.json.auth.hasStoredPassword, true)
-
-    const raw = fs.readFileSync(context.secretsFile, 'utf8')
-    assert.doesNotMatch(raw, /"secret"/)
-    assert.match(raw, /"witops-core\/password": "enc:v1:/)
-    if (process.platform !== 'win32') {
-      assert.equal(fs.statSync(context.secretsFile).mode & 0o777, 0o600)
-    }
-  } finally {
-    await context.cleanup()
-  }
-})
-
-test('配置里带密码时首个请求自动登录，无需面板操作', async () => {
+test('宿主会话已注入时首个请求可直接下发', async () => {
   const context = await setup()
   try {
     const response = await dispatch(context, { businessId: '10001' })
@@ -1258,9 +1280,7 @@ test('Agent API：task/save 未返回业务编号时用内部 id 继续核验', 
 })
 
 test('Agent API：未登录时状态可读，业务接口返回明确登录提示', async () => {
-  const context = await setup({
-    config: { credentials: { mode: 'password', account: 'alice' } },
-  })
+  const context = await setup({ credential: null })
   try {
     const status = await agentCall(context, '/status')
     assert.equal(status.status, 200)
@@ -1272,31 +1292,6 @@ test('Agent API：未登录时状态可读，业务接口返回明确登录提�
     assert.equal(requirement.status, 401)
     assert.equal(requirement.json.code, 'WITOPS_NOT_LOGGED_IN')
     assert.match(requirement.json.error, /面板登录/)
-  } finally {
-    await context.cleanup()
-  }
-})
-
-test('Agent API：插件重启后从持久化会话恢复登录状态', async () => {
-  const context = await setup({
-    config: { credentials: { mode: 'password', account: 'alice' } },
-  })
-  try {
-    const login = await call(context.http, `/api/plugins/${PLUGIN_ID}/session`, {
-      method: 'POST',
-      body: { account: 'alice', password: 'secret' },
-    })
-    assert.equal(login.status, 200)
-
-    await context.harness.supervisor.stopPlugin(PLUGIN_ID)
-    await context.harness.supervisor.startPlugin(PLUGIN_ID)
-
-    const status = await agentCall(context, '/status')
-    assert.equal(status.status, 200)
-    assert.equal(status.json.ready, true)
-    assert.equal(status.json.auth.source, 'stored')
-    assert.equal(status.json.auth.hasStoredSession, true)
-    assert.equal(context.fixture.state.logins, 1)
   } finally {
     await context.cleanup()
   }

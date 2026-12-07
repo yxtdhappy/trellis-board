@@ -1,12 +1,14 @@
 import crypto from 'node:crypto'
-import { ERROR_CODES, teamError } from '../errors.js'
+import fs from 'node:fs'
+import path from 'node:path'
+import { ERROR_CODES, appError } from './protocol.js'
 
 /**
- * team 插件的第三方会话缓存。
+ * 插件第三方会话缓存。
  *
- * 设计前提（见 design.md §7.0）：WitOps token 12h、无 refresh、**单会话**、logout 吊销全部。
+ * 设计前提：WitOps token 12h、无 refresh、单会话、logout 吊销全部。
  * 因此这里只做三件事：存放 token、按用户/插件隔离、拒绝同一账号被别人占用。
- * **不存密码**，也不提供任何"自动重登"入口。
+ * 不存密码；本机 host 可选把 token 持久化到 `local-sessions.json`。
  */
 
 export const DEFAULT_SESSION_TTL_MS = 12 * 60 * 60 * 1000
@@ -27,12 +29,19 @@ function accountKeyOf(pluginId, account) {
     .toLowerCase()}`
 }
 
+function sessionError(code, message, httpStatus, details) {
+  const error = appError(code, message, details ? { details } : undefined)
+  if (httpStatus) error.httpStatus = httpStatus
+  return error
+}
+
 export function createSessionStore({
-  db,
+  db = null,
   now = () => Date.now(),
   ttlMs = DEFAULT_SESSION_TTL_MS,
   maxEntries = DEFAULT_MAX_SESSIONS,
   sweepIntervalMs = SWEEP_INTERVAL_MS,
+  persistFile = null,
   audit = () => {},
 } = {}) {
   /** handle -> entry */
@@ -51,6 +60,67 @@ export function createSessionStore({
     return row?.display_name ?? null
   }
 
+  function persist() {
+    if (!persistFile) return
+    const document = {
+      version: 1,
+      sessions: [...byHandle.values()].map((entry) => ({ ...entry })),
+    }
+    try {
+      fs.mkdirSync(path.dirname(persistFile), { recursive: true })
+      const temporary = `${persistFile}.${process.pid}.tmp`
+      fs.writeFileSync(temporary, `${JSON.stringify(document, null, 2)}\n`, {
+        encoding: 'utf8',
+        mode: 0o600,
+      })
+      fs.renameSync(temporary, persistFile)
+      if (process.platform !== 'win32') fs.chmodSync(persistFile, 0o600)
+    } catch {
+      // 持久化失败不能影响当前请求；下一次 create/revoke 会再试。
+    }
+  }
+
+  function load() {
+    if (!persistFile || !fs.existsSync(persistFile)) return
+    let document = null
+    try {
+      document = JSON.parse(fs.readFileSync(persistFile, 'utf8'))
+    } catch {
+      return
+    }
+    const rows = Array.isArray(document?.sessions) ? document.sessions : []
+    const stamp = now()
+    for (const row of rows) {
+      if (!row || typeof row !== 'object') continue
+      const handle = String(row.handle ?? '')
+      const userId = String(row.userId ?? '')
+      const pluginId = String(row.pluginId ?? '')
+      const token = String(row.token ?? '')
+      const expiresAt = Number(row.expiresAt)
+      if (!handle || !userId || !pluginId || !token || !Number.isFinite(expiresAt)) continue
+      if (expiresAt <= stamp) continue
+      const entry = {
+        handle,
+        userId,
+        pluginId,
+        token,
+        account: String(row.account ?? ''),
+        witopsUserId: row.witopsUserId ?? null,
+        createdAt: Number(row.createdAt) || stamp,
+        lastSeenAt: Number(row.lastSeenAt) || stamp,
+        expiresAt,
+      }
+      byHandle.set(entry.handle, entry)
+      byUser.set(userKey(entry.userId, entry.pluginId), entry.handle)
+      if (entry.account) {
+        byAccount.set(accountKeyOf(entry.pluginId, entry.account), {
+          userId: entry.userId,
+          handle: entry.handle,
+        })
+      }
+    }
+  }
+
   function drop(entry, reason) {
     byHandle.delete(entry.handle)
     if (byUser.get(userKey(entry.userId, entry.pluginId)) === entry.handle) {
@@ -67,6 +137,7 @@ export function createSessionStore({
         reason,
       })
     }
+    persist()
   }
 
   function evictIfNeeded() {
@@ -81,7 +152,7 @@ export function createSessionStore({
   function sweep() {
     const stamp = now()
     let removed = 0
-    for (const entry of byHandle.values()) {
+    for (const entry of [...byHandle.values()]) {
       if (entry.expiresAt <= stamp) {
         drop(entry, 'expired')
         removed += 1
@@ -94,14 +165,14 @@ export function createSessionStore({
   timer.unref?.()
 
   /**
-   * 建立会话。同一 WitOps 账号被另一个 Board 用户占用时直接拒绝，不做"抢占"。
+   * 建立会话。同一 WitOps 账号被另一个用户占用时直接拒绝，不做“抢占”。
    */
-  function create({ userId, pluginId, token, account, witopsUserId = null, teamId = null }) {
+  function create({ userId, pluginId, token, account, witopsUserId = null }) {
     const id = String(userId)
     const pid = String(pluginId)
     const tokenText = String(token ?? '')
-    if (!id || !pid) throw teamError(400, ERROR_CODES.INVALID_INPUT, '会话缺少用户或插件')
-    if (!tokenText) throw teamError(400, ERROR_CODES.INVALID_INPUT, '会话缺少访问令牌')
+    if (!id || !pid) throw sessionError(ERROR_CODES.NOT_FOUND, '会话缺少用户或插件', 400)
+    if (!tokenText) throw sessionError(ERROR_CODES.NOT_FOUND, '会话缺少访问令牌', 400)
 
     const accountKey = accountKeyOf(pid, account)
     const claim = byAccount.get(accountKey)
@@ -111,8 +182,8 @@ export function createSessionStore({
         account: maskAccount(account),
         occupiedBy: claim.userId,
       })
-      throw teamError(409, ERROR_CODES.ACCOUNT_IN_USE, '该账号已被其他用户使用', {
-        details: { displayName: displayNameOf(claim.userId) },
+      throw sessionError(ERROR_CODES.PERMISSION_DENIED, '该账号已被其他用户使用', 409, {
+        displayName: displayNameOf(claim.userId),
       })
     }
 
@@ -125,7 +196,6 @@ export function createSessionStore({
       handle: crypto.randomUUID(),
       userId: id,
       pluginId: pid,
-      teamId: teamId == null ? null : String(teamId),
       token: tokenText,
       account: String(account ?? ''),
       witopsUserId,
@@ -135,16 +205,18 @@ export function createSessionStore({
     }
     byHandle.set(entry.handle, entry)
     byUser.set(userKey(id, pid), entry.handle)
-    if (entry.account)
+    if (entry.account) {
       byAccount.set(accountKeyOf(pid, entry.account), {
         userId: id,
         handle: entry.handle,
       })
+    }
     audit(pid, 'session.open', {
       userId: id,
       account: maskAccount(entry.account),
       expiresAt: new Date(entry.expiresAt).toISOString(),
     })
+    persist()
     return publicSession(entry)
   }
 
@@ -237,6 +309,8 @@ export function createSessionStore({
     byUser.clear()
     byAccount.clear()
   }
+
+  load()
 
   return {
     create,
