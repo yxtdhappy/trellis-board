@@ -18,7 +18,7 @@
   "branch": "main",
   "base_branch": "team-board",
   "worktree_path": null,
-  "commit": null,
+  "commit": "ead251eb2ac5e3ae9c5aef616abe714deca3a509",
   "pr_url": null,
   "subtasks": [],
   "children": [],
@@ -30,8 +30,27 @@
     "check_override": {
       "by": "kanyifei",
       "reason": "用户要求继续 Trellis 流程并提交代码；主会话按 inline-self-check 完成验证",
-      "commit": null,
+      "commit": "ead251eb2ac5e3ae9c5aef616abe714deca3a509",
       "at": "2026-12-07T15:03:58"
-    }
+    },
+    "check_binding": {
+      "commit": "ead251eb2ac5e3ae9c5aef616abe714deca3a509",
+      "base": "4bbe69be3f9d7ffce63a09971d988a10d30df9eb",
+      "scope": [
+        "packages/server",
+        "packages/desktop",
+        "packages/test-support",
+        "plugins",
+        ".trellis/spec",
+        "docs",
+        ".env.example"
+      ],
+      "diff": "sha256:3ae8aad7ba79b3a7f0e08444f6941a9b816051b757847b19f0618239901e86c3",
+      "report_sha256": "1f745b82aa23142d7fd9f6308937321a19bd3ad835ee7d5d05624ab700fa58e4"
+    },
+    "commits": [
+      "ead251eb2ac5e3ae9c5aef616abe714deca3a509"
+    ],
+    "commit_set_at": "2026-12-07T15:12:36"
   }
 }
