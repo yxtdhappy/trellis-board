@@ -1,0 +1,31 @@
+{
+  "id": "plugin-client-only",
+  "uid": "01a24e88-6b2e-7878-9cee-92327ed5282f",
+  "name": "plugin-client-only",
+  "title": "插件 client-only：去 standalone/team、删除 Team 宿主、witops-core 个人工作台",
+  "description": "插件只保留 client 运行：删除插件核心 mode/standalone/team 分支，删除 Team 插件宿主并迁出通用 actor/session；本机 host 提供全能力会话；witops-core 定位为个人 WitOps 任务工作台，删除 team 面板/team 路由/standalone 登录，保留 Agent API（要求面板登录）；其他插件保持 store 全局与现有行为，并清理所有插件代码/注释/文档中的 standalone 残留。",
+  "status": "in_progress",
+  "dev_type": null,
+  "task_type": "complex",
+  "work_type": "fullstack",
+  "scope": null,
+  "package": "server",
+  "priority": "P1",
+  "creator": "kanyifei",
+  "assignee": "kanyifei",
+  "createdAt": "2026-12-07",
+  "completedAt": null,
+  "branch": "main",
+  "base_branch": "team-board",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "label_source": "user-explicit"
+  }
+}
