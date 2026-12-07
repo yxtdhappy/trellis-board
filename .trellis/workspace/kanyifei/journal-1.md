@@ -362,3 +362,41 @@ task_external_ref(v21) + /api/external-refs + ctx.external + witops provider；�
 ### Next Steps
 
 - 如需在 4401 dev 页面验收，先登录 4402 后再检查 Jenkins 面板
+
+
+## Session 11: 插件 client-only：去 standalone/team、删除 Team 宿主
+<!-- trellis-session: v=2 fp=2c95336f3caf816a -->
+
+**Date**: 2026-12-07
+**Task**: 插件 client-only：去 standalone/team、删除 Team 宿主
+**Package**: server
+**Branch**: `main`
+
+### Summary
+
+插件核心收窄为 client-only，删除 Team 插件宿主并迁出通用 actor/session；本机 host 提供全能力会话与 token 持久化；witops-core 只保留个人工作台，Agent API 保留并要求面板登录。
+
+### Main Changes
+
+- 删除插件核心 mode/standalone/team 分支、ctx.mode 与 Team 插件宿主；actor/session 迁入 packages/server/plugins。
+- 本机 host 增加 actorRef、local-sessions.json 0600 持久化、可选记住密码与 token 过期自动重登。
+- witops-core 删除 team 面板/路由/standalone auth，保留个人工作台、关联 Trellis 任务与 Agent API；修复操作列居中与项目切换。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `ead251eb` | refactor(plugins): 收窄为 client-only 并删除 Team 插件宿主 |
+
+### Testing
+
+- [OK] yarn test --scope=server 579 pass；desktop 62 pass/1 skip；plugins 193 pass/1 skip；web 164 pass。
+- [OK] cargo check、oxfmt --check、git diff --check 通过；task.py verify --strict 无 findings。
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- Windows release 构建仍受亿赛通 DLP 拦截，安装包验证待解决。
