@@ -1,3 +1,10 @@
+---
+mode: inline-self-check
+agent: main-session
+session: 12-08-plugin-session-bus
+commit: "12a47e9aa1110b23e937eb922c704b9e7e818a4b"
+---
+
 # 检查报告：插件会话总线
 
 ## 验收对照
