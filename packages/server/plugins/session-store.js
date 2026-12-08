@@ -6,14 +6,20 @@ import { ERROR_CODES, appError } from './protocol.js'
 /**
  * 插件第三方会话缓存。
  *
+ * 两种存储模式：
+ * - 默认（无 `sharedDir`）：单文件 `local-sessions.json`，每个宿主实例一份；
+ * - `sharedDir`：每会话一个 0600 文件，键为 `userId + system + account`，
+ *   供多个 plugin-host 实例（dev / client-web）读写同一份会话，避免互相吊销。
+ *
  * 设计前提：WitOps token 12h、无 refresh、单会话、logout 吊销全部。
- * 因此这里只做三件事：存放 token、按用户/插件隔离、拒绝同一账号被别人占用。
- * 不存密码；本机 host 可选把 token 持久化到 `local-sessions.json`。
+ * 因此这里只存放 token、按账号隔离、并记录失效/退出来源；不存密码。
  */
 
 export const DEFAULT_SESSION_TTL_MS = 12 * 60 * 60 * 1000
 export const DEFAULT_MAX_SESSIONS = 2_000
 const SWEEP_INTERVAL_MS = 60_000
+/** 共享目录用 mtime 判断是否需要重扫：跨进程写入立即可见。 */
+
 
 export function maskAccount(account) {
   const text = String(account ?? '').trim()
@@ -23,10 +29,20 @@ export function maskAccount(account) {
   return `${text.slice(0, 2)}***${text.slice(-2)}`
 }
 
-function accountKeyOf(pluginId, account) {
-  return `${pluginId}\u0000${String(account ?? '')
-    .trim()
-    .toLowerCase()}`
+function normalizeSystem({ system, systemId, pluginId }) {
+  return String(system ?? systemId ?? pluginId ?? '').trim()
+}
+
+function accountKeyOf(system, account) {
+  return `${system}\u0000${String(account ?? '').trim().toLowerCase()}`
+}
+
+function userKeyOf(userId, system) {
+  return `${userId}\u0000${system}`
+}
+
+function recordKeyOf(userId, system, account) {
+  return `${userKeyOf(userId, system)}\u0000${String(account ?? '').trim().toLowerCase()}`
 }
 
 function sessionError(code, message, httpStatus, details) {
@@ -35,6 +51,37 @@ function sessionError(code, message, httpStatus, details) {
   return error
 }
 
+function isoOrNull(value) {
+  return value ? new Date(value).toISOString() : null
+}
+
+function writeFilePrivate(file, text) {
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
+  const temporary = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`
+  fs.writeFileSync(temporary, text, { encoding: 'utf8', mode: 0o600 })
+  fs.renameSync(temporary, file)
+  if (process.platform !== 'win32') {
+    try {
+      fs.chmodSync(file, 0o600)
+    } catch {
+      // 权限加固失败不影响会话可用性。
+    }
+  }
+}
+
+function readJsonFile(file) {
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'))
+  } catch {
+    return null
+  }
+}
+
+/**
+ * @param {object} options
+ * @param {string|null} [options.sharedDir] 共享会话目录；设置后启用每会话一文件的跨实例模式
+ * @param {string|null} [options.persistFile] 旧模式单文件路径
+ */
 export function createSessionStore({
   db = null,
   now = () => Date.now(),
@@ -42,93 +89,156 @@ export function createSessionStore({
   maxEntries = DEFAULT_MAX_SESSIONS,
   sweepIntervalMs = SWEEP_INTERVAL_MS,
   persistFile = null,
+  sharedDir = null,
   audit = () => {},
 } = {}) {
+  const shared = sharedDir ? path.resolve(sharedDir) : null
   /** handle -> entry */
   const byHandle = new Map()
-  /** `${userId}\u0000${pluginId}` -> handle */
+  /** userKey -> entry */
   const byUser = new Map()
-  /** `${pluginId}\u0000${accountKey}` -> { userId, handle } */
+  /** accountKey -> { userId, handle } */
   const byAccount = new Map()
+  /** recordKey -> entry（共享模式下的完整索引） */
+  const byRecord = new Map()
+  let lastScanMtimeMs = null
 
-  const userKey = (userId, pluginId) => `${userId}\u0000${pluginId}`
+  const fileOf = (entry) =>
+    path.join(shared, `${crypto.createHash('sha256').update(recordKeyOf(entry.userId, entry.system, entry.account)).digest('hex')}.json`)
 
   function displayNameOf(userId) {
-    const row = db
-      ?.prepare('SELECT display_name FROM user_account WHERE id = ?')
-      .get(String(userId))
+    const row = db?.prepare('SELECT display_name FROM user_account WHERE id = ?').get(String(userId))
     return row?.display_name ?? null
   }
 
-  function persist() {
-    if (!persistFile) return
+  function index(entry) {
+    byHandle.set(entry.handle, entry)
+    byUser.set(userKeyOf(entry.userId, entry.system), entry)
+    if (entry.account) {
+      byAccount.set(accountKeyOf(entry.system, entry.account), {
+        userId: entry.userId,
+        handle: entry.handle,
+      })
+    }
+    byRecord.set(recordKeyOf(entry.userId, entry.system, entry.account), entry)
+  }
+
+  function unindex(entry) {
+    byHandle.delete(entry.handle)
+    const userKey = userKeyOf(entry.userId, entry.system)
+    if (byUser.get(userKey)?.handle === entry.handle) byUser.delete(userKey)
+    const accountKey = accountKeyOf(entry.system, entry.account)
+    if (byAccount.get(accountKey)?.handle === entry.handle) byAccount.delete(accountKey)
+    byRecord.delete(recordKeyOf(entry.userId, entry.system, entry.account))
+  }
+
+  function normalizeEntry(raw) {
+    if (!raw || typeof raw !== 'object') return null
+    const userId = String(raw.userId ?? '')
+    const system = String(raw.system ?? raw.pluginId ?? '')
+    const handle = String(raw.handle ?? '')
+    const expiresAt = Number(raw.expiresAt)
+    if (!userId || !system || !handle || !Number.isFinite(expiresAt)) return null
+    return {
+      handle,
+      userId,
+      system,
+      pluginId: String(raw.pluginId ?? system),
+      account: String(raw.account ?? ''),
+      token: String(raw.token ?? ''),
+      witopsUserId: raw.witopsUserId ?? null,
+      createdAt: Number(raw.createdAt) || now(),
+      lastSeenAt: Number(raw.lastSeenAt) || now(),
+      expiresAt,
+      invalidAt: Number(raw.invalidAt) || null,
+      invalidReason: raw.invalidReason ?? null,
+      loggedOutAt: Number(raw.loggedOutAt) || null,
+      renewAttemptAt: Number(raw.renewAttemptAt) || null,
+    }
+  }
+
+  function persistEntry(entry) {
+    if (shared) {
+      writeFilePrivate(fileOf(entry), `${JSON.stringify({ version: 1, ...entry }, null, 2)}\n`)
+      return
+    }
+    persistLegacy()
+  }
+
+  function persistLegacy() {
+    if (shared || !persistFile) return
     const document = {
       version: 1,
       sessions: [...byHandle.values()].map((entry) => ({ ...entry })),
     }
     try {
-      fs.mkdirSync(path.dirname(persistFile), { recursive: true })
-      const temporary = `${persistFile}.${process.pid}.tmp`
-      fs.writeFileSync(temporary, `${JSON.stringify(document, null, 2)}\n`, {
-        encoding: 'utf8',
-        mode: 0o600,
-      })
-      fs.renameSync(temporary, persistFile)
-      if (process.platform !== 'win32') fs.chmodSync(persistFile, 0o600)
+      writeFilePrivate(persistFile, `${JSON.stringify(document, null, 2)}\n`)
     } catch {
-      // 持久化失败不能影响当前请求；下一次 create/revoke 会再试。
+      // 旧模式持久化失败不影响当前请求。
+    }
+  }
+
+  function persist() {
+    if (shared) return
+    persistLegacy()
+  }
+
+  function scanShared(force = false) {
+    if (!shared) return
+    let mtimeMs = null
+    try {
+      mtimeMs = fs.statSync(shared).mtimeMs
+    } catch {
+      return
+    }
+    if (!force && mtimeMs === lastScanMtimeMs) return
+    lastScanMtimeMs = mtimeMs
+    let names = []
+    try {
+      names = fs.readdirSync(shared).filter((name) => name.endsWith('.json'))
+    } catch {
+      return
+    }
+    for (const name of names) {
+      const file = path.join(shared, name)
+      const entry = normalizeEntry(readJsonFile(file))
+      if (!entry) continue
+      if (entry.expiresAt <= now()) {
+        try {
+          fs.unlinkSync(file)
+        } catch {
+          // 另一个进程可能已删。
+        }
+        continue
+      }
+      index(entry)
     }
   }
 
   function load() {
-    if (!persistFile || !fs.existsSync(persistFile)) return
-    let document = null
-    try {
-      document = JSON.parse(fs.readFileSync(persistFile, 'utf8'))
-    } catch {
+    if (shared) {
+      scanShared(true)
       return
     }
+    if (!persistFile || !fs.existsSync(persistFile)) return
+    const document = readJsonFile(persistFile)
     const rows = Array.isArray(document?.sessions) ? document.sessions : []
     const stamp = now()
     for (const row of rows) {
-      if (!row || typeof row !== 'object') continue
-      const handle = String(row.handle ?? '')
-      const userId = String(row.userId ?? '')
-      const pluginId = String(row.pluginId ?? '')
-      const token = String(row.token ?? '')
-      const expiresAt = Number(row.expiresAt)
-      if (!handle || !userId || !pluginId || !token || !Number.isFinite(expiresAt)) continue
-      if (expiresAt <= stamp) continue
-      const entry = {
-        handle,
-        userId,
-        pluginId,
-        token,
-        account: String(row.account ?? ''),
-        witopsUserId: row.witopsUserId ?? null,
-        createdAt: Number(row.createdAt) || stamp,
-        lastSeenAt: Number(row.lastSeenAt) || stamp,
-        expiresAt,
-      }
-      byHandle.set(entry.handle, entry)
-      byUser.set(userKey(entry.userId, entry.pluginId), entry.handle)
-      if (entry.account) {
-        byAccount.set(accountKeyOf(entry.pluginId, entry.account), {
-          userId: entry.userId,
-          handle: entry.handle,
-        })
-      }
+      const entry = normalizeEntry(row)
+      if (!entry || entry.expiresAt <= stamp) continue
+      index(entry)
     }
   }
 
   function drop(entry, reason) {
-    byHandle.delete(entry.handle)
-    if (byUser.get(userKey(entry.userId, entry.pluginId)) === entry.handle) {
-      byUser.delete(userKey(entry.userId, entry.pluginId))
-    }
-    const claim = byAccount.get(accountKeyOf(entry.pluginId, entry.account))
-    if (claim?.handle === entry.handle) {
-      byAccount.delete(accountKeyOf(entry.pluginId, entry.account))
+    unindex(entry)
+    if (shared) {
+      try {
+        fs.unlinkSync(fileOf(entry))
+      } catch {
+        // 已被删除。
+      }
     }
     if (reason) {
       audit(entry.pluginId, 'session.close', {
@@ -144,9 +254,7 @@ export function createSessionStore({
     if (byHandle.size < maxEntries) return
     const ordered = [...byHandle.values()].sort((left, right) => left.expiresAt - right.expiresAt)
     const overflow = byHandle.size - maxEntries + 1
-    for (const entry of ordered.slice(0, overflow)) {
-      drop(entry, 'evicted')
-    }
+    for (const entry of ordered.slice(0, overflow)) drop(entry, 'evicted')
   }
 
   function sweep() {
@@ -164,20 +272,38 @@ export function createSessionStore({
   const timer = setInterval(sweep, sweepIntervalMs)
   timer.unref?.()
 
+  function formatPublic(entry) {
+    return {
+      handle: entry.handle,
+      userId: entry.userId,
+      system: entry.system,
+      pluginId: entry.pluginId,
+      account: entry.account,
+      createdAt: new Date(entry.createdAt).toISOString(),
+      lastSeenAt: new Date(entry.lastSeenAt).toISOString(),
+      expiresAt: new Date(entry.expiresAt).toISOString(),
+      invalidAt: isoOrNull(entry.invalidAt),
+      invalidReason: entry.invalidReason,
+      loggedOutAt: isoOrNull(entry.loggedOutAt),
+      online: !entry.loggedOutAt && !entry.invalidAt && Boolean(entry.token),
+    }
+  }
+
   /**
-   * 建立会话。同一 WitOps 账号被另一个用户占用时直接拒绝，不做“抢占”。
+   * 建立会话。同一账号（system + account）被另一个用户占用时拒绝，不做抢占。
    */
-  function create({ userId, pluginId, token, account, witopsUserId = null }) {
-    const id = String(userId)
-    const pid = String(pluginId)
+  function create({ userId, system, systemId, pluginId, token, account, witopsUserId = null }) {
+    const id = String(userId ?? '')
+    const sys = normalizeSystem({ system, systemId, pluginId })
     const tokenText = String(token ?? '')
-    if (!id || !pid) throw sessionError(ERROR_CODES.NOT_FOUND, '会话缺少用户或插件', 400)
+    if (!id || !sys) throw sessionError(ERROR_CODES.NOT_FOUND, '会话缺少用户或系统', 400)
     if (!tokenText) throw sessionError(ERROR_CODES.NOT_FOUND, '会话缺少访问令牌', 400)
 
-    const accountKey = accountKeyOf(pid, account)
+    if (shared) scanShared()
+    const accountKey = accountKeyOf(sys, account)
     const claim = byAccount.get(accountKey)
     if (claim && claim.userId !== id) {
-      audit(pid, 'session.conflict', {
+      audit(sys, 'session.conflict', {
         userId: id,
         account: maskAccount(account),
         occupiedBy: claim.userId,
@@ -187,63 +313,106 @@ export function createSessionStore({
       })
     }
 
-    const previous = byUser.get(userKey(id, pid))
-    if (previous && byHandle.has(previous)) drop(byHandle.get(previous), 'replaced')
+    const previous = byUser.get(userKeyOf(id, sys))
+    if (previous) drop(previous, 'replaced')
 
     evictIfNeeded()
     const stamp = now()
     const entry = {
       handle: crypto.randomUUID(),
       userId: id,
-      pluginId: pid,
+      system: sys,
+      pluginId: String(pluginId ?? sys),
       token: tokenText,
       account: String(account ?? ''),
       witopsUserId,
       createdAt: stamp,
       lastSeenAt: stamp,
       expiresAt: stamp + ttlMs,
+      invalidAt: null,
+      invalidReason: null,
+      loggedOutAt: null,
+      renewAttemptAt: null,
     }
-    byHandle.set(entry.handle, entry)
-    byUser.set(userKey(id, pid), entry.handle)
-    if (entry.account) {
-      byAccount.set(accountKeyOf(pid, entry.account), {
-        userId: id,
-        handle: entry.handle,
-      })
-    }
-    audit(pid, 'session.open', {
-      userId: id,
+    index(entry)
+    persistedAudit(entry, 'session.open')
+    persistEntry(entry)
+    return formatPublic(entry)
+  }
+
+  function persistedAudit(entry, kind) {
+    audit(entry.pluginId, kind, {
+      userId: entry.userId,
       account: maskAccount(entry.account),
       expiresAt: new Date(entry.expiresAt).toISOString(),
     })
-    persist()
-    return publicSession(entry)
   }
 
-  function publicSession(entry) {
-    return {
-      handle: entry.handle,
-      userId: entry.userId,
-      pluginId: entry.pluginId,
-      account: entry.account,
-      expiresAt: new Date(entry.expiresAt).toISOString(),
-      createdAt: new Date(entry.createdAt).toISOString(),
-    }
-  }
-
-  /**
-   * 校验 handle 属于该用户与该插件。不匹配一律返回 null（不泄露别人是否在线）。
-   */
-  function resolve({ handle, userId, pluginId }) {
-    const entry = byHandle.get(String(handle ?? ''))
+  /** 按用户+系统取记录（共享模式下命中索引；未命中时重扫目录）。 */
+  function record({ userId, system, systemId, pluginId }) {
+    const id = String(userId ?? '')
+    const sys = normalizeSystem({ system, systemId, pluginId })
+    if (!id || !sys) return null
+    if (shared) scanShared()
+    const entry = byUser.get(userKeyOf(id, sys))
     if (!entry) return null
-    if (entry.userId !== String(userId) || entry.pluginId !== String(pluginId)) return null
     if (entry.expiresAt <= now()) {
       drop(entry, 'expired')
       return null
     }
-    entry.lastSeenAt = now()
     return entry
+  }
+
+  /** 宿主内部使用：取原始记录（含 token），用于转发请求时注入凭据。 */
+  function entryOf(userId, systemOrPlugin) {
+    const entry = record({ userId, system: systemOrPlugin })
+    if (!entry) return null
+    entry.lastSeenAt = now()
+    if (!entry.invalidAt && !entry.loggedOutAt) persistEntry(entry)
+    return { ...entry }
+  }
+
+  function statusOf(userId, systemOrPlugin) {
+    const entry = record({ userId, system: systemOrPlugin })
+    return entry ? formatPublic(entry) : null
+  }
+
+  /**
+   * 校验 handle 属于该用户与该系统。不匹配一律返回 null（不泄露别人是否在线）。
+   */
+  function resolve({ handle, userId, system, systemId, pluginId }) {
+    const entry = byHandle.get(String(handle ?? ''))
+    if (!entry) return null
+    const sys = normalizeSystem({ system, systemId, pluginId })
+    if (entry.userId !== String(userId) || entry.system !== sys) return null
+    if (entry.expiresAt <= now()) {
+      drop(entry, 'expired')
+      return null
+    }
+    if (entry.loggedOutAt || entry.invalidAt) return null
+    entry.lastSeenAt = now()
+    return { ...entry }
+  }
+
+  /** 局部更新记录字段（失效标记、退出来源、续期时间等）。 */
+  function patch(userId, systemOrPlugin, fields) {
+    const entry = record({ userId, system: systemOrPlugin })
+    if (!entry) return null
+    for (const [key, value] of Object.entries(fields ?? {})) {
+      if (key === 'handle' || key === 'userId' || key === 'system') continue
+      entry[key] = value
+    }
+    persistEntry(entry)
+    return formatPublic(entry)
+  }
+
+  function invalidate(userId, systemOrPlugin, reason = 'connection-lost') {
+    // 保留 token：插件仍用它请求平台，从而继续得到 `connection-lost`，
+    // 面板才能区分「会话被吊销」和「未配置凭据」。
+    return patch(userId, systemOrPlugin, {
+      invalidAt: now(),
+      invalidReason: String(reason || 'connection-lost'),
+    })
   }
 
   function revoke({ handle, reason = 'logout' }) {
@@ -253,53 +422,75 @@ export function createSessionStore({
     return true
   }
 
-  function revokeUser(userId, pluginId, { reason = 'admin' } = {}) {
-    const handle = byUser.get(userKey(String(userId), String(pluginId)))
-    if (!handle) return false
-    const entry = byHandle.get(handle)
-    if (entry) drop(entry, reason)
+  function revokeUser(userId, systemOrPlugin, { reason = 'admin' } = {}) {
+    const entry = record({ userId, system: systemOrPlugin })
+    if (!entry) return false
+    drop(entry, reason)
     return true
   }
 
-  /** 仅宿主内部使用：取原始条目（含 token），用于转发请求时携带凭据。 */
-  function entryOf(userId, pluginId) {
-    const handle = byUser.get(userKey(String(userId), String(pluginId)))
-    const entry = handle ? byHandle.get(handle) : null
-    if (!entry) return null
-    if (entry.expiresAt <= now()) {
-      drop(entry, 'expired')
-      return null
-    }
-    entry.lastSeenAt = now()
-    return entry
-  }
-
-  function statusOf(userId, pluginId) {
-    const handle = byUser.get(userKey(String(userId), String(pluginId)))
-    const entry = handle ? byHandle.get(handle) : null
-    if (!entry || entry.expiresAt <= now()) {
-      if (entry) drop(entry, 'expired')
-      return null
-    }
-    return publicSession(entry)
-  }
-
-  function listOnline({ pluginId = null } = {}) {
+  function listOnline({ system = null } = {}) {
+    if (shared) scanShared()
     const stamp = now()
     return [...byHandle.values()]
       .filter((entry) => entry.expiresAt > stamp)
-      .filter((entry) => (pluginId ? entry.pluginId === String(pluginId) : true))
+      .filter((entry) => (system ? entry.system === String(system) : true))
       .map((entry) => ({
         userId: entry.userId,
+        system: entry.system,
         pluginId: entry.pluginId,
         account: maskAccount(entry.account),
         createdAt: new Date(entry.createdAt).toISOString(),
         lastSeenAt: new Date(entry.lastSeenAt).toISOString(),
         expiresAt: new Date(entry.expiresAt).toISOString(),
+        online: !entry.loggedOutAt && !entry.invalidAt && Boolean(entry.token),
       }))
   }
 
+  /**
+   * 旧 `local-sessions.json` → 共享目录的一次性迁移。
+   * 返回导入条数；旧文件保持只读，不删除。
+   */
+  function importLegacy(legacyFile, { systemOf = (pluginId) => pluginId } = {}) {
+    if (!shared || !legacyFile || !fs.existsSync(legacyFile)) return 0
+    scanShared(true)
+    const document = readJsonFile(legacyFile)
+    const rows = Array.isArray(document?.sessions) ? document.sessions : []
+    let imported = 0
+    for (const row of rows) {
+      const userId = String(row?.userId ?? '')
+      const pluginId = String(row?.pluginId ?? '')
+      const token = String(row?.token ?? '')
+      const expiresAt = Number(row?.expiresAt)
+      if (!userId || !pluginId || !token || !Number.isFinite(expiresAt) || expiresAt <= now()) continue
+      const system = String(systemOf(pluginId) ?? pluginId)
+      if (byUser.has(userKeyOf(userId, system))) continue
+      const entry = {
+        handle: String(row.handle ?? crypto.randomUUID()),
+        userId,
+        system,
+        pluginId,
+        token,
+        account: String(row.account ?? ''),
+        witopsUserId: row.witopsUserId ?? null,
+        createdAt: Number(row.createdAt) || now(),
+        lastSeenAt: Number(row.lastSeenAt) || now(),
+        expiresAt,
+        invalidAt: null,
+        invalidReason: null,
+        loggedOutAt: null,
+        renewAttemptAt: null,
+      }
+      index(entry)
+      persistEntry(entry)
+      imported += 1
+    }
+    if (imported) audit('host', 'session.import', { imported, from: legacyFile })
+    return imported
+  }
+
   function size() {
+    if (shared) scanShared()
     return byHandle.size
   }
 
@@ -308,6 +499,7 @@ export function createSessionStore({
     byHandle.clear()
     byUser.clear()
     byAccount.clear()
+    byRecord.clear()
   }
 
   load()
@@ -315,13 +507,19 @@ export function createSessionStore({
   return {
     create,
     entryOf,
+    record,
     resolve,
+    patch,
+    invalidate,
     revoke,
     revokeUser,
     statusOf,
     listOnline,
+    importLegacy,
     sweep,
     size,
     stop,
+    mode: shared ? 'shared' : 'local',
+    sharedDir: shared,
   }
 }

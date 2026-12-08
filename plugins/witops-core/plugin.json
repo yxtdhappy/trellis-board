@@ -2,6 +2,7 @@
   "id": "witops-core",
   "name": "WitOps 核心能力",
   "description": "提供 WitOps 需求、任务树、任务/Bug 创建、工时、状态更新、Agent skill 分发与任务下发到 Trellis 的标准能力。",
+  "systemId": "witops",
   "version": "2.2.0",
   "apiVersion": 1,
   "targets": [

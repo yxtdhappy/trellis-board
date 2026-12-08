@@ -150,6 +150,30 @@ on('sync', 'click', async () => {
     render()
   }
 })
+on('reconnect', 'click', async () => {
+  if (state.busy) return
+  state.busy = true
+  state.error = ''
+  state.notice = ''
+  render()
+  try {
+    const result = await bridge.post('/session', { auto: true })
+    state.auth = result ?? { online: true }
+    state.notice = '已用统一账号重连'
+    await credentialsWidget?.refresh()
+  } catch (error) {
+    state.error = error.message || '重连失败'
+    try {
+      state.auth = await bridge.get('/session')
+    } catch {
+      // 保留旧状态，稍后重试可刷新。
+    }
+  } finally {
+    state.busy = false
+    await load(false)
+  }
+})
+
 on('login', 'submit', async (event) => {
   event.preventDefault()
   if (state.busy) return

@@ -361,6 +361,22 @@ rows.render(await bridge.get('/accounts').then((p) => p.accounts))
 插件不应把可选或私有插件名写进自己的 manifest 或代码；需要跨插件调用时，通过 `trellis.capabilities.call`
 由运行时参数决定目标。
 
+### 8.2 会话契约（第三方登录态）
+
+- 会话按 **`userId + system + account`** 存储，`system` 来自 `plugin.json` 的 `systemId`（缺省退化为插件 id）。
+  资源粒度必须与平台一致（WitOps 单账号单系统只有一个 token），不要按插件各存一份。
+- 本机 `plugin-host` 默认把会话写入共享目录 `~/.config/trellis-board/plugin-sessions/`
+  （每条一个 0600 文件，tmp+rename）；`TRELLIS_SHARED_SESSIONS_DIR` 覆盖，`TRELLIS_SHARED_SESSIONS=0`
+  回退旧 `local-sessions.json`。多个实例（dev / client-web）共享后不再互相吊销。
+- 宿主在转发插件响应时检测 `401/403 + detail.reason = 'connection-lost'`，标记 `invalidAt` 并广播公开事件
+  `session/invalidated`；重连成功后广播 `session/renewed`。
+- `GET /session` 是权威状态（`online`、`invalidReason`、`renewCooldownMs`），不得因存在旧 token 就报 `online:true`。
+- `POST /session {auto:true}` 用统一账号重连：只做**单次**尝试，写 `renewAttemptAt` 后 5 分钟内再点返回 `429`；
+  显式退出后 `loggedOutAt` 非空，重连返回 `409 logged-out`，必须手输密码。
+- 会话 token 永不进入事件载荷、日志与能力返回值；核心能力 `sessions.status` / `sessions.invalidate`
+  只暴露状态面（权限 `capabilities:call`），供插件上报失效或查询在线情况。
+- 自动重连会结束该账号在 WitOps 网页的会话——这是平台单会话的必然代价，必须由用户在面板显式点击确认。
+
 ## 9. 常见陷阱
 
 - **改 manifest 必须重启 server**：`plugin.json` 的 `version`、`provides`/`requires` 变更后，只 stop/start 插件不会重读清单，可能出现 `1008 插件握手版本与清单不一致`。停掉 server 进程后重新启动，再检查 `/api/plugins` 的 `version/status/lastError`。

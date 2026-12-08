@@ -41,18 +41,39 @@ function renderAuth() {
   const needsLogin = !auth?.online
   byId('login').hidden = !needsLogin
   byId('logout').hidden = Boolean(!auth?.online)
+  const reconnect = byId('reconnect')
+  const invalidReason = auth?.invalidReason ?? null
+  if (reconnect) {
+    // 只有「会话被平台吊销」才给一键重连；显式退出（logged-out）必须手输密码。
+    const canReconnect = needsLogin && invalidReason && invalidReason !== 'logged-out'
+    reconnect.hidden = !canReconnect
+    reconnect.disabled = Boolean(auth?.renewCooldownMs > 0)
+    reconnect.textContent =
+      auth?.renewCooldownMs > 0
+        ? `请等待 ${Math.ceil(auth.renewCooldownMs / 60000)} 分钟再重连`
+        : '用统一账号重连'
+  }
   const remember = byId('remember')
   if (remember) {
     remember.checked = auth?.remember === true
     remember.disabled = auth?.rememberSupported === false
   }
   if (needsLogin) {
+    const invalidHint =
+      invalidReason === 'logged-out'
+        ? '已退出登录；如需继续使用，请重新输入账号密码。'
+        : invalidReason === 'missing-credentials'
+          ? '统一账号未配置 WitOps 账号密码，请先在「统一账号」面板补充。'
+          : invalidReason
+            ? '登录状态已失效（可能在其他页面登录过）；可用统一账号重连，会结束其他 WitOps 会话。'
+            : ''
     byId('login-hint').textContent =
-      auth?.rememberSupported === false
+      invalidHint ||
+      (auth?.rememberSupported === false
         ? '当前宿主未启用凭据存储；密码不会保存。'
         : auth?.remember
           ? '已保存加密密码；token 过期后会自动重登。'
-          : '密码默认不落盘；勾选记住密码后由本机宿主加密保存。'
+          : '密码默认不落盘；勾选记住密码后由本机宿主加密保存。')
   }
 }
 

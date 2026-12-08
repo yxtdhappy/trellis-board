@@ -356,7 +356,7 @@ const { getDefaultDatabase } = await import('@trellis-board/server/database.js')
 const { createPluginStore } = await import('@trellis-board/server/plugins/store.js')
 const { createPluginRuntime } = await import('@trellis-board/server/plugins/runtime.js')
 const { createActorContext } = await import('@trellis-board/server/plugins/actor-context.js')
-const { createSessionStore } = await import('@trellis-board/server/plugins/session-store.js')
+const { createSessionStore, maskAccount } = await import('@trellis-board/server/plugins/session-store.js')
 
 const logger = {
   info: (...args) => process.stderr.write(`[info] ${args.map(formatLog).join(' ')}\n`),
@@ -428,10 +428,59 @@ const localActor = {
   activeTeamId: null,
 }
 const actors = createActorContext({ db: null })
+
+/**
+ * 跨实例共享会话目录：默认 `~/.config/trellis-board/plugin-sessions/`，
+ * `TRELLIS_SHARED_SESSIONS_DIR` 覆盖，`TRELLIS_SHARED_SESSIONS=0` 回退每实例一份。
+ */
+function sharedSessionsDir() {
+  if (process.env.TRELLIS_SHARED_SESSIONS === '0') return null
+  const configured = String(process.env.TRELLIS_SHARED_SESSIONS_DIR || '').trim()
+  if (configured) return configured
+  const home = process.env.HOME || process.env.USERPROFILE || ''
+  return home ? path.join(home, '.config', 'trellis-board', 'plugin-sessions') : null
+}
+
+const systemIdCache = new Map()
+function systemIdOf(pluginId) {
+  if (systemIdCache.has(pluginId)) return systemIdCache.get(pluginId)
+  const candidates = [
+    // 状态目录里可能只有 module 覆盖；真正带 plugin.json 的通常是 user-plugins（web 实例取主工作树）。
+    path.join(userPluginsDir, pluginId, 'plugin.json'),
+    path.join(pluginsDir, pluginId, 'plugin.json'),
+    path.join(appDir, 'plugins', pluginId, 'plugin.json'),
+  ]
+  let system = pluginId
+  for (const file of candidates) {
+    try {
+      const doc = JSON.parse(fs.readFileSync(file, 'utf8'))
+      if (doc && typeof doc.systemId === 'string' && doc.systemId.trim()) {
+        system = doc.systemId.trim()
+        break
+      }
+    } catch {
+      // 换下一个候选目录。
+    }
+  }
+  systemIdCache.set(pluginId, system)
+  return system
+}
+
+const sharedSessions = sharedSessionsDir()
+const legacySessionsFile = path.join(dataDir, 'local-sessions.json')
 const sessions = createSessionStore({
   db: null,
-  persistFile: path.join(dataDir, 'local-sessions.json'),
+  persistFile: legacySessionsFile,
+  sharedDir: sharedSessions,
 })
+if (sharedSessions) {
+  try {
+    const imported = sessions.importLegacy(legacySessionsFile, { systemOf: systemIdOf })
+    if (imported) logger.info('共享会话迁移完成', { imported, dir: sharedSessions })
+  } catch (error) {
+    logger.info('共享会话迁移失败', { error: error?.message })
+  }
+}
 const runtime = createPluginRuntime({
   secretsStore,
   db,
@@ -449,7 +498,8 @@ const runtime = createPluginRuntime({
   }),
   actorContext: actors,
   localActor,
-  sessionResolver: (userId, pluginId) => sessions.entryOf(userId, pluginId),
+  sessionStore: sessions,
+  sessionResolver: (userId, pluginId) => sessions.entryOf(userId, systemIdOf(pluginId)),
   logger,
   env: process.env,
 })
@@ -460,7 +510,62 @@ const localSession = createLocalSessionHandler({
   userId: localUserId,
   secretsStore,
   forwardPanel,
+  systemIdOf,
 })
+
+function sessionClaimOf(pluginId, result) {
+  const status = Number(result?.status)
+  if (status !== 401 && status !== 403) return null
+  let body = result?.body
+  if (typeof body === 'string') {
+    try {
+      body = JSON.parse(body)
+    } catch {
+      body = null
+    }
+  }
+  const reason = body?.detail?.reason || body?.reason || null
+  if (reason !== 'connection-lost') return null
+  const claim = localSession.invalidate({ pluginId, reason })
+  if (!claim) return null
+  runtime.supervisor.publish(
+    'session/invalidated',
+    {
+      pluginId,
+      system: systemIdOf(pluginId),
+      account: maskAccount(claim.account ?? ''),
+      reason,
+    },
+    { source: 'core' },
+  )
+  return claim
+}
+
+/** 面板点「重连」成功后广播，其他实例/面板可立即刷新。 */
+function noteSessionRenewed(pluginId, method, body, result) {
+  if (method !== 'POST' || Number(result?.status) >= 400) return null
+  let payload = body
+  if (typeof payload === 'string') {
+    try {
+      payload = JSON.parse(payload || '{}')
+    } catch {
+      payload = null
+    }
+  }
+  if (payload?.auto !== true) return null
+  const state = localSession.snapshot(pluginId)
+  runtime.supervisor.publish(
+    'session/renewed',
+    {
+      pluginId,
+      system: systemIdOf(pluginId),
+      account: maskAccount(state.record?.account ?? ''),
+      expiresAt: state.record ? new Date(state.record.expiresAt).toISOString() : null,
+    },
+    { source: 'core' },
+  )
+  return state
+}
 
 let stopping = false
 let server = null
@@ -972,6 +1077,7 @@ async function handleInternal(request, response, url, body) {
         body: body?.body ?? {},
         base,
       })
+      noteSessionRenewed(id, method, body?.body ?? {}, result)
       sendJson(response, 200, {
         ok: result.status >= 200 && result.status < 300,
         status: result.status,
@@ -995,6 +1101,7 @@ async function handleInternal(request, response, url, body) {
       body: body?.body == null ? '' : JSON.stringify(body.body),
       actorRef: actors.issue({ actor: localActor, pluginId: id }).ref,
     })
+    sessionClaimOf(id, result)
     const status = Number.isInteger(result?.status) ? result.status : 200
     const contentType = String(result?.headers?.['content-type'] || 'application/json')
     let data = result?.body ?? null
@@ -1134,6 +1241,7 @@ async function handle(request, response) {
     if (request.headers['content-type']) headers['content-type'] = request.headers['content-type']
     if (subPath === 'session') {
       const result = await localSession.handle({ pluginId, method, body, base })
+      noteSessionRenewed(pluginId, method, body, result)
       writePluginResult(response, result, options.secret, options.panelPrefix)
       return
     }
@@ -1156,6 +1264,7 @@ async function handle(request, response) {
       headers,
       actorRef,
     )
+    sessionClaimOf(pluginId, result)
     writePluginResult(response, result, options.secret, options.panelPrefix)
     return
   }

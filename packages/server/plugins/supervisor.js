@@ -107,6 +107,7 @@ export class PluginSupervisor {
     actorContext = null,
     localActor = null,
     sessionResolver = null,
+    sessionStore = null,
     entriesProvider = null,
     orderWriter = null,
     userProvider = null,
@@ -132,6 +133,7 @@ export class PluginSupervisor {
       repositoriesProvider: () => this.repositories,
       repositoryService,
       userProvider: (state) => this.userProvider(state),
+      sessionStore,
       listCapabilities: () => this.capabilityCatalog(),
       invokeCapability: (request) => this.invokeBrokeredCapability(request),
     })

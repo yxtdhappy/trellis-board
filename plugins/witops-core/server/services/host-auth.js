@@ -39,7 +39,9 @@ export function createHostSession({ ctx, client }) {
   }
 
   function expired() {
-    return ctx.error(1001, 'WitOps 登录状态已失效，请重新输入密码', {
+    // 失效分两种：其他页面登录把它踢了（可一键重连），或本地主动退出（需手动输入密码）。
+    // 平台没有「只刷新当前会话」的能力，重连会结束其他 WitOps 会话，所以由面板显式确认。
+    return ctx.error(1001, 'WitOps 登录状态已失效，可用统一账号重连', {
       reason: 'connection-lost',
     })
   }

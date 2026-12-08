@@ -694,7 +694,7 @@ test('宿主 token 失效时返回 401，不自动重登', async () => {
     context.fixture.expireTokens()
     const dispatched = await dispatch(context, { businessId: '10001' })
     assert.equal(dispatched.status, 401)
-    assert.match(dispatched.text, /连接已断开|重新输入密码/)
+    assert.match(dispatched.text, /连接已断开|重新输入密码|统一账号重连/)
     assert.equal(context.fixture.state.logins, 1)
   } finally {
     await context.cleanup()
@@ -707,7 +707,7 @@ test('宿主 token 无效时返回 401，不触发登录', async () => {
   try {
     const response = await dispatch(context, { businessId: '10001' })
     assert.equal(response.status, 401)
-    assert.match(response.text, /连接已断开|重新输入密码/)
+    assert.match(response.text, /连接已断开|重新输入密码|统一账号重连/)
     assert.equal(context.fixture.state.logins, 0)
   } finally {
     await context.cleanup()

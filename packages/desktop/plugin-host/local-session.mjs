@@ -1,6 +1,7 @@
 import { maskAccount } from '@trellis-board/server/plugins/session-store.js'
 
 const REMEMBER_KEY = 'host/witops-core-session'
+export const DEFAULT_RENEW_COOLDOWN_MS = 5 * 60 * 1000
 
 function parseBody(result) {
   const body = result?.body ?? null
@@ -13,9 +14,13 @@ function parseBody(result) {
   }
 }
 
+function reasonOf(data) {
+  return data?.detail?.reason || data?.reason || data?.code || null
+}
+
 /**
- * 本机面板会话：token 存 `local-sessions.json`，可选密码存宿主 secrets。
- * 插件 `/session/open` 与 `/session/auto` 负责换 token；这里只做宿主侧的保存/恢复。
+ * 本机面板会话：token 存在会话存储（默认 `local-sessions.json`，配置共享目录后跨实例共享）。
+ * 插件 `/session/open` 与 `/session/auto` 负责换 token；这里负责保存、恢复、失效标记与重连冷却。
  */
 export function createLocalSessionHandler({
   sessions,
@@ -24,11 +29,14 @@ export function createLocalSessionHandler({
   userId,
   secretsStore,
   forwardPanel,
+  systemIdOf = (pluginId) => pluginId,
+  now = () => Date.now(),
+  renewCooldownMs = DEFAULT_RENEW_COOLDOWN_MS,
 }) {
   const rememberSupported = Boolean(secretsStore)
-  // 用户显式退出后，本次宿主进程不再自动登录；重启后重新允许。
+  // 用户显式退出后，本次宿主进程不再自动登录；重启后重新允许（保留兼容旧行为）。
   const autoDisabled = new Set()
-  const sessionKey = (pluginId) => `${userId}\u0000${pluginId}`
+  const systemOf = (pluginId) => String(systemIdOf(pluginId) ?? pluginId)
 
   async function readRemembered() {
     if (!secretsStore) return null
@@ -73,6 +81,7 @@ export function createLocalSessionHandler({
     if (status >= 400 || !data?.token) return { result, entry: null }
     const entry = sessions.create({
       userId,
+      system: systemOf(pluginId),
       pluginId,
       account: data.account ?? account,
       token: data.token,
@@ -95,14 +104,16 @@ export function createLocalSessionHandler({
     )
     const data = parseBody(result)
     const status = Number.isInteger(result?.status) ? result.status : 200
-    if (status >= 400 || !data?.token) return null
-    return sessions.create({
+    if (status >= 400 || !data?.token) return { result, entry: null, reason: reasonOf(data) }
+    const entry = sessions.create({
       userId,
+      system: systemOf(pluginId),
       pluginId,
       account: data.account ?? '',
       token: data.token,
       witopsUserId: data.userId ?? null,
     })
+    return { result, entry, reason: null }
   }
 
   async function restoreRemembered(pluginId, base) {
@@ -114,34 +125,138 @@ export function createLocalSessionHandler({
     return entry
   }
 
+  function snapshot(pluginId) {
+    const record = sessions.record({ userId, system: systemOf(pluginId) })
+    if (!record) return { record: null, online: false, invalidReason: null, cooldownMs: 0 }
+    const online = !record.loggedOutAt && !record.invalidAt && Boolean(record.token)
+    const remaining = record.renewAttemptAt
+      ? Math.max(0, record.renewAttemptAt + renewCooldownMs - now())
+      : 0
+    return {
+      record,
+      online,
+      invalidReason: record.invalidAt ? record.invalidReason || 'connection-lost' : record.loggedOutAt ? 'logged-out' : null,
+      cooldownMs: remaining,
+    }
+  }
+
+  function bodyOf(pluginId, { record, online, invalidReason, cooldownMs }) {
+    const remembered =
+      record && record.loggedOutAt === null && record.invalidAt !== null ? record.account : record?.account
+    return {
+      online,
+      account: record ? maskAccount(record.account) : null,
+      expiresAt: record ? new Date(record.expiresAt).toISOString() : null,
+      source: record ? 'host' : null,
+      remember: Boolean(remembered) ? rememberSupported && Boolean(remembered.account ?? remembered) : false,
+      rememberSupported,
+      invalidReason,
+      renewCooldownMs: cooldownMs,
+    }
+  }
+
+  /**
+   * 用统一账号重连一次：先写 `renewAttemptAt`（无论成败都算一次尝试），成功则覆盖 token。
+   */
+  async function renew(pluginId, base) {
+    const current = snapshot(pluginId)
+    if (!current.record) return { status: 409, body: { error: '当前没有可续期的会话', reason: 'no-session' } }
+    if (current.record.loggedOutAt) {
+      return { status: 409, body: { error: '已退出登录，请手动输入账号密码', reason: 'logged-out' } }
+    }
+    if (current.cooldownMs > 0) {
+      return {
+        status: 429,
+        body: {
+          error: '刚刚尝试过重连，请稍后再试',
+          reason: 'cooldown',
+          retryAfterMs: current.cooldownMs,
+        },
+      }
+    }
+    const attemptAt = now()
+    sessions.patch(userId, systemOf(pluginId), { renewAttemptAt: attemptAt })
+    const result = await auto(pluginId, base)
+    if (!result.entry) {
+      const reason = result.reason || 'renew-failed'
+      sessions.patch(userId, systemOf(pluginId), {
+        invalidAt: now(),
+        invalidReason: reason,
+      })
+      const status = Number.isInteger(result.result?.status) ? result.result.status : 502
+      return {
+        status,
+        body: {
+          error: parseBody(result.result)?.error || '用统一账号重连失败',
+          reason,
+          invalidReason: reason,
+        },
+      }
+    }
+    // create() 会写入全新记录；把本次尝试时间补回来，冷却才对后续点击生效。
+    sessions.patch(userId, systemOf(pluginId), { renewAttemptAt: attemptAt })
+    return {
+      status: 200,
+      body: {
+        online: true,
+        account: maskAccount(result.entry.account),
+        expiresAt: result.entry.expiresAt,
+        source: 'host',
+        remember: Boolean(await readRemembered()),
+        rememberSupported,
+        invalidReason: null,
+        renewCooldownMs: renewCooldownMs,
+      },
+    }
+  }
+
+  /** 宿主转发层检测到插件报告会话失效时调用。 */
+  function invalidate({ pluginId, reason = 'connection-lost' }) {
+    const record = sessions.record({ userId, system: systemOf(pluginId) })
+    if (!record || record.loggedOutAt) return null
+    if (record.invalidAt && record.invalidReason === reason) return record
+    return sessions.invalidate(userId, systemOf(pluginId), reason)
+  }
+
   async function handle({ pluginId, method, body, base }) {
     if (method === 'GET') {
-      let entry = sessions.statusOf(userId, pluginId)
-      if (!entry) entry = await restoreRemembered(pluginId, base)
-      if (!entry && !autoDisabled.has(sessionKey(pluginId))) {
+      const current = snapshot(pluginId)
+      if (current.record) return { status: 200, body: bodyOf(pluginId, current) }
+      let entry = await restoreRemembered(pluginId, base)
+      if (!entry && !autoDisabled.has(systemOf(pluginId))) {
         try {
-          entry = await auto(pluginId, base)
+          entry = (await auto(pluginId, base)).entry
         } catch {
           entry = null
         }
       }
+      const next = snapshot(pluginId)
+      if (entry && next.record) return { status: 200, body: bodyOf(pluginId, next) }
       return {
         status: 200,
         body: {
-          online: Boolean(entry),
-          account: entry ? maskAccount(entry.account) : null,
-          expiresAt: entry?.expiresAt ?? null,
-          source: entry ? 'host' : null,
+          online: false,
+          account: null,
+          expiresAt: null,
+          source: null,
           remember: Boolean(await readRemembered()),
           rememberSupported,
+          invalidReason: null,
+          renewCooldownMs: 0,
         },
       }
     }
 
     if (method === 'DELETE') {
-      sessions.revokeUser(userId, pluginId, { reason: 'logout' })
+      // 保留一条 logged-out 记录：面板据此要求手输密码，而不是继续自动登录。
+      sessions.patch(userId, systemOf(pluginId), {
+        token: '',
+        invalidAt: null,
+        invalidReason: null,
+        loggedOutAt: now(),
+      })
       await clearRemembered()
-      autoDisabled.add(sessionKey(pluginId))
+      autoDisabled.add(systemOf(pluginId))
       return { status: 200, body: { online: false } }
     }
 
@@ -155,6 +270,8 @@ export function createLocalSessionHandler({
     } catch {
       payload = null
     }
+    if (payload?.auto === true) return renew(pluginId, base)
+
     const account = String(payload?.account ?? '').trim()
     const password = String(payload?.password ?? '')
     const remember = payload?.remember === true
@@ -164,21 +281,24 @@ export function createLocalSessionHandler({
 
     const { result, entry } = await open(pluginId, base, account, password)
     if (!entry) return result
-    autoDisabled.delete(sessionKey(pluginId))
+    autoDisabled.delete(systemOf(pluginId))
     if (remember && rememberSupported) await saveRemembered({ account, password })
     else await clearRemembered()
+    sessions.patch(userId, systemOf(pluginId), { loggedOutAt: null, invalidAt: null, invalidReason: null })
     return {
       status: 200,
       body: {
         online: true,
         account: maskAccount(entry.account),
-        expiresAt: new Date(entry.expiresAt).toISOString(),
+        expiresAt: entry.expiresAt,
         source: 'host',
         remember: remember && rememberSupported,
         rememberSupported,
+        invalidReason: null,
+        renewCooldownMs: 0,
       },
     }
   }
 
-  return { handle, rememberSupported }
+  return { handle, renew, invalidate, snapshot, rememberSupported }
 }

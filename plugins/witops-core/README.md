@@ -156,3 +156,13 @@ node --test plugins/witops-core/test/index.test.js \
 
 桌面宿主 `GET /session` 在无 session 时会用统一账号自动登录一次；用户在面板显式退出后，
 本次宿主进程不再自动登录，重启宿主后恢复。
+
+
+## 登录与会话
+
+- 会话由本机宿主持有，按 `userId + systemId + account` 存储；`witops-core` 的 `plugin.json` 声明 `systemId: witops`。
+  多个 plugin-host 实例（4401/4403）共享同一份会话，不再互相吊销。
+- 平台把会话踢掉时（`401 connection-lost`），面板显示「连接已断开，可用统一账号重连」；
+  「用统一账号重连」只发一次 `POST /session {auto:true}`，5 分钟内重复点击返回 429。
+- 重连会结束该账号在 WitOps 网页的会话——平台单账号单会话，没有静默续期；因此必须用户显式确认。
+- 显式退出后记录 `loggedOutAt`，面板要求手输账号密码，不再自动登录。

@@ -85,7 +85,9 @@ test('本地会话：登录后保存 token，GET 恢复，DELETE 清理', async 
 
     const closed = await handler.handle({ pluginId: PLUGIN, method: 'DELETE' })
     assert.equal(closed.body.online, false)
-    assert.equal(sessions.statusOf('u1', PLUGIN), null)
+    const loggedOut = sessions.statusOf('u1', PLUGIN)
+    assert.ok(loggedOut.loggedOutAt, '退出应留下 logged-out 记录')
+    assert.equal(loggedOut.online, false)
     assert.equal(secrets.map.has(REMEMBER_KEY), false)
   } finally {
     actors.stop()
@@ -197,6 +199,106 @@ test('本地会话：显式退出后本次宿主不再自动登录', async () =>
     })
     assert.equal(manual.body.online, true)
     assert.equal(calls.length, 2)
+  } finally {
+    actors.stop()
+    sessions.stop()
+  }
+})
+
+test('本地会话：失效后 GET 如实返回 invalidReason，重连一次成功并进入冷却', async () => {
+  const { actors, sessions, calls, handler } = fixture()
+  try {
+    await handler.handle({
+      pluginId: PLUGIN,
+      method: 'POST',
+      body: { account: 'alice', password: 'secret', remember: false },
+      base: 'http://127.0.0.1:1',
+    })
+    handler.invalidate({ pluginId: PLUGIN, reason: 'connection-lost' })
+
+    const invalid = await handler.handle({ pluginId: PLUGIN, method: 'GET' })
+    assert.equal(invalid.body.online, false)
+    assert.equal(invalid.body.invalidReason, 'connection-lost')
+
+    const before = calls.length
+    const renewed = await handler.handle({
+      pluginId: PLUGIN,
+      method: 'POST',
+      body: { auto: true },
+      base: 'http://127.0.0.1:1',
+    })
+    assert.equal(renewed.status, 200)
+    assert.equal(renewed.body.online, true)
+    assert.equal(renewed.body.invalidReason, null)
+    assert.equal(calls.length, before + 1)
+    assert.equal(calls.at(-1)[1], 'session/auto')
+
+    const again = await handler.handle({
+      pluginId: PLUGIN,
+      method: 'POST',
+      body: { auto: true },
+      base: 'http://127.0.0.1:1',
+    })
+    assert.equal(again.status, 429)
+    assert.equal(again.body.reason, 'cooldown')
+    assert.equal(calls.length, before + 1, '冷却期内不应再次请求平台')
+  } finally {
+    actors.stop()
+    sessions.stop()
+  }
+})
+
+test('本地会话：显式退出后不允许一键重连', async () => {
+  const { actors, sessions, handler } = fixture()
+  try {
+    await handler.handle({
+      pluginId: PLUGIN,
+      method: 'POST',
+      body: { account: 'alice', password: 'secret', remember: false },
+      base: 'http://127.0.0.1:1',
+    })
+    await handler.handle({ pluginId: PLUGIN, method: 'DELETE' })
+    sessions.patch('u1', PLUGIN, { loggedOutAt: Date.now() })
+    const renewed = await handler.handle({
+      pluginId: PLUGIN,
+      method: 'POST',
+      body: { auto: true },
+      base: 'http://127.0.0.1:1',
+    })
+    assert.equal(renewed.status, 409)
+    assert.equal(renewed.body.reason, 'logged-out')
+  } finally {
+    actors.stop()
+    sessions.stop()
+  }
+})
+
+test('本地会话：重连失败保留失效原因，不会误报成功', async () => {
+  const { actors, sessions, handler } = fixture({
+    autoResult: {
+      status: 401,
+      body: JSON.stringify({ error: '统一账号密码错误', detail: { reason: 'auth-failed' } }),
+    },
+  })
+  try {
+    await handler.handle({
+      pluginId: PLUGIN,
+      method: 'POST',
+      body: { account: 'alice', password: 'secret', remember: false },
+      base: 'http://127.0.0.1:1',
+    })
+    handler.invalidate({ pluginId: PLUGIN, reason: 'connection-lost' })
+    const renewed = await handler.handle({
+      pluginId: PLUGIN,
+      method: 'POST',
+      body: { auto: true },
+      base: 'http://127.0.0.1:1',
+    })
+    assert.equal(renewed.status, 401)
+    assert.equal(renewed.body.invalidReason, 'auth-failed')
+    const state = await handler.handle({ pluginId: PLUGIN, method: 'GET' })
+    assert.equal(state.body.online, false)
+    assert.equal(state.body.invalidReason, 'auth-failed')
   } finally {
     actors.stop()
     sessions.stop()

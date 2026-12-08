@@ -156,7 +156,7 @@ test('平台会话失效时回 401，面板据此提示重新登录', async () =
   try {
     const response = await detail(context.http, { type: '4', id: '10001' })
     assert.equal(response.status, 401)
-    assert.match(response.json.error, /断开|重新输入密码/)
+    assert.match(response.json.error, /断开|重新输入密码|统一账号重连/)
   } finally {
     await context.cleanup()
   }
