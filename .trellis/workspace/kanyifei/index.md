@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 11
-- **Last Active**: 2026-12-07
+- **Total Sessions**: 12
+- **Last Active**: 2026-12-08
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~402 | Active |
+| `journal-1.md` | ~433 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 12 | 2026-12-08 | 插件会话总线：跨 plugin-host 共享 WitOps 登录态 | `12a47e9a` | `main` |
 | 11 | 2026-12-07 | 插件 client-only：去 standalone/team、删除 Team 宿主 | `ead251eb` | `main` |
 | 10 | 2026-12-04 | 修复 jenkins-ops 面板初始化与凭据组件 | `ec6d014c`, `4cb4d2f6` | `main` |
 | 9 | 2026-12-02 | 插件架构重构：目录分层与验证收尾 | `1c702bf78`, `375d1c599`, `cd7f15c44` | `main` |

@@ -400,3 +400,34 @@ task_external_ref(v21) + /api/external-refs + ctx.external + witops provider；�
 ### Next Steps
 
 - Windows release 构建仍受亿赛通 DLP 拦截，安装包验证待解决。
+
+
+## Session 12: 插件会话总线：跨 plugin-host 共享 WitOps 登录态
+<!-- trellis-session: v=2 fp=01ca006301ef131f -->
+
+**Date**: 2026-12-08
+**Task**: 插件会话总线：跨 plugin-host 共享 WitOps 登录态
+**Package**: server
+**Branch**: `main`
+
+### Summary
+
+Session summary was not supplied.
+
+### Main Changes
+
+- 会话键改为 userId+systemId+account 并落共享目录；宿主持久失效标记与 session/invalidated|renewed 事件；面板一键重连+冷却；新增 sessions 核心能力
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `12a47e9a` | feat(plugins): share third-party session across plugin hosts |
+
+### Testing
+
+- [OK] plugin-*.test 163 pass；desktop/local-session 9 pass；witops-core index+detail 61 pass；ego 实测失效→重连→恢复
+
+### Status
+
+[OK] **Completed**
