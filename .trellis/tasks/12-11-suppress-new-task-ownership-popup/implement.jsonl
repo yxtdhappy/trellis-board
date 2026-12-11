@@ -1,0 +1,2 @@
+{"file": ".trellis/spec/backend/task-ownership-and-conflict-idempotency.md", "reason": "归属门禁与空 branch 推断依据，§3 约束 planning 任务不得走当前分支兜底"}
+{"file": ".trellis/tasks/12-11-suppress-new-task-ownership-popup/prd.md", "reason": "本任务需求与验收标准（R1-R8 / AC1-AC6）"}

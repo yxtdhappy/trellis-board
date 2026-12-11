@@ -33,6 +33,8 @@ fn ownership_task_in_progress(group: &SnapshotGroup) -> bool {
 pub(super) struct OwnershipReview {
     pub(super) group: SnapshotGroup,
     pub(super) reason: String,
+    /// 服务端无任何 claim 的未归属任务：页面收件箱已提示，不弹实时确认窗。
+    pub(super) silent: bool,
 }
 pub(super) struct OwnershipDecision {
     pub(super) task_dir: String,
@@ -113,6 +115,7 @@ impl TaskSync {
             fresh.push(OwnershipReview {
                 group: review.group.clone(),
                 reason: review.reason.clone(),
+                silent: review.silent,
             });
         }
         if pending != cursor.ownership_pending {
@@ -537,6 +540,7 @@ impl TaskSync {
     ) {
         let items: Vec<Value> = reviews
             .iter()
+            .filter(|review| !review.silent)
             .map(|review| {
                 json!({
                     "taskId": review.group.task_id,
@@ -928,6 +932,7 @@ impl TaskSync {
                 resolution.reviews.push(OwnershipReview {
                     group: group.clone(),
                     reason: "TASK_OWNERSHIP_REQUIRED".to_string(),
+                    silent: claims.is_empty() && !ownership_task_in_progress(group),
                 });
                 continue;
             };

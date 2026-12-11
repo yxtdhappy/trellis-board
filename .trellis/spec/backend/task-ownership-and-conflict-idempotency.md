@@ -94,6 +94,10 @@ cursor 兼容字段：
   一致。多个明确 claim 必须批量确认。
 - `in_progress` 当前分支兜底不得直接使用 `binding.branch_name` 代替真实探测；`binding_head()` 失败、
   detached HEAD、planning 空 branch 或存在任一服务端 claim 时都不得走该兜底。
+- 服务端 claims 为空且任务非 `in_progress` 的未归属任务（典型：多 taskSpace 项目里 CLI/Agent 新建的
+  planning 任务）仍被门禁拦截，仍写 cursor `ownership_pending` 并同步项目级待归属摘要收件箱，但不得发射
+  `task_ownership_review` 实时事件（弹窗与同源系统通知）；用户只从页面「待归属任务」提示获知，
+  `task.py start` 补写 branch 后自动清除。存在任一服务端 claim 的歧义仍必须弹窗确认。
 - 当前 binding 不是项目基线时，错分支任务继续按 `TASK_BRANCH_OTHER` 暂停；是基线时，Agent 读取一次
   当前完整 HEAD，仅当精确的 `<taskDir>/task.json` 存在于该 HEAD 时生成 `tracked-in-head` 证据。
   同分支任务不得读取 Git tree。
@@ -149,6 +153,7 @@ cursor 兼容字段：
 | 任务 branch 为空且服务端/项目主张唯一 | 自动写 `task.json.branch` 后继续判定 |
 | 多 taskSpace、无 claim、`in_progress` 且空 branch，真实分支等于 binding | 自动写当前分支后继续判定 |
 | planning 空 branch，或 `in_progress` 空 branch 存在 claim | 不走当前分支兜底；按既有规则确认/暂停 |
+| 服务端 claims 为空、非 `in_progress` 且无法推断归属 | 门禁拦截 + cursor/收件箱提示，不发 `task_ownership_review` |
 | 多个 taskSpace 给出多个非空 task branch | 单次 `task_ownership_review`，cursor 记 fingerprint |
 | 同一 fingerprint 再次被 watcher/重启发现 | 不再自动提示，不上传 |
 | 服务端收到空 task branch | `409 TASK_OWNERSHIP_REQUIRED`，整批不写 |
@@ -193,7 +198,8 @@ cursor 兼容字段：
   conflictBlocked 在重启后保持、解决后清除；HEAD 未变不重扫、pending 证据原样重放、
   `TASK_OWNED_BY_BASELINE` 后本进程停止主动上传。
 - `task_sync/tests/ownership_inbox.rs`：`in_progress` 空 branch 在多 taskSpace、无 claim 时自动写真实
-  当前分支；planning 不自动；已有其他分支 claim 优先；真实 Git 分支与 binding 不一致时不写入。
+  当前分支；planning 不自动且不发射 `task_ownership_review`（仍 pending）；冲突 claims 仍发射一次；
+  已有其他分支 claim 优先；真实 Git 分支与 binding 不一致时不写入。
 - `task-space-duplicate-cleanup.test.js`：默认 dry-run 零写入、VACUUM INTO 备份、只墓碑重复目录、
   每组只保留最新 pending、显式 disabled、状态/revision 漂移拒绝，以及“旧 taskSpace 已 disabled
   且没有重复文件时仍可幂等清理 conflict”。
