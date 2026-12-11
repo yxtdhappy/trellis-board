@@ -4,7 +4,7 @@
   "name": "suppress-new-task-ownership-popup",
   "title": "抑制新建任务的归属确认弹窗",
   "description": "服务端无 claim 的 planning 新任务不再弹 task_ownership_review 实时确认窗；上传门禁与页面「待归属任务」提示保留，task.py start 补写 branch 后提示消除。",
-  "status": "in_progress",
+  "status": "completed",
   "dev_type": null,
   "task_type": "simple",
   "work_type": "backend",
@@ -14,11 +14,11 @@
   "creator": "flyfly6",
   "assignee": "flyfly6",
   "createdAt": "2026-12-11",
-  "completedAt": null,
+  "completedAt": "2026-12-11",
   "branch": "main",
   "base_branch": "team-board",
   "worktree_path": null,
-  "commit": null,
+  "commit": "a917ddc50922b65035e3f4117a8d5e8d26290230",
   "pr_url": null,
   "subtasks": [],
   "children": [],
@@ -28,6 +28,10 @@
   "meta": {
     "label_source": "user-explicit",
     "task_type_updated_at": "2026-12-11T10:59:48",
-    "task_type_updated_reason": "轻量任务：PRD-only，仅抑制 desktop 实时事件发射，无新增 Tauri 命令或接口"
+    "task_type_updated_reason": "轻量任务：PRD-only，仅抑制 desktop 实时事件发射，无新增 Tauri 命令或接口",
+    "commits": [
+      "a917ddc50922b65035e3f4117a8d5e8d26290230"
+    ],
+    "commit_set_at": "2026-12-11T11:33:15"
   }
 }
