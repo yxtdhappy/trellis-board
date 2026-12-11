@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-2.md`
-- **Total Sessions**: 76
-- **Last Active**: 2026-12-04
+- **Total Sessions**: 77
+- **Last Active**: 2026-12-11
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-2.md` | ~332 | Active |
+| `journal-2.md` | ~370 | Active |
 | `journal-1.md` | ~1990 | Archived |
 <!-- @@@/auto:active-documents -->
 
@@ -30,6 +30,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 77 | 2026-12-11 | 抑制新建任务的归属确认弹窗 | `a917ddc50922b65035e3f4117a8d5e8d26290230` | `main` |
 | 76 | 2026-12-04 | 项目与分支任务统计徽标及显示偏好 | `bbc5869` | `main` |
 | 75 | 2026-12-04 | 修复桌面插件凭据重启丢失 | `111fef24` | `main` |
 | 74 | 2026-12-03 | 修复接入时本机配置未脱管 | `0241257` | `main` |

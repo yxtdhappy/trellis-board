@@ -330,3 +330,41 @@
 ### Status
 
 [OK] **Completed**
+
+
+## Session 77: 抑制新建任务的归属确认弹窗
+<!-- trellis-session: v=2 fp=d954c847491bbb65 -->
+
+**Date**: 2026-12-11
+**Task**: 抑制新建任务的归属确认弹窗
+**Package**: desktop
+**Branch**: `main`
+
+### Summary
+
+服务端无 claim 的 planning 新任务不再发射 task_ownership_review 实时事件；门禁、cursor 与页面「待归属任务」提示不变，task.py start 补写 branch 后提示消除。
+
+### Main Changes
+
+- ownership_inbox.rs: OwnershipReview 增加 silent 标记，claims 为空且任务非 in_progress 时只保留门禁/cursor/收件箱，不发射 task_ownership_review
+- 新增用例：planning 不发射事件但仍 pending；冲突 claims 仍发射一次
+- spec task-ownership-and-conflict-idempotency.md §3/§4/§6 同步
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `a917ddc50922b65035e3f4117a8d5e8d26290230` | fix(desktop): 无 claim 的新建任务不再弹归属确认窗 |
+
+### Testing
+
+- [OK] cargo test --bin trellis-board-client ownership_inbox → 17 passed；ownership → 47 passed
+- [OK] 实机验收（真实 team 服务端 + trellis-agent headless 客户端，双 taskSpace）：AC1 不弹窗且提示保留未上传、AC2 start 后提示消失并恢复同步、AC3 冲突 claims 仍发射事件
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- GUI 窗口级证据未取：debug 构建未启用 custom-protocol，客户端加载 devUrl；如需目视确认需以 --features custom-protocol 重建并由该客户端持有 binding 重跑
