@@ -90,6 +90,61 @@ test('解码器在无换行的超长缓冲区上丢弃并重置', () => {
   assert.equal(decoder.dropped, 1)
 })
 
+test('解码器按 UTF-8 字节边界切片时不损坏中文（1 字节分片回归）', () => {
+  const messages = []
+  const errors = []
+  const decoder = createFrameDecoder({
+    onMessage: (message) => messages.push(message),
+    onError: (error) => errors.push(error),
+  })
+  const text = `全选/清空只改草稿 ${'中文长文本·'.repeat(40)}`
+  const frame = encodeFrame({ jsonrpc: '2.0', id: 11, result: { testTitle: text } })
+  const bytes = Buffer.from(frame, 'utf8')
+  // 每次只给 1 个字节：三字节汉字（如“清”= E6 B8 85）会被拆到 3 个块里。
+  for (const byte of bytes) decoder.push(Buffer.from([byte]))
+  assert.equal(errors.length, 0)
+  assert.equal(messages.length, 1)
+  assert.equal(messages[0].result.testTitle, text)
+  assert.equal(messages[0].result.testTitle.includes('\uFFFD'), false)
+})
+
+test('解码器跨帧边界切片与 reset 后中文帧不被截断', () => {
+  const messages = []
+  const errors = []
+  const decoder = createFrameDecoder({
+    onMessage: (message) => messages.push(message),
+    onError: (error) => errors.push(error),
+  })
+  const longTitle = `CASE-004 平台结果码多选：候选、标签折叠、全选/清空只改草稿 ${'说明文字'.repeat(30)}`
+  const payload = Buffer.from(
+    `${encodeFrame({ jsonrpc: '2.0', id: 14, result: { testTitle: longTitle } })}${encodeFrame({
+      jsonrpc: '2.0',
+      id: 15,
+      result: { testTitle: '全选/清空' },
+    })}`,
+    'utf8',
+  )
+  // 5 字节分片：必然落在多字节汉字中间。末字节故意留给下一块。
+  for (let i = 0; i < payload.length - 1; i += 5) decoder.push(payload.subarray(i, i + 5))
+  decoder.push(Buffer.from([payload.at(-1)]))
+  assert.equal(errors.length, 0)
+  assert.deepEqual(
+    messages.map((message) => message.result.testTitle),
+    [longTitle, '全选/清空'],
+  )
+
+  decoder.reset()
+  decoder.push(Buffer.from('{"jsonrpc":"2.0","id":16,"result":{"testTitle":"', 'utf8'))
+  decoder.reset()
+  const next = Buffer.from(
+    encodeFrame({ jsonrpc: '2.0', id: 17, result: { testTitle: '清空' } }),
+    'utf8',
+  )
+  decoder.push(next.subarray(0, 17))
+  decoder.push(next.subarray(17))
+  assert.equal(messages.at(-1).result.testTitle, '清空')
+})
+
 test('消息类型判定区分请求、通知与响应', () => {
   assert.equal(isRequest({ jsonrpc: '2.0', id: 1, method: 'task/get' }), true)
   assert.equal(isNotification({ jsonrpc: '2.0', method: 'event/ack' }), true)

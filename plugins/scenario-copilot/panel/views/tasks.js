@@ -1,9 +1,10 @@
 async function boot() {
   try {
-    const [defaults, tasks, runs] = await Promise.all([
+    const [defaults, tasks, runs, curated] = await Promise.all([
       bridge.get('/defaults'),
       bridge.get('/tasks'),
       bridge.get('/history'),
+      bridge.get('/curated').catch(() => null),
     ])
     state.defaults = defaults
     state.tasks = tasks.tasks || []
@@ -14,6 +15,10 @@ async function boot() {
     renderOutlines(defaults.outlines || [], '')
     renderTasks()
     renderRuns()
+    if (curated) renderCurated(curated)
+    else setCuratedHint('预检不可用，请检查插件配置')
+    // 默认停在验收入口（Regression）：生成入口恒为实验态。
+    setEntryTab(state.entry === 'generate' ? 'generate' : 'regression')
     setHint(
       defaults.hasCredentials
         ? '已配置测试账号，可直接执行浏览器用例'

@@ -79,14 +79,24 @@ $('gen-save').addEventListener('click', async () => {
   }
 })
 
-/** 大纲生成改成异步任务后，这里按 2s 轮询；单次请求都很短，不受宿主 30s 超时影响。 */
+/** 大纲生成是队列任务：queued / retrying（限流退避）/ running 三种中间态都要提示。 */
 async function waitOutlineJob(jobId) {
-  for (let tick = 0; tick < 150; tick += 1) {
+  for (let tick = 0; tick < 450; tick += 1) {
     await new Promise((resolve) => setTimeout(resolve, 2000))
     const job = await bridge.get(`/outlines/generate?id=${encodeURIComponent(jobId)}`)
     if (job.state === 'done' && job.result) return job.result
     if (job.state === 'failed') throw new Error(job.error || '大纲生成失败')
-    setGenHint(`正在生成大纲，已等待 ${(tick + 1) * 2}s…`, 'muted')
+    if (job.state === 'cancelled') throw new Error('大纲生成任务已取消')
+    if (job.state === 'queued') {
+      setGenHint(`已排队（第 ${job.queuePosition || 1} 位），等待生成…`, 'muted')
+    } else if (job.state === 'retrying') {
+      const retryAt = job.nextRetryAt ? new Date(job.nextRetryAt).toLocaleTimeString('zh-CN', { hour12: false }) : ''
+      setGenHint(
+        `LLM 限流重试 ${job.attempt}/${job.maxAttempts}，${retryAt ? `${retryAt} 自动重试` : '等待退避'}…`,
+      )
+    } else {
+      setGenHint(`正在生成大纲，已等待 ${(tick + 1) * 2}s…`, 'muted')
+    }
   }
-  throw new Error('大纲生成超时（5 分钟），请检查 LLM 配置后重试')
+  throw new Error('大纲生成超时（15 分钟），请检查 LLM 配置与生成队列后重试')
 }

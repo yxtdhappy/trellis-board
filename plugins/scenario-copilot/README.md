@@ -2,6 +2,11 @@
 
 把 `@mom-cli/scenario-copilot` 接入 Trellis Board 的客户端插件：按 Trellis 任务或需求级测试对象，用测试大纲生成并执行 Playwright 场景，支持单次运行与批量回归，结果通过「自动化测试」面板查看。面板也能把需求描述直接交给 LLM 生成结构化大纲并保存到 `outlinesDir`。
 
+面板有两个入口：
+
+- **回归（curated）**：直接执行已配置的 curated spec，不生成 spec，结果按用例统计。
+- **生成（实验态）**：按大纲让 CLI 生成/修复 spec 再执行，质量未达标时运行状态是 `experimental`。
+
 ## 命名
 
 - 插件 id 与目录名都使用 `scenario-copilot`，不带 `trellis-board-` 前缀。`plugins/` 下的插件都属于 Trellis Board，前缀只会让 API 路径和配置重复。
@@ -38,17 +43,38 @@
 | `outlinesDir` | 测试大纲目录；面板从该目录读取 `.md` / `.txt`，并在同目录维护 `outlines.manifest.json` 关联元数据 |
 | `defaultOutline` | 仅在没有需求/任务上下文时作为兜底；有上下文时不再静默使用默认大纲 |
 | `targetUrl` | 未在任务/需求或 binding 上配置目标地址时的兜底地址 |
-| `knowledgePath` | 可选的领域知识文件；为空则不注入 |
-| `orgName` / `username` / `password` | 目标环境登录信息 |
+| `knowledgePath` | 可选的领域知识文件；`.json` 作为 app-contract 注入生成，`.md`/`.txt` 同时注入大纲与 spec 生成；为空则不注入 |
+| `orgName` / `username` / `password` | 目标环境登录信息（UI 登录态） |
+| `fixturesPath` / `allowFixtureScripts` | 项目声明的 `fixtures.json`（readOnly 共享 seed + 可变行）与 fixture 脚本开关；插件只透传路径与开关，注册表的解析、播种、清理由 core 负责 |
+| `fixturesBaseUrl` | 可选；fixture 模板调后端接口的基地址，透传为 `MOM_FIXTURE_BASE_URL` |
+| `fixturesToken` | 可选 secret；显式 fixture token。配置后优先使用它，不再登录 |
+| `fixturesUsername` / `fixturesPassword` | fixture 专用账号，默认空（未配置即无默认账号），密码没有默认值（只存 `ctx.secrets`）；同时配置账号和密码后插件用该账号登录换 token |
+| `fixturesOrgId` | 可选；fixture 账号登录后切换的组织。示例服务 `sample-service` 的接口要求 token 带组织上下文，不配会返回 `50000 缺少组织上下文` |
 | `llmBaseUrl` / `llmApiKey` / `llmModel` | 生成场景与大纲使用的 LLM；由部署配置注入，仓库不提供默认值 |
 | `outlineTimeoutMs` | 单次大纲生成的超时，默认 5 分钟（30s–15min） |
 | `timeoutMs` | 单次 pipeline 超时，默认 15 分钟 |
 | `maxRuns` | 内存中保留的运行记录数 |
 | `maxHealingRetries` | 生成脚本时的自愈重试次数，默认 1 |
+| `curatedOutlines` | curated 预检的大纲文件名；必须显式配置，默认空，可用逗号/换行分隔 |
+| `curatedSpecs` | curated 直接执行的 spec；必须显式配置，默认空 |
+| `curatedSpecDir` | curated spec 所在目录；为空时用 `<outputRoot>/scripts` |
+| `curatedSeedScripts` | 可选；curated 回归前按顺序执行的幂等初始化脚本（相对路径按 `curatedSpecDir` 解析，绝对路径原样使用）。预检只校验存在且非空，执行发生在队列启动、Playwright 之前；`noRun: true` 跳过 |
+| `playwrightBin` | Playwright CLI 入口；为空时从 `curatedSpecDir` 解析 `@playwright/test/cli` |
+| `maxConcurrentGenerations` | 生成队列并发，默认 1，可配 1–4（大纲任务与 pipeline 共用） |
+| `generationRetryAttempts` | 插件级 429 重试次数，默认 2（`0` 关闭）；只对执行尚未开始的最终 429 生效 |
+| `generationRetryBaseMs` | 指数退避基数，默认 5000ms（1000–60000），带 ±20% 抖动 |
+| `llmRetries` | 透传给 CLI 的 `MOM_LLM_RETRIES`，默认 4；两层重试相乘，按 LLM 配额调整 |
+| `canonicalPack` | 生成 env 的 canonical pack。**默认空 = 有意关闭**：保持升级前 worktree 的生成行为（`MOM_CANONICAL_HELPERS=none`，且把 `MOM_CANONICAL_PACK` 钉到 `core`，防止宿主继承的示例应用 pack 泄漏）。需要通用 core helper 时填 `core`；需要示例应用 helper 与文案改写时填 `sample-app`。非空值原样透传为 `MOM_CANONICAL_PACK` 并置 `MOM_CANONICAL_HELPERS=canonical`，插件不静默回退。pipeline 与 `outline` 两个 spawn 入口都走同一套 `canonicalEnv` |
+| `gateGeneratedRatio` | 门禁：生成覆盖率绝对阈值，默认 `0.70`（0–1） |
+| `gateGeneratedDelta` | 门禁：较上次稳定基线的增量要求，默认 `0.30`（+30pp）；仅在 scriptHash 未变时可比 |
+| `curatedGateMinCases` | 门禁：curated 最少用例数，默认 `10`；实际用例少于该值时 `stable` 被拦（`curated-below-min-cases`） |
+| `gateEvidenceTtlHours` | 门禁：证据有效期（小时），默认 `72`，超时后 `stable` 需重新跑 |
+| `gateRequireSeedHash` | 门禁：证据未声明 `seedHash` 时是否拦截 `stable`，默认开启 |
+| `quarantineGreenRuns` | quarantine 中的用例连续多少次通过后自动解除，默认 `2` |
 
 ## 能力
 
-manifest `provides` 发布 `scenario.copilot` v1.3.0：
+manifest `provides` 发布 `scenario.copilot` v1.5.0：
 
 - `defaults.get` / `bindings.get`
 - `runs.list` / `runs.get` / `runs.start` / `runs.cancel`
@@ -57,6 +83,7 @@ manifest `provides` 发布 `scenario.copilot` v1.3.0：
 - `outlines.resolve` / `outlines.associate`
 - `regressions.preflight`
 - `runs.resume`（`action: next | only-failed | regenerate`）
+- `gates.list` / `gates.get`（`subject`）/ `gates.review` / `gates.promote` / `gates.rollback` / `gates.evaluate`
 
 `witops-workbench` 通过宿主能力桥调用这些方法，不直接依赖 HTTP 路由。
 
@@ -95,7 +122,98 @@ manifest `provides` 发布 `scenario.copilot` v1.3.0：
 
 - 路由：`POST /outlines/generate`（`{title, requirementText, notes, requirementId, targetRoute, caseCount}`）、`POST /outlines/save`（`{content, name, overwrite, scope, requirementIds, requirementCodes, taskKeys, route, source, status}`）、`POST /outlines/associate`、`POST /outlines/resolve`、`POST /regressions/preflight`、`GET /outlines`
 - 面板入口：测试大纲行右侧「生成大纲」，生成后可预览、命名并保存，保存后自动选中；已有大纲可点「关联当前选择」写明需求/任务关联
+
+### 大纲一致性校验（证据驱动）
+
+`server/services/outline-validation.js` 在生成/保存时返回 `warnings` / `outlineIssues` / `outlineBlocked`，并在 `POST /runs` 下发前做门禁。证据只读插件侧可得的文件，缺证据的规则不猜：
+
+- 页面快照：`<workspaceDir>/runs/key-<sha256(stateKey)前16>.snapshot.json`，没有时按大纲目标路由匹配 runs 目录里最新的 `.snapshot.json`。
+- `knowledgePath`：`.md` / `.txt` 当领域知识文本（只对同路由的大纲生效），`.json` 当 app-contract（`components[].selectors` 与可选的 `components[].constraints[{label, maxLength}]`）。
+
+| issue code | 级别 | 判定 |
+| --- | --- | --- |
+| `weareint-class-unknown` | block | 大纲用了 `ve-` 前缀但不在 weareint-web-tools 的类（如 `.ve-pagination`；真实为 `.weint-pagination` 容器 / `.ant-pagination-*` 分页项）；给出快照可见类 |
+| `antd-version-class-mismatch` | block | 快照是 AntD 1.7.8 结构（`.ant-select-selection` / `.ant-calendar-*`）而大纲用 AntD 4+ 类（`.ant-select-item-option` / `.ant-picker`） |
+| `snapshot-class-family-mismatch` | warn | 库级跨家族冲突：大纲 `.weint-select` 但快照是 `.ant-select`、或 `.ant-checkbox-*` 但页面是 ve-checkbox |
+| `knowledge-forbidden` | block | 大纲出现知识库「不存在」段落列出的类或文案 |
+| `placeholder-copy-in-validation` | warn / block | 校验提示正则依赖 `请输入/请选择` 占位文案兜底；证据里出现真实「…不能为空」文案且正则匹配不到时升为 block |
+| `maxlength-overflow-assertion` | warn / block | 大纲写「输入 N+1 个字符 → 断言超过 N 个字符提示」；大纲/证据确认 `maxlength=N` 时 block，否则提示与源码核对；明确断言值被截断到 N 的不报 |
+| `default-sort-first-click` | warn | 大纲声明默认按某字段降序，又断言首次点击该表头仍 DESC、再点才切 ASC，与「默认降序、再点切升序」矛盾 |
+
+- `POST /outlines/generate` 与 `POST /outlines/save` 在既有 `warnings` 中追加 `line N [code] message`，并在响应体给出 `outlineIssues` / `outlineBlocked`。
+- `POST /runs` 在下发前运行同一校验：存在 block 级 issue 时返回错误码 `2016`，`detail` 带 `{outline, issues}`，不 spawn CLI、不创建运行；warn 级 issue 随运行写到 `outlineWarnings` / `outlineIssues`（`GET /history` / `GET /run` 可见，面板运行详情展示）。
+- 门禁评估同样读取 `outlineIssues`：block 级 issue 产出 `outline-evidence-mismatch` 拦截。
+- 插件侧拿不到的数据源（需 mom-cli 补）：日期面板展开后的 DOM（快照只抓初始态，如面板只有「确定」没有「取消」）、业务源码里的 `maxLength` 常量与校验文案、默认排序首点语义。对应位置：`mom-cli/packages/scenario-copilot/src/knowledge/generated/weareint.json`（组件交互/页脚动作契约）、`src/knowledge/app-contract.ts`（采集 `constraints` 与校验文案）、`src/outline/outline-generator.ts` 与 `src/bin/scenario-copilot.ts`（在 `outline` 命令内提前用快照/契约校验大纲）。
 - 依赖：CLI 已构建出 `dist/bin/scenario-copilot.js`，且 `llmBaseUrl` / `llmApiKey` / `llmModel` 可用；CLI 缺失时面板隐藏该按钮（`defaults.canGenerateOutline`）
+
+## curated 回归（Regression 入口）
+
+Regression 入口不调用 CLI pipeline、不生成 spec，只做两件事：预检 + 直接执行既有 spec。
+
+- `GET /curated`：只读预检。`outlines[]` 校验文件存在、覆盖映射、`### CASE-` 条数；`specs[]` 校验存在且非空；`seedScripts[]` 校验 `curatedSeedScripts` 指向的脚本存在且非空；`playwright` 返回入口来源（`config` / `resolved` / `missing`）；`problems[]` 使用 `outline-missing` / `outline-invalid` / `spec-missing` / `seed-script-missing` / `seed-script-empty` / `playwright-missing` / `config-missing`。预检不执行脚本、不写业务数据。
+- `POST /regressions/curated`（也支持 `POST /regressions` + `mode: 'curated'`）：预检未通过返回 400 + `code: 2011` + `detail.problems`，不创建运行记录；`noRun: true` 只记录预检结果（状态 `succeeded`，跳过初始化脚本与浏览器）。
+- 实际执行：任务出队后按 `curatedSeedScripts` 顺序先执行初始化脚本（cwd 为脚本所在目录，插件注入 `MOM_TARGET_URL` / `MOM_USERNAME` / `MOM_PASSWORD` / `MOM_ORG_NAME` / `MOM_TEST_TIMEOUT`，其余 env 靠宿主进程继承，例如 `MOM_ORG_ID` 不会由插件注入、需要时由宿主 env 提供），全部退出码 0 后才启动 Playwright；任一脚本失败则运行 `failed` 且不启动 Playwright。插件随附一份不含真实业务的幂等示例脚本 `plugins/scenario-copilot/scripts/curated-seed.mjs`：部署/联调时复制到运行期 `<outputRoot>/scripts/curated-seed.mjs` 并配置 `curatedSeedScripts: ["curated-seed.mjs"]`；脚本只演示插件机制——走 `/appgw/common-system-service/api/auth/*` 登录与 `findOrgList`/`switchOrg` 建立组织上下文，再读取通用 seed 详情、标记不一致时合并原字段保存并复查，已达标时不写任何数据。示例脚本可识别的 env：`MOM_SEED_API`（seed 接口前缀，默认 `/appgw/sample-service/api/seed`）、`MOM_SEED_ID`（seed 记录 id，默认 `demo-item-1`）、`MOM_SEED_MARKER`（目标标记文案，默认 `curated-seed sample`）；真实项目的 seed 逻辑由项目自备脚本实现。部署配置示例：`curatedSeedScripts: ["curated-seed.mjs"]`（相对 `curatedSpecDir` 解析）。
+- 执行时用 Playwright `--reporter=json`，插件解析 `suites[].specs[].tests[].results[]` 得到 per-case `caseResults`（标题形如 `<spec>.spec.ts › <分组> › <用例>`）与 `failedTests`，退出码非 0 即 `failed`。
+- `GET /curated` 的 `specEnvWarning`：当前 curated spec 把目标地址与登录凭据写死在文件里，插件传入的 `targetUrl`/账号不生效；spec 改为读 `MOM_TARGET_URL` / `MOM_USERNAME` 后告警自动消失。
+- curated 运行不支持续跑（`POST /runs/resume` 返回 2014 语义的错误），重新发起即可。
+
+## fixture 数据隔离与专用账号
+
+fixture 模板里的 HTTP 实体用 `{{env.MOM_TOKEN}}` 调后端接口。这个 token 不再复用 UI 登录态：UI 用 `demo-user` 登录同一个账号体系时会把共享 token 踢掉，导致 fixture 跑到一半 401。插件改为用**独立的 fixture 账号**换 token。
+
+下发 fixture 运行（`fixturesPath` 非空）时，`env.MOM_TOKEN` 的来源按优先级：
+
+1. `fixturesToken`（secret，显式配置）—— 直接使用，不发起任何请求；
+2. `fixturesUsername` + `fixturesPassword` —— `POST <targetUrl 同源>/appgw/common-system-service/api/auth/login`，body `{p1: base64(用户名), p2: base64(密码)}`，取 `code=20000` 的 `data` 作为 token；配置了 `fixturesOrgId` 时再 `POST /appgw/common-system-service/api/auth/switchOrg`（body `{orgId}`，头 `Weareint-Token: <token>`）；
+3. 两者都没配 —— 不注入 `MOM_TOKEN`，保持「fixtures 只做数据隔离、不需要 HTTP token」的旧行为。
+
+- 登录/切组织失败会让 `POST /runs` 直接返回错误（`fixture-login-failed` / `fixture-switch-org-failed` / `fixture-credentials-missing` / `fixture-auth-base-missing`），不会静默跑出缺鉴权的运行。错误信息只带账号与网关 `code`/`msg`，不回显 token 与密码。
+- 登录网关取 `targetUrl` 的 origin：面板里填的目标页面地址与 `/appgw/...` 同源，`targetUrl` 缺失时直接报错，不做 `127.0.0.1` 之类的静默兜底。
+- UI 的 `username`/`password`（如 `demo-user`）与 fixture 账号完全独立：fixture 登录不会影响面板/浏览器登录态。
+
+## 质量门禁（draft → reviewed → stable）
+
+门禁的生命周期与策略在插件里，core CLI 只负责产出证据（覆盖率与口径、失败分类、`scriptHash`、`seedHash`、run report）。插件**不**从日志关键字反推失败分类：只读结果行与 `runReportPath` 指向的 run report。
+
+- 三态：`draft`（默认）→ `reviewed`（人工审核）→ `stable`（可交付）。所有变更追加到 `history[]`，从不删记录。
+- 评估落库：每次 generated / curated 运行收尾都会按 `stateKey` / `subjectKey` 读该运行的 `quality` 与 run report，自动写一条 `draft` 记录（`history[].actor = 'system'`、`reason = 'run-finished'`）。自动流程只写 `draft`：已有 `reviewed` / `stable` 记录只回读不覆盖，`draft → reviewed → stable` 仍必须由 actor 显式转场；`requestId` 缺省按运行 id 派生，同一运行的重复评估是幂等重放，没有质量结论（未收尾的运行）不写盘。没有记录时读取仍返回派生的 `draft`（`derived: true`）。
+- `stable` 的硬条件：curated N/N 绿（且用例数 ≥ `curatedGateMinCases`）、生成覆盖率 `basis === 'executed'` 且 `≥ gateGeneratedRatio` 或较基线增量 `≥ gateGeneratedDelta`（仅在 `scriptHash` 未变时可比）、`seedHash` 未变、无 `PRODUCT_BUG` / `ENV_BLOCKED` / seed 只读行被改写、证据未过期（`gateEvidenceTtlHours`）、产物指纹未变、零 quarantine。
+- 失败分类策略：`PRODUCT_BUG`（确认产品 bug）/ `ENV_BLOCKED` 拦截；`PRODUCT_BUG_SUSPECTED`（疑似产品 bug，待人工复核）只提示 `suspected-product-bug` 不阻断；`UNKNOWN` 拦截 `stable`（`reviewed` 只提示）；`FLOW_DRIFT` / `FIXTURE_MISSING` / `FLAKE` 只提示；seed 被改写（`mutatedReadOnly` 非空）拦截。
+- 失败归因：证据里的失败项保留 `category` / `owner` / `reason` / `stepId` / `errorMessage` / `hasTrace` / `hasErrorContext`，`evaluateGate` 结果带 `failureAttribution` 摘要（仅报 trace / errorContext 有无），面板失败列表直接展示分类名、归因理由与证据指针。
+- 自动失效：`stable` 之后新运行的 `scriptHash` / curated spec 指纹 / `seedHash` 变化，记录自动回到 `reviewed` 并写 `invalidatedReason: 'artifact-changed'`；重新晋升需要一轮新的绿色运行。
+- 阻塞原因统一是 `{code, severity: 'block'|'warn', message}`，面板直接展示，CI 读 409 响应的 `detail.reasons`。
+- 没有角色模型：`actor` 只做留痕（为空返回 400 `gate-actor-required`），不是权限控制；`requestId`（或 `idempotency-key` 头）保证幂等，同一 `requestId` 重放返回 `replayed: true`，载荷不同返回 409 `idempotency-conflict`。
+- 写入串行化：`ctx.store` 是整数组覆盖写且没有 CAS，所有转场走同一条 promise 链，避免两个面板页签互相覆盖。
+
+路由（宿主路由是精确路径匹配，没有 `:param`，单对象读取用 `?subject=`）：
+
+| 路由 | 说明 |
+| --- | --- |
+| `GET /gates` | 所有晋升记录 + 当前生效策略（`policy`） |
+| `GET /gates?subject=<stateKey\|subjectKey\|runId>` | 单个门禁对象；没有记录时返回派生的 `draft`（`derived: true`），不写盘 |
+| `POST /gates/review` | `draft → reviewed`，`{subject, actor, requestId, runId?, reason?}` |
+| `POST /gates/promote` | `reviewed → stable`，同一形状；阻断返回 409 + `detail.reasons` |
+| `POST /gates/rollback` | `stable → reviewed`，保留证据并标 `invalidatedReason: 'manual-rollback'` |
+| `POST /gates/evaluate` | 显式评估：`{subject\|runId, actor, requestId?, reason?}`，把指定运行重新落库为 `draft`；与自动落库同载荷时返回 `replayed: true`，记录是 `reviewed` / `stable` 时返回 `skipped: true` + `reason: 'record-<state>'` |
+
+`GET /history` 与 `GET /run` 的每条运行额外带 `gate: {state, rev, reasons, quarantine}`（追加字段，不改既有形状），以及 Phase 5 新增的证据字段 `runReportPath` / `coverageBasis` / `failures` / `scriptHash` / `stats`。`quarantine` 归门禁台账（curated 失败用例，连续 `quarantineGreenRuns` 次绿后自动解除），运行详情据此展示隔离清单。
+
+运行记录还带 `heal`：core 在结果行上报 `heal` / `healing` 时透传 `{applied, skipped, rejected, patches: [{path, reason}]}`，未上报则为 `null` —— 面板区分「有 heal 统计」与「无 heal 记录」，不把缺数据渲染成 0/0/0。
+
+运行质量语义：
+
+- 空壳用例（`hollowCases`，生成失败、没有可执行代码）按**失败**计：`caseResults` 中匹配该 `caseId`/标题的 `passed` 条目降级为 `failed`（附 `hollow: true`、`statusReason: 'hollow-case'`），质量 `gate='failed'`、`experimental=false`、运行状态 `failed`；门禁产出 `hollow-cases` 阻断（`reviewed` 与 `stable` 都拦）。
+- 占位步骤（`placeholderSteps` / `NEED_SNAPSHOT`）与选择器告警保持 Q3 语义：只作为 `warn` 原因展示，不单独拦截、不把运行判失败。
+
+事件：`scenario-copilot/gate.reviewed|promoted|rollback|invalidated|evaluated`。
+
+## 生成队列与 429 退避
+
+- 大纲生成（LLM）与 pipeline 共用同一个信号量：`maxConcurrentGenerations` 默认 1，多出来的任务进入 FIFO 队列，避免并发打 LLM 放大限流。
+- 状态机：`queued → running → done | retrying → queued → … | failed`。`GET /queue` 返回 `{concurrency, running[], queued[{position}], retrying[{attempt, maxAttempts, nextRetryAt, errorCode}]}`；面板轮询 `running/queued/retrying` 并显示排队位置与重试次数。
+- 事件：`scenario-copilot/generation.queued|started|retrying|failed`，`summary.queue` 只在排队/重试时有值。
+- 429 分两层：CLI provider 内部按 `MOM_LLM_RETRIES`（`llmRetries`，默认 4）重试；最终仍 429 时插件级再试 `generationRetryAttempts`（默认 2），指数退避 + 抖动，优先 `--resume` 复用 chunk cache。只有"执行尚未开始"（没有 `caseResults`/`failedTests`）的 429 会自动重试，已有执行结果的失败不会重跑。
+- 重启语义：实例重启时 `running` 收尾为 `failed`（运行已中断），`queued`/`retrying` 收尾为 `failed`（实例重启，排队任务已取消）；`prune`/`pruneOutlineJobs` 不会淘汰排队中的记录。
 
 ## 分阶段与续跑
 
@@ -113,22 +231,31 @@ CLI 的 `pipeline` 支持断点与阶段控制，插件把这些能力开放到�
 - 主动停在中间阶段的运行状态是 `paused`（不是 failed），详情里显示「停在 <阶段>」，可直接继续下一阶段
 - 续跑复用的前提是大纲、UI 契约版本与页面快照哈希都没变；任一变化会自动重新生成
 - 每次运行结束时 CLI 打印一条 `[scenario-copilot] result: {...}`，插件据此回填 `stage/paused/nextStage/resumed/failedTests/statePath/scriptPath/coveragePassed`
+- 坏脚本语法门等结构化阻断通过结果行/run report 里的 `qualityBlock`（`{ code, message, reasons }`，无阻断为 null）回填：插件把它抬成 `quality.reasons` 的 block 级原因（如 `SYNTAX_ERROR` → `syntax-error`），运行状态判 `failed` 而不是实验态
 
 ## 使用
 
 在客户端「自动化测试」面板，或由 `witops-workbench` 下发：
 
-1. 选择 Trellis 任务（支持归档任务）或需求级测试对象。
-2. 需要新大纲时点「生成大纲」，粘贴需求后生成并保存到 `outlinesDir`。
-3. 第一次填写目标页面地址；地址会写入该 subject 的 binding，下次自动带出。
-4. 选择 `outlinesDir` 中的测试大纲后下发，生成版本化 spec，例如：
+1. **回归**入口先看预检清单：已配置的大纲、已配置的 spec、Playwright 入口；全部通过后点「运行 curated 回归」（可勾选「只做预检，不执行浏览器用例」）。
+2. 需要生成新 spec 时切到 **生成（实验）**入口：选择 Trellis 任务（支持归档任务）或需求级测试对象。
+3. 需要新大纲时点「生成大纲」，粘贴需求后生成并保存到 `outlinesDir`。
+4. 第一次填写目标页面地址；地址会写入该 subject 的 binding，下次自动带出。
+5. 选择 `outlinesDir` 中的测试大纲后下发，生成版本化 spec，例如：
 
 ```text
 <witops>-<trellis>-<timestamp>-v1.spec.ts
 ```
 
-5. 需求级 subject 使用 `requirement:<requirementId>`，Trellis 任务使用 `trellis:<taskKey>`；回归任务按 subject 串行执行，单个失败不会中断后续对象。
-6. 打开运行记录查看阶段日志、生成的 spec 和最终结果；可继续下发命令或取消运行。
+6. 需求级 subject 使用 `requirement:<requirementId>`，Trellis 任务使用 `trellis:<taskKey>`；回归任务按 subject 串行执行，单个失败不会中断后续对象。
+7. 打开运行记录查看阶段日志、生成的 spec、per-case 结果和最终结论；排队中/重试中的运行会显示队列位置与重试次数，可直接取消。运行详情另有「Heal（自愈）」「Quarantine（隔离用例）」两个区块：core 上报了 heal 就显示 生效/跳过/拒绝 与 patch 路径，没有就明确写「无 heal 记录」；curated 失败用例进 quarantine 后显示隔离清单，没有就写「无隔离用例」。
+
+## 内容边界（防复发）
+
+- 插件目录内**不得**出现某个业务应用的开发态内容：真实任务号/需求号/运行号、真实账号、本地地址（如 `127.0.0.1:<port>`）、内部服务名、业务路由前缀、应用专用 spec/夹具名与业务文案/用例标题。具体禁止 token 见 `test/repo-hygiene.test.js`。
+- 应用专属内容只能走**项目级注入**：项目自己仓库里的 `outlinesDir`/`curatedSpecDir`、`curatedSeedScripts`（脚本由项目自备，插件只负责按序执行）、`fixtures.json` 与 fixture 账号。插件只提供通用机制与不含真实业务的示例（`scripts/curated-seed.mjs` 示例脚本、`test/fixtures/app-fixtures.js`）。
+- 守卫：`test/repo-hygiene.test.js` 扫描 `plugins/scenario-copilot` 禁止 token，新增/修改不得触发；禁止 token 在该测试里以片段拼接构造，避免自命中。
+- 违反时的修法不是“改名脱敏”，而是把应用专属内容迁出插件。
 
 ## 权限
 

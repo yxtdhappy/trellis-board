@@ -4,6 +4,34 @@ import path from 'node:path'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
+import {
+  buildQuality,
+  deriveRunStatus,
+  emptyCoverage,
+  groupStatus,
+  normalizeQualityBlock,
+  parseFailureReason,
+  parseSelectorWarnings,
+  reconcileHollowCaseResults,
+  resolveCoverage,
+} from './run-quality.js'
+import { validateOutlineWithEvidence } from './outline-validation.js'
+import {
+  buildCuratedCommand,
+  buildSeedScriptCommand,
+  curatedPreflight,
+  parsePlaywrightJson,
+  resolvePlaywrightBin,
+} from './curated.js'
+import { classifyGenerationError, createGenerationQueue } from './generation-queue.js'
+import { hasFixtureAuth, resolveFixtureToken } from './fixture-auth.js'
+import {
+  createGateBook,
+  gateError,
+  gateKeyOf,
+  normalizeGatePolicy,
+  readRunReport,
+} from './gate.js'
 
 const PLUGIN_ID = 'scenario-copilot'
 const PLUGIN_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
@@ -33,6 +61,40 @@ const DEFAULTS = {
   maxRuns: 20,
   maxHealingRetries: 1,
   outlineTimeoutMs: 5 * 60_000,
+  genChunkCases: 2,
+  // curated 回归直接执行既有 spec（不生成 spec）。
+  // 大纲与 spec 清单必须显式配置：每个项目的 curated 资产不同，插件不内置任何清单。
+  curatedOutlines: [],
+  curatedSpecs: [],
+  curatedSpecDir: '',
+  curatedSeedScripts: [],
+  playwrightBin: '',
+  // 生成队列：并发与插件级 429 重试（CLI provider 内部另有 MOM_LLM_RETRIES）。
+  maxConcurrentGenerations: 1,
+  generationRetryAttempts: 2,
+  generationRetryBaseMs: 5000,
+  llmRetries: 4,
+  // 生成 env 的 canonical 开关：空 = 显式关闭（MOM_CANONICAL_HELPERS=none，不启用任何 pack），
+  // 非空时透传为 MOM_CANONICAL_PACK（如 sample-app），由用户显式 opt-in。
+  canonicalPack: '',
+  // 数据隔离：项目自己声明的 fixtures.json（readOnly 共享 seed + 可变行）。
+  // 插件只透传路径与开关，注册表的解析、播种、清理全部由 core 负责。
+  fixturesPath: '',
+  fixturesBaseUrl: '',
+  // fixture 专用账号：与 UI 登录账号分开，避免共享 token 被 UI 登录踢掉。
+  // 默认空 = 未配置即无默认账号；密码只走 ctx.secrets（SECRET_FIELDS），代码里不写默认值。
+  fixturesUsername: '',
+  fixturesPassword: '',
+  fixturesOrgId: '',
+  allowFixtureScripts: false,
+  // 质量门禁策略：draft → reviewed → stable 的判定门槛。
+  // stable 由 curated N/N + 生成覆盖率（executed 口径）共同支撑，两者都可配。
+  gateGeneratedRatio: 0.7,
+  gateGeneratedDelta: 0.3,
+  curatedGateMinCases: 10,
+  gateEvidenceTtlHours: 72,
+  gateRequireSeedHash: true,
+  quarantineGreenRuns: 2,
 }
 
 const ASSETS = new Map([
@@ -41,6 +103,9 @@ const ASSETS = new Map([
   ['/core/state.js', ['core/state.js', 'text/javascript; charset=utf-8']],
   ['/views/tasks.js', ['views/tasks.js', 'text/javascript; charset=utf-8']],
   ['/views/runs.js', ['views/runs.js', 'text/javascript; charset=utf-8']],
+  ['/views/quality.js', ['views/quality.js', 'text/javascript; charset=utf-8']],
+  ['/views/gate.js', ['views/gate.js', 'text/javascript; charset=utf-8']],
+  ['/views/curated.js', ['views/curated.js', 'text/javascript; charset=utf-8']],
   ['/dialogs/outline.js', ['dialogs/outline.js', 'text/javascript; charset=utf-8']],
   ['/dialogs/settings.js', ['dialogs/settings.js', 'text/javascript; charset=utf-8']],
   ['/app.css', ['app.css', 'text/css; charset=utf-8']],
@@ -59,11 +124,78 @@ function normalizeConfig(raw = {}) {
     outlineTimeoutMs: Number.isFinite(Number(raw.outlineTimeoutMs))
       ? Math.max(30_000, Math.min(15 * 60_000, Number(raw.outlineTimeoutMs)))
       : DEFAULTS.outlineTimeoutMs,
+    genChunkCases:
+      Number.isFinite(Number(raw.genChunkCases)) && Number(raw.genChunkCases) > 0
+        ? Math.max(1, Math.min(4, Math.round(Number(raw.genChunkCases))))
+        : DEFAULTS.genChunkCases,
+    canonicalPack: text(raw.canonicalPack),
+    fixturesPath: text(raw.fixturesPath),
+    fixturesBaseUrl: text(raw.fixturesBaseUrl),
+    // 空字符串是合法输入（= 不配置 fixture 账号）；未提供该字段时落回默认空串。
+    fixturesUsername:
+      'fixturesUsername' in raw ? text(raw.fixturesUsername) : DEFAULTS.fixturesUsername,
+    fixturesOrgId: text(raw.fixturesOrgId),
+    allowFixtureScripts: raw.allowFixtureScripts === true,
+    curatedOutlines: parseList(raw.curatedOutlines),
+    curatedSpecs: parseList(raw.curatedSpecs),
+    curatedSpecDir: text(raw.curatedSpecDir),
+    curatedSeedScripts: parseList(raw.curatedSeedScripts),
+    playwrightBin: text(raw.playwrightBin),
+    maxConcurrentGenerations:
+      Number.isFinite(Number(raw.maxConcurrentGenerations)) && Number(raw.maxConcurrentGenerations) > 0
+        ? Math.max(1, Math.min(4, Math.round(Number(raw.maxConcurrentGenerations))))
+        : DEFAULTS.maxConcurrentGenerations,
+    generationRetryAttempts:
+      Number.isFinite(Number(raw.generationRetryAttempts)) && Number(raw.generationRetryAttempts) >= 0
+        ? Math.max(0, Math.min(5, Math.round(Number(raw.generationRetryAttempts))))
+        : DEFAULTS.generationRetryAttempts,
+    generationRetryBaseMs:
+      Number.isFinite(Number(raw.generationRetryBaseMs)) && Number(raw.generationRetryBaseMs) > 0
+        ? Math.max(1000, Math.min(60_000, Math.round(Number(raw.generationRetryBaseMs))))
+        : DEFAULTS.generationRetryBaseMs,
+    llmRetries:
+      Number.isFinite(Number(raw.llmRetries)) && Number(raw.llmRetries) >= 0
+        ? Math.max(0, Math.min(10, Math.round(Number(raw.llmRetries))))
+        : DEFAULTS.llmRetries,
+    ...gateConfigFields(raw),
+  }
+}
+
+/**
+ * 门禁策略字段：归一化只做一次（gate.js 的 normalizeGatePolicy），避免两处 clamp 漂移。
+ */
+function gateConfigFields(raw = {}) {
+  const policy = normalizeGatePolicy({
+    generatedRatio: raw.gateGeneratedRatio,
+    generatedDelta: raw.gateGeneratedDelta,
+    curatedGateMinCases: raw.curatedGateMinCases,
+    evidenceTtlHours: raw.gateEvidenceTtlHours,
+    requireSeedHash: raw.gateRequireSeedHash,
+    quarantineGreenRuns: raw.quarantineGreenRuns,
+  })
+  return {
+    gateGeneratedRatio: policy.generatedRatio,
+    gateGeneratedDelta: policy.generatedDelta,
+    curatedGateMinCases: policy.curatedGateMinCases,
+    gateEvidenceTtlHours: policy.evidenceTtlHours,
+    gateRequireSeedHash: policy.requireSeedHash,
+    quarantineGreenRuns: policy.quarantineGreenRuns,
   }
 }
 
 function text(value, fallback = '') {
   return typeof value === 'string' ? value.trim() : fallback
+}
+
+/**
+ * 生成 env 的 canonical 开关：空 pack 显式钉到 core（同时关掉 helper 替换），
+ * 防止宿主继承的 `MOM_CANONICAL_PACK=sample-app` 悄悄带进示例应用文案改写。
+ * 非空 pack 显式启用（HELPERS=canonical 覆盖继承的 none），不静默回退。
+ */
+export function canonicalEnv(canonicalPack = '') {
+  const pack = text(canonicalPack)
+  if (!pack) return { MOM_CANONICAL_HELPERS: 'none', MOM_CANONICAL_PACK: 'core' }
+  return { MOM_CANONICAL_PACK: pack, MOM_CANONICAL_HELPERS: 'canonical' }
 }
 
 function parseList(value) {
@@ -212,6 +344,7 @@ function summaryOf(run) {
     groupId: run.groupId || '',
     regressionName: run.regressionName || '',
     status: run.status,
+    kind: run.kind === 'curated' ? 'curated' : 'generated',
     subject: run.subject,
     subjectKey: run.subjectKey || '',
     requirementId: run.requirementId || '',
@@ -223,14 +356,37 @@ function summaryOf(run) {
     stateKey: run.stateKey,
     stage: run.stage,
     paused: Boolean(run.paused),
-    coveragePassed: run.coveragePassed !== false,
+    // 旧字段保留兼容；未知覆盖率不再默认成 true（没有结果行时不显示"覆盖率通过"）。
+    coveragePassed: run.coveragePassed === true,
+    coverage: run.coverage || null,
+    quality: run.quality || null,
+    // 结构化质量阻断（如坏脚本语法门）：无阻断时为 null，不是空对象。
+    qualityBlock: run.qualityBlock || null,
+    // heal 统计只在结果行上报时才有值；为 null 表示“本次没有 heal 记录”，不是 0/0/0。
+    heal: run.heal || null,
+    queue: run.queue || null,
+    specEnvWarning: run.specEnvWarning || '',
     placeholderSteps: run.placeholderSteps || 0,
     assertionCount: run.assertionCount || 0,
     hollowCases: run.hollowCases || [],
     nextStage: run.nextStage || '',
     resumed: Boolean(run.resumed),
     failedTests: run.failedTests || [],
-    caseResults: run.caseResults || [],
+    // 旧记录 / 结果行里的空壳用例同样不能显示成 passed。
+    caseResults: reconcileHollowCaseResults(run.caseResults, run.hollowCases),
+    // 大纲一致性校验结果（P8）：warnings 是字符串列表，issues 带 code/severity/line。
+    outlineWarnings: run.outlineWarnings || [],
+    outlineIssues: run.outlineIssues || [],
+    // curated 的 Playwright stats（expected/unexpected/skipped/flaky）是 curated N/N 门禁的原始输入。
+    stats: run.stats || null,
+    fixtures: run.fixtures || null,
+    // Phase 5 证据字段：结果行/run report 里已有，但旧实现丢掉了。
+    runReportPath: run.runReportPath || '',
+    coverageBasis: run.coverageBasis || '',
+    failures: run.failures || [],
+    scriptHash: run.scriptHash || '',
+    // 运行时的门禁结论（draft/reviewed/stable + 本次原因），由 finish() 回填。
+    gate: run.gate || null,
     statePath: run.statePath || '',
     targetUrl: run.targetUrl,
     noRun: run.noRun,
@@ -261,8 +417,8 @@ export async function startScenario(ctx) {
     const storedSettings = await ctx.store.get('settings').catch(() => null)
     let settings = settingsFromRecord(storedSettings)
     let settingsUpdatedAt = text(storedSettings?.updatedAt)
-    const secretNames = ['llmApiKey', 'password']
-    const secretValues = { llmApiKey: '', password: '' }
+    const secretNames = ['llmApiKey', 'password', 'fixturesToken', 'fixturesPassword']
+    const secretValues = { llmApiKey: '', password: '', fixturesToken: '', fixturesPassword: '' }
     for (const name of secretNames) {
       try {
         const value = await ctx.secrets.get(`${PLUGIN_ID}/${name}`)
@@ -328,6 +484,49 @@ export async function startScenario(ctx) {
     const groups = new Map()
     const children = new Map()
     const maxRuns = config.maxRuns
+    // outline 生成与 pipeline 运行共用同一个信号量：同时只允许 maxConcurrentGenerations
+    // 个任务调用 LLM / 启动浏览器，其余 FIFO 排队。
+    const generationQueue = createGenerationQueue({
+      concurrency: config.maxConcurrentGenerations,
+      attempts: config.generationRetryAttempts,
+      baseMs: config.generationRetryBaseMs,
+      onEvent: handleQueueEvent,
+    })
+
+    // 旧版本只持久化了 coveragePassed/placeholderSteps 等零散字段：升级后补一次派生，
+    // 让历史运行也按新语义（实验态 / 质量门槛）展示，而不是继续显示“成功”。
+    // 没有 statePath 说明当时没解析到结果行，旧记录的 coveragePassed 只是默认 true，不能当真。
+    function hydrateStoredRun(item) {
+      if (item.quality) return item
+      const kind = item.kind === 'curated' ? 'curated' : 'generated'
+      const coverage = resolveCoverage({
+        statePath: item.statePath,
+        allowRoots: [workspaceDir(), outputRoot()],
+      })
+      const effectiveCoverage =
+        coverage.available || !item.statePath || typeof item.coveragePassed !== 'boolean'
+          ? coverage
+          : { ...emptyCoverage(), available: true, passed: item.coveragePassed, source: 'result' }
+      const quality = buildQuality({
+        kind,
+        coverage: effectiveCoverage,
+        placeholderSteps: item.placeholderSteps,
+        assertionCount: item.assertionCount,
+        hollowCases: item.hollowCases,
+        failedTests: item.failedTests,
+        caseResults: item.caseResults,
+        paused: item.paused,
+        qualityBlock: item.qualityBlock,
+      })
+      const status = deriveRunStatus({
+        kind,
+        exitCode: item.exitCode,
+        paused: item.paused,
+        cancelled: item.status === 'cancelled',
+        quality,
+      })
+      return { ...item, kind, coverage: effectiveCoverage, quality, status }
+    }
 
     const storedRuns = await ctx.store.get('runs').catch(() => null)
     if (Array.isArray(storedRuns)) {
@@ -335,16 +534,27 @@ export async function startScenario(ctx) {
         if (!item?.id) continue
         // 进程重启后内存里的运行已经不存在，持久化的 running 状态要收尾成中断，
         // 否则面板会一直显示"运行中"，也无法重跑。
+        // 队列任务不会跨实例恢复：queued/retrying 收尾为失败，让用户重新发起。
         const interrupted = item.status === 'running'
+        const abandoned = item.status === 'queued' || item.status === 'retrying'
         runs.set(item.id, {
-          ...item,
-          logs: '',
+          ...hydrateStoredRun({ ...item, logs: '' }),
           ...(interrupted
             ? {
                 status: 'failed',
                 paused: false,
                 nextStage: '',
                 error: '实例重启，运行已中断（可重新生成或重新发起）',
+                finishedAt: item.finishedAt || new Date().toISOString(),
+              }
+            : {}),
+          ...(abandoned
+            ? {
+                status: 'failed',
+                paused: false,
+                nextStage: '',
+                queue: null,
+                error: '实例重启，排队任务已取消',
                 finishedAt: item.finishedAt || new Date().toISOString(),
               }
             : {}),
@@ -358,10 +568,242 @@ export async function startScenario(ctx) {
       }
     }
 
+    // ── curated 证据快照 ────────────────────────────────────────────────────
+    // `runs` 历史按 `maxRuns` 裁剪（内存 Map 与 plugin_state 都会淘汰旧记录），但 curated
+    // 证据是插件级门禁台账的输入：curated 运行被裁掉后，review / promote 仍要能复用
+    // curatedRunId 与 curatedSpecs。快照只留门禁要用的稳定标量（不含 logs/stdout/input），
+    // 形状与运行记录一致，`evidenceFromRun` 对内存 run 与快照走同一条解析路径。
+    const CURATED_EVIDENCE_KEY = 'curatedEvidence'
+    const CURATED_EVIDENCE_VERSION = 1
+    let curatedEvidence = null
+
+    function curatedEvidenceSnapshot(run) {
+      const copyList = (value) =>
+        (Array.isArray(value) ? value : []).map((item) => ({ ...item }))
+      return {
+        version: CURATED_EVIDENCE_VERSION,
+        savedAt: new Date().toISOString(),
+        run: {
+          id: text(run.id),
+          kind: 'curated',
+          status: text(run.status),
+          subject: run.subject && typeof run.subject === 'object' ? { ...run.subject } : null,
+          subjectKey: text(run.subjectKey),
+          taskTitle: text(run.taskTitle),
+          outline: text(run.outline),
+          testVersion: text(run.testVersion),
+          startedAt: text(run.startedAt),
+          finishedAt: text(run.finishedAt),
+          scriptPath: text(run.scriptPath),
+          runReportPath: text(run.runReportPath),
+          scriptHash: text(run.scriptHash),
+          coverageBasis: text(run.coverageBasis),
+          failures: copyList(run.failures),
+          fixtures: run.fixtures && typeof run.fixtures === 'object' ? { ...run.fixtures } : null,
+          stats: run.stats && typeof run.stats === 'object' ? { ...run.stats } : null,
+          caseResults: copyList(run.caseResults),
+          quality: run.quality ? JSON.parse(JSON.stringify(run.quality)) : null,
+        },
+      }
+    }
+
+    /** 只认当前版本的快照；形状不对就当没有（宁缺证据，不猜）。 */
+    function readCuratedEvidence(value) {
+      if (!value || typeof value !== 'object') return null
+      if (value.version !== CURATED_EVIDENCE_VERSION) return null
+      const run = value.run
+      if (!run || typeof run !== 'object' || !text(run.id)) return null
+      return { ...value, run: { ...run, kind: 'curated' } }
+    }
+
+    /** curated 运行收尾即落快照：这是裁剪后唯一还能证明 curated N/N 的证据。 */
+    function rememberCuratedEvidence(run) {
+      if (run?.kind !== 'curated') return
+      curatedEvidence = curatedEvidenceSnapshot(run)
+      ctx.store.set(CURATED_EVIDENCE_KEY, curatedEvidence).catch(() => {})
+    }
+
+    curatedEvidence = readCuratedEvidence(
+      await ctx.store.get(CURATED_EVIDENCE_KEY).catch(() => null),
+    )
+    if (!curatedEvidence) {
+      // 升级路径：旧数据没有独立快照，store 里的 runs 可能还留着 curated 运行。
+      const legacy = finishedRuns().find((run) => run.kind === 'curated')
+      if (legacy) curatedEvidence = curatedEvidenceSnapshot(legacy)
+    }
+
+    // ── 质量门禁台账 ────────────────────────────────────────────────────────
+    // 插件持有生命周期与策略（core 只给证据）。store 没有 CAS，所有写走同一条 promise 链。
+    const gateBook = createGateBook({
+      load: () => ctx.store.get('promotions').catch(() => null),
+      save: (records) => ctx.store.set('promotions', records),
+      locate: locateGateSubject,
+      policy: () => normalizeGatePolicy(config),
+      publish: (event, payload) =>
+        ctx.events.publish(`scenario-copilot/gate.${event}`, payload).catch(() => {}),
+    })
+    await gateBook.ready()
+
+    /** 门禁证据里 `scriptHash` / `coverage.basis` / `failures` 只有 run report 全：能读就叠上去。 */
+    function withRunReport(run) {
+      if (!run) return null
+      const report = readRunReport(run.runReportPath, {
+        allowRoots: [workspaceDir(), outputRoot()],
+      })
+      return report ? { ...run, report } : run
+    }
+
+    /** curated spec 内容指纹：spec 一改，stable 就跟当前被测对象对不上了。 */
+    function curatedSpecHashes() {
+      const settings = curatedSettings()
+      return settings.specs.map((name) => {
+        try {
+          const hash = createHash('sha256')
+            .update(fs.readFileSync(path.join(settings.specDir, name)))
+            .digest('hex')
+            .slice(0, 16)
+          return { name, hash }
+        } catch {
+          return { name, hash: '' }
+        }
+      })
+    }
+
+    /** 已收尾的运行，按开始时间倒序（门禁只看终态运行）。 */
+    function finishedRuns() {
+      return [...runs.values()]
+        .filter((run) => !['queued', 'running', 'retrying'].includes(run.status))
+        .sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)))
+    }
+
+    /**
+     * subject → 门禁对象。subject 可以是运行 id、stateKey 或 subjectKey；
+     * `curated:<project>` 是插件级 curated 记录。
+     */
+    function locateGateSubject(subject) {
+      const key = text(subject)
+      if (!key) return null
+      const all = finishedRuns()
+      // 内存 run 被 maxRuns 裁掉后回落到持久快照：curatedRunId 与 curatedSpecs 都还在。
+      const curatedRun = withRunReport(
+        all.find((run) => run.kind === 'curated') || curatedEvidence?.run || null,
+      )
+      const curatedSpecs = curatedSpecHashes()
+      if (key.startsWith('curated:')) {
+        return {
+          gateKey: key,
+          subjectKey: key,
+          kind: 'curated',
+          title: 'Curated 回归',
+          generated: null,
+          curated: curatedRun,
+          curatedSpecs,
+        }
+      }
+      const target =
+        all.find((run) => run.id === key) ||
+        all.find((run) => run.kind !== 'curated' && text(run.stateKey) === key) ||
+        all.find((run) => run.kind !== 'curated' && text(run.subjectKey) === key) ||
+        null
+      if (!target) {
+        return {
+          gateKey: key,
+          subjectKey: key,
+          kind: 'generated',
+          title: '',
+          generated: null,
+          curated: curatedRun,
+          curatedSpecs,
+        }
+      }
+      const gateKey = gateKeyOf(target) || key
+      const latest =
+        all.find((run) => run.kind !== 'curated' && text(run.stateKey) === gateKey) || target
+      return {
+        gateKey,
+        subjectKey: text(target.subjectKey),
+        kind: 'generated',
+        title: text(target.taskTitle),
+        generated: withRunReport(latest),
+        curated: curatedRun,
+        curatedSpecs,
+      }
+    }
+
+    /** 运行上带的门禁快照：没有记录就是 draft（缺晋升记录不阻断，也不写盘）。 */
+    function gateSnapshotFor(run) {
+      const record = gateBook.peek(gateKeyOf(run))
+      if (!record) return { state: 'draft', rev: 0, reasons: [], quarantine: [] }
+      return {
+        state: record.state,
+        rev: record.rev,
+        reasons: record.reasons,
+        // quarantine 归门禁台账（curated 失败用例）：运行详情据此展示隔离清单。
+        quarantine: record.quarantine,
+      }
+    }
+
+    /** 生效中的门禁策略（归一化后），面板与 `GET /gates` 都读同一个值。 */
+    function gatePolicyView() {
+      const value = normalizeGatePolicy(config)
+      return {
+        generatedRatio: value.generatedRatio,
+        generatedDelta: value.generatedDelta,
+        curatedGateMinCases: value.curatedGateMinCases,
+        evidenceTtlHours: value.evidenceTtlHours,
+        requireSeedHash: value.requireSeedHash,
+        quarantineGreenRuns: value.quarantineGreenRuns,
+      }
+    }
+
+    /**
+     * 运行收尾后的门禁记账（自动，actor=`system`）：
+     * 1) `observeRun`：产物变了让 stable 失效、把 curated 失败用例记入 quarantine；
+     * 2) `evaluateRun`：把这次运行的 quality / run report 落库为 draft 记录。
+     * 两步都只追加证据，不自行转场到 reviewed / stable。
+     */
+    function observeGate(run) {
+      const snapshot = withRunReport(run)
+      return gateBook
+        .observeRun(snapshot)
+        .then(() => gateBook.evaluateRun(snapshot, { actor: 'system', reason: 'run-finished' }))
+        .then((result) => {
+          run.gate = gateSnapshotFor(run)
+          persist()
+          return result
+        })
+        .catch(() => null)
+    }
+
+    // HTTP / 能力共用的门禁入口：策略与持久化都在 gateBook，这里只是参数搬运。
+    const gateApi = {
+      list: async () => ({ ...(await gateBook.list()), policy: gatePolicyView() }),
+      get: async (subject) => gateBook.get(subject),
+      review: async (input = {}) => gateBook.review(input),
+      promote: async (input = {}) => gateBook.promote(input),
+      rollback: async (input = {}) => gateBook.rollback(input),
+      // 显式评估（pilot/CI）：把指定运行重新落库为 draft；stable 记录只回读不覆盖。
+      evaluate: async (input = {}) => {
+        const subject = text(input.subject) || text(input.runId)
+        if (!subject) {
+          throw gateError('gate-subject-required', '缺少门禁对象（stateKey / subjectKey / runId）', 400)
+        }
+        const located = locateGateSubject(subject)
+        const run = located?.kind === 'curated' ? located.curated : located?.generated
+        if (!run) {
+          throw gateError('gate-run-missing', `找不到可评估的运行: ${subject}`, 404, { subject })
+        }
+        return gateBook.evaluateRun(withRunReport(run), {
+          actor: text(input.actor),
+          requestId: text(input.requestId),
+          reason: text(input.reason),
+        })
+      },
+    }
+
     function workspaceDir() {
       return config.workspaceDir || path.join(PLUGIN_DIR, 'workspace')
     }
-
     // Generated specs and run state are machine-local: they must not be written into
     // the analysed repository, which belongs to somebody else.
     function outputRoot() {
@@ -372,10 +814,28 @@ export async function startScenario(ctx) {
       return path.resolve(raw)
     }
 
+    function outlineValidationFor({ content = '', route = '', stateKey = '' } = {}) {
+      return validateOutlineWithEvidence({
+        content,
+        route,
+        stateKey,
+        workspaceDir: workspaceDir(),
+        outputRoot: outputRoot(),
+        knowledgePath: text(config.knowledgePath),
+      })
+    }
+
     function persist() {
-      const latest = [...runs.values()]
+      // 排队/运行中的记录不能被 maxRuns 截掉，否则重启后看不到，也无法收尾。
+      const sorted = [...runs.values()].sort((a, b) =>
+        String(b.startedAt).localeCompare(String(a.startedAt)),
+      )
+      const active = sorted.filter((run) => ['queued', 'running', 'retrying'].includes(run.status))
+      const finished = sorted
+        .filter((run) => !['queued', 'running', 'retrying'].includes(run.status))
+        .slice(0, Math.max(0, maxRuns - active.length))
+      const latest = [...active, ...finished]
         .sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)))
-        .slice(0, maxRuns)
         .map(summaryOf)
       ctx.store.set('runs', latest).catch(() => {})
       const latestGroups = [...groups.values()]
@@ -390,7 +850,7 @@ export async function startScenario(ctx) {
 
     function prune() {
       const finished = [...runs.values()]
-        .filter((run) => !['queued', 'running'].includes(run.status))
+        .filter((run) => !['queued', 'running', 'retrying'].includes(run.status))
         .sort((a, b) => String(a.startedAt).localeCompare(String(b.startedAt)))
       while (runs.size > maxRuns && finished.length) {
         const oldest = finished.shift()
@@ -435,41 +895,240 @@ export async function startScenario(ctx) {
       }
     }
 
+    // 播种元数据只在结果行里读，插件不读 fixtures.json、也不自己播种。
+    function readFixtureResult(value) {
+      if (!value || typeof value !== 'object') return null
+      const prefix = text(value.prefix)
+      if (!prefix && !text(value.runId) && !text(value.seedHash) && !text(value.registryHash)) return null
+      return {
+        prefix,
+        runId: text(value.runId),
+        seedHash: text(value.seedHash),
+        registryHash: text(value.registryHash),
+        entityCount: Number(value.entityCount) || 0,
+        cleanup: text(value.cleanup) || 'always',
+        mutatedReadOnly: Array.isArray(value.mutatedReadOnly) ? value.mutatedReadOnly.map(String) : [],
+      }
+    }
+
+    /**
+     * heal（自愈）统计：core 目前不把自愈结果写进状态文件/run report，这里只在结果行
+     * 带 `heal` / `healing` 时透传；结构不认识就当没有（面板显示「无 heal 记录」，不猜）。
+     */
+    function readHealResult(value) {
+      if (!value || typeof value !== 'object') return null
+      const countOf = (raw) => {
+        const parsed = Number(raw)
+        return Number.isFinite(parsed) && parsed >= 0 ? Math.round(parsed) : null
+      }
+      const applied = countOf(value.applied)
+      const skipped = countOf(value.skipped)
+      const rejected = countOf(value.rejected)
+      const patches = (Array.isArray(value.patches) ? value.patches : [])
+        .map((item) => ({ path: text(item?.path), reason: text(item?.reason) }))
+        .filter((item) => item.path || item.reason)
+      if (applied === null && skipped === null && rejected === null && !patches.length) return null
+      return { applied: applied ?? 0, skipped: skipped ?? 0, rejected: rejected ?? 0, patches }
+    }
+
     // CLI 在每个运行的末尾打印一条结果行，插件据此知道停在了哪个阶段、失败用例和状态文件。
+    // 覆盖率与选择器告警没有完整进结果行：状态文件 > 日志 > 结果行布尔，逐级回退。
     function applyResult(run) {
       const result = parseResultLine(run.logs)
-      if (!result) return
-      const stoppedAfter = text(result.stoppedAfter) || 'execute'
-      run.resumed = Boolean(result.resumed)
-      run.failedTests = Array.isArray(result.failedTests) ? result.failedTests : []
-      run.caseResults = Array.isArray(result.caseResults) ? result.caseResults : []
-      run.statePath = text(result.statePath)
-      if (text(result.scriptPath)) run.scriptPath = text(result.scriptPath)
-      run.coveragePassed = result.coveragePassed === true
-      run.placeholderSteps = Number(result.placeholderSteps) || 0
-      run.assertionCount = Number(result.assertionCount) || 0
-      run.hollowCases = Array.isArray(result.hollowCases) ? result.hollowCases : []
-      run.paused = Boolean(stoppedAfter) && stoppedAfter !== 'execute'
-      run.nextStage = run.paused ? NEXT_STAGE[stoppedAfter] || '' : ''
+      if (result) {
+        const stoppedAfter = text(result.stoppedAfter) || 'execute'
+        run.resumed = Boolean(result.resumed)
+        run.failedTests = Array.isArray(result.failedTests) ? result.failedTests : []
+        run.caseResults = Array.isArray(result.caseResults) ? result.caseResults : []
+        run.statePath = text(result.statePath)
+        if (text(result.scriptPath)) run.scriptPath = text(result.scriptPath)
+        run.coveragePassed = result.coveragePassed === true
+        run.placeholderSteps = Number(result.placeholderSteps) || 0
+        run.assertionCount = Number(result.assertionCount) || 0
+        run.hollowCases = Array.isArray(result.hollowCases) ? result.hollowCases : []
+        run.fixtures = readFixtureResult(result.fixtures)
+        run.heal = readHealResult(result.heal ?? result.healing)
+        // Phase 5：run report 路径与失败分类只在结果行里给一次，丢掉了就无法做门禁判定。
+        run.runReportPath = text(result.runReportPath)
+        run.failures = Array.isArray(result.failures)
+          ? result.failures.map((item) => ({
+              testTitle: text(item?.testTitle),
+              category: text(item?.category).toUpperCase(),
+              owner: text(item?.owner),
+              reason: text(item?.reason),
+              stepId: text(item?.stepId),
+              errorMessage: text(item?.errorMessage),
+              tracePath: text(item?.tracePath),
+              errorContextPath: text(item?.errorContextPath),
+              hasTrace: Boolean(text(item?.tracePath)),
+              hasErrorContext: Boolean(text(item?.errorContextPath)),
+              lastPass: text(item?.lastPass),
+            }))
+          : []
+        // `coverageBasis` 缺失时按静态口径处理：静态覆盖率不能作为门禁证据。
+        run.coverageBasis = text(result.coverageBasis) || 'static'
+        run.paused = Boolean(stoppedAfter) && stoppedAfter !== 'execute'
+        run.nextStage = run.paused ? NEXT_STAGE[stoppedAfter] || '' : ''
+      }
+      run.coverage = resolveCoverage({
+        statePath: run.statePath,
+        logs: run.logs,
+        result,
+        allowRoots: [workspaceDir(), outputRoot()],
+      })
+      run.selectorWarnings = Array.isArray(result?.selectorWarnings)
+        ? result.selectorWarnings
+        : parseSelectorWarnings(run.logs)
+      // 坏脚本语法门：core 把结构化 `qualityBlock` 同时写进结果行与 run report，
+      // report 是机器可读来源，缺失时回落到结果行；无阻断时两边都是 null。
+      const report = readRunReport(run.runReportPath, {
+        allowRoots: [workspaceDir(), outputRoot()],
+      })
+      run.qualityBlock = normalizeQualityBlock(report?.qualityBlock ?? result?.qualityBlock)
     }
 
     function finish(run, status, exitCode, error) {
-      if (run.status !== 'running') return
+      // queued / retrying 也要能收尾：重试耗尽或排队中被取消时不再重新启动进程。
+      if (!['running', 'queued', 'retrying'].includes(run.status)) return
       applyResult(run)
-      // 主动停在中间阶段不是失败：覆盖率/生成问题会随 paused 状态一起展示，便于继续下一阶段
-      if (run.paused && status === 'failed') {
-        status = 'paused'
-        error = null
-      }
-      run.status = status
+      run.kind = run.kind === 'curated' ? 'curated' : 'generated'
+      // 空壳用例不得计入 passed：先把对应 caseResults 降级为 failed，再交给质量判定。
+      run.caseResults = reconcileHollowCaseResults(run.caseResults, run.hollowCases)
+      run.quality = buildQuality({
+        kind: run.kind,
+        coverage: run.coverage,
+        placeholderSteps: run.placeholderSteps,
+        assertionCount: run.assertionCount,
+        hollowCases: run.hollowCases,
+        selectorWarnings: run.selectorWarnings,
+        failedTests: run.failedTests,
+        caseResults: run.caseResults,
+        paused: run.paused,
+        qualityBlock: run.qualityBlock,
+      })
+      // 质量不达标 / Generate 运行一律实验态；paused 保留状态但带实验徽标；
+      // 质量失败不再被折叠成"成功"，也不再清空 error。
+      run.status = deriveRunStatus({
+        kind: run.kind,
+        exitCode,
+        paused: run.paused,
+        cancelled: run.cancelRequested === true || status === 'cancelled',
+        quality: run.quality,
+      })
       run.exitCode = exitCode
+      run.queue = null
       run.finishedAt = new Date().toISOString()
-      run.durationMs = Date.now() - new Date(run.startedAt).getTime()
+      // 排队等待时间不能算进运行耗时。
+      run.durationMs = Date.now() - new Date(run.launchedAt || run.startedAt).getTime()
       run.error = error || run.error || null
+      // 门禁状态由台账决定；本次运行是否让 stable 失效由 observeGate 回填。
+      run.gate = gateSnapshotFor(run)
       children.delete(run.id)
       persist()
+      rememberCuratedEvidence(run)
       ctx.events.publish('scenario-copilot/run.finished', summaryOf(run)).catch(() => {})
+      void observeGate(run)
       if (run.groupId) void advanceGroup(run.groupId).catch(() => {})
+    }
+
+    // 队列可见性：summary.queue 只在 queued/retrying 时有值，终态清空。
+    function trackQueuePosition(target, event, entry) {
+      if (event === 'queued') {
+        target.queue = {
+          state: 'queued',
+          position: entry.position || 0,
+          attempt: entry.attempt,
+          maxAttempts: entry.maxAttempts,
+          nextRetryAt: '',
+          errorCode: '',
+        }
+      } else if (event === 'started') {
+        target.queue = {
+          state: 'running',
+          position: 0,
+          attempt: entry.attempt,
+          maxAttempts: entry.maxAttempts,
+          nextRetryAt: '',
+          errorCode: '',
+        }
+      } else if (event === 'retrying') {
+        target.queue = {
+          state: 'retrying',
+          position: 0,
+          attempt: entry.attempt,
+          maxAttempts: entry.maxAttempts,
+          nextRetryAt: entry.nextRetryAt,
+          errorCode: entry.errorCode,
+        }
+      } else {
+        target.queue = null
+      }
+    }
+
+    function publishGenerationEvent(event, entry, extra = {}) {
+      ctx.events
+        .publish(`scenario-copilot/generation.${event}`, {
+          id: entry.id,
+          kind: entry.kind,
+          label: entry.label,
+          state: entry.state,
+          attempt: entry.attempt,
+          maxAttempts: entry.maxAttempts,
+          nextRetryAt: entry.nextRetryAt,
+          errorCode: entry.errorCode,
+          ...extra,
+        })
+        .catch(() => {})
+    }
+
+    // 队列事件 → 运行/大纲任务状态。outline 任务与 pipeline 运行共用队列实例。
+    function handleQueueEvent(event, entry) {
+      if (entry.kind === 'outline') {
+        const job = outlineJobs.get(entry.id)
+        if (!job) return
+        job.attempt = entry.attempt
+        job.maxAttempts = entry.maxAttempts
+        job.nextRetryAt = entry.nextRetryAt || ''
+        job.errorCode = entry.errorCode || ''
+        job.queuePosition = entry.position || 0
+        if (event === 'queued') job.state = 'queued'
+        else if (event === 'started') {
+          job.state = 'running'
+          job.startedAt = job.startedAt || entry.startedAt
+        } else if (event === 'retrying') job.state = 'retrying'
+        else if (event === 'done') {
+          job.state = 'done'
+          job.finishedAt = entry.finishedAt
+        } else if (event === 'failed') {
+          job.state = 'failed'
+          job.error = job.error || entry.error
+          job.finishedAt = entry.finishedAt
+        } else if (event === 'cancelled') {
+          job.state = 'cancelled'
+          job.finishedAt = entry.finishedAt
+        }
+        return
+      }
+
+      const run = runs.get(entry.id)
+      if (!run) return
+      trackQueuePosition(run, event, entry)
+      run.attempt = entry.attempt
+      if (event === 'queued') {
+        run.status = 'queued'
+        publishGenerationEvent('queued', entry)
+      } else if (event === 'started') {
+        run.status = 'running'
+        publishGenerationEvent('started', entry)
+        ctx.events.publish('scenario-copilot/run.started', summaryOf(run)).catch(() => {})
+      } else if (event === 'retrying') {
+        run.status = 'retrying'
+        publishGenerationEvent('retrying', entry)
+      } else if (event === 'failed') {
+        publishGenerationEvent('failed', entry)
+        // 重试已耗尽（或不可重试）：队列不会再启动进程，这里落终态。
+        finish(run, 'failed', run.exitCode, run.error || entry.error)
+      }
     }
 
     function resolveRoot() {
@@ -696,6 +1355,8 @@ export async function startScenario(ctx) {
     }
 
     async function regressionPreflight(input = {}) {
+      // curated 入口复用同一个预检能力，但检查的是既有 spec 资产而不是 subject 大纲。
+      if (text(input.mode) === 'curated') return curatedPreflightResult()
       const subjects = Array.isArray(input.subjects) ? input.subjects : []
       const manifest = readManifest(config)
       const outlines = listOutlines(config, manifest)
@@ -819,6 +1480,20 @@ export async function startScenario(ctx) {
           targetUrlSource: resolution.targetUrlSource,
         })
       }
+      // 大纲 ↔ 页面快照/知识库/组件库契约一致性门禁：硬矛盾直接阻断下发，避免白跑一整轮。
+      const outlineStateKey = `${subject.key}::${outlineName}`
+      const outlineValidation = outlineValidationFor({
+        content: fs.readFileSync(outlinePath, 'utf8'),
+        route: outlineMetaOf(manifest, outlineName).route,
+        stateKey: outlineStateKey,
+      })
+      if (outlineValidation.blocked) {
+        const blocking = outlineValidation.issues.filter((issue) => issue.severity === 'block')
+        throw ctx.error(2016, `大纲与页面证据不一致：${blocking[0]?.message || '存在阻断项'}`, {
+          outline: outlineName,
+          issues: outlineValidation.issues,
+        })
+      }
       const username = text(input.username) || config.username
       const password = text(input.password) || config.password
       const noRun =
@@ -853,7 +1528,7 @@ export async function startScenario(ctx) {
       const version = `v${generation}`
       const nameParts = [numbers.witops, numbers.trellis].filter(Boolean)
       const testVersion = `${slugify(nameParts.join('-')).slice(0, 80)}-${testVersionStamp()}-${version}`
-      const stateKey = `${subject.key}::${outlineName}`
+      const stateKey = outlineStateKey
       const stage = ['recon', 'generate', 'verify', 'execute'].includes(text(input.stage))
         ? text(input.stage)
         : 'execute'
@@ -877,11 +1552,21 @@ export async function startScenario(ctx) {
         '--stop-after',
         stage,
       ]
-      // app-contract 是 scenario-copilot 认识的组件契约 JSON；普通 markdown 知识文件不传
-      if (knowledgePath && fs.existsSync(knowledgePath) && /\.json$/i.test(knowledgePath)) {
-        args.push('--app-contract', knowledgePath)
+      // JSON 走组件契约；markdown/text 走生成阶段的领域知识，二者不互斥。
+      if (knowledgePath && fs.existsSync(knowledgePath)) {
+        if (/\.json$/i.test(knowledgePath)) {
+          args.push('--app-contract', knowledgePath)
+        } else {
+          args.push('--knowledge', knowledgePath)
+        }
       }
       args.push('--max-healing', String(Number(config.maxHealingRetries ?? 1)))
+      // fixture registry 由项目维护；插件不解析它，只把路径和开关交给 core。
+      const fixturesPath = text(config.fixturesPath)
+      if (fixturesPath) {
+        args.push('--fixtures', path.resolve(fixturesPath))
+        if (config.allowFixtureScripts === true) args.push('--allow-fixture-scripts')
+      }
       if (input.resume === true) args.push('--resume')
       if (input.regenerate === true) args.push('--regenerate')
       if (input.onlyFailed === true) args.push('--only-failed')
@@ -911,18 +1596,35 @@ export async function startScenario(ctx) {
       if (config.storageState && fs.existsSync(config.storageState)) {
         env.MOM_STORAGE_STATE = config.storageState
       }
+      if (fixturesPath) {
+        env.MOM_FIXTURES = path.resolve(fixturesPath)
+        if (config.fixturesBaseUrl) env.MOM_FIXTURE_BASE_URL = config.fixturesBaseUrl
+        // 项目 fixture 模板用 {{env.MOM_TOKEN}} 调后端接口：优先显式 token，否则用 fixture 专用
+        // 账号登录换 token（登录失败直接下发失败，不静默跑出缺鉴权的运行）。
+        // 两者都没配时不注入：只用 fixtures 做数据隔离、不需要 HTTP token 的项目保持旧行为。
+        if (hasFixtureAuth(config, secretValues)) {
+          env.MOM_TOKEN = await resolveFixtureToken(config, secretValues)
+        }
+        if (config.allowFixtureScripts === true) env.MOM_ALLOW_FIXTURE_SCRIPTS = '1'
+      }
       if (config.llmApiKey) env.MOM_LLM_API_KEY = config.llmApiKey
       if (config.llmBaseUrl) env.MOM_LLM_BASE_URL = config.llmBaseUrl
       if (config.llmModel) env.MOM_LLM_MODEL = config.llmModel
       if (config.maxTokens) env.MOM_LLM_MAX_TOKENS = String(config.maxTokens)
       if (config.effort) env.MOM_LLM_EFFORT = config.effort
       if (config.effortField) env.MOM_LLM_EFFORT_FIELD = config.effortField
+      env.MOM_GEN_CHUNK_CASES = String(config.genChunkCases || 2)
+      Object.assign(env, canonicalEnv(config.canonicalPack))
+      // CLI provider 内部的 429 重试次数；插件级只对最终 429 再试，避免双层叠乘。
+      env.MOM_LLM_RETRIES = String(config.llmRetries)
+      env.MOM_LLM_RETRY_BASE_MS = String(config.generationRetryBaseMs)
       const id = `sc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
       const run = {
         id,
+        kind: 'generated',
         groupId: text(input.groupId),
         regressionName: text(input.regressionName),
-        status: 'running',
+        status: 'queued',
         subject,
         subjectKey: subject.key,
         requirementId: subject.requirementId || '',
@@ -941,6 +1643,11 @@ export async function startScenario(ctx) {
         resumed: false,
         failedTests: [],
         caseResults: [],
+        // 大纲一致性告警随运行留痕：门禁评估与面板可以回看（无告警时是空数组）。
+        outlineWarnings: outlineValidation.warnings,
+        outlineIssues: outlineValidation.issues,
+        fixtures: null,
+        qualityBlock: null,
         statePath: '',
         input: {
           taskKey: subject.kind === 'trellis' ? subject.taskKey : '',
@@ -950,6 +1657,7 @@ export async function startScenario(ctx) {
           targetUrl,
           orgName: text(input.orgName) || config.orgName,
           noRun,
+          fixturesPath: fixturesPath ? path.resolve(fixturesPath) : '',
         },
         targetUrl,
         noRun,
@@ -960,36 +1668,13 @@ export async function startScenario(ctx) {
         scriptPath,
         error: null,
         logs: '',
+        attempt: 0,
+        plan: { cliPath, args, env, cwd: momRoot },
       }
       runs.set(id, run)
       prune()
-      appendLog(run, `$ node ${cliPath} ${args.slice(1).join(' ')}\n`)
-      const child = spawn(process.execPath, args, {
-        cwd: momRoot,
-        env,
-        stdio: ['ignore', 'pipe', 'pipe'],
-      })
-      children.set(id, child)
-      const timer = setTimeout(() => {
-        appendLog(run, `\n[scenario-copilot] 超时 ${config.timeoutMs}ms，终止进程\n`)
-        child.kill('SIGTERM')
-      }, config.timeoutMs)
-      timer.unref?.()
-      child.stdout.on('data', (chunk) => appendLog(run, chunk))
-      child.stderr.on('data', (chunk) => appendLog(run, chunk))
-      child.on('error', (error) => {
-        clearTimeout(timer)
-        appendLog(run, `\n[scenario-copilot] 启动失败: ${error.message}\n`)
-        finish(run, 'failed', null, error.message)
-      })
-      child.on('close', (code, signal) => {
-        clearTimeout(timer)
-        if (run.status !== 'running') return
-        const status = code === 0 ? 'succeeded' : 'failed'
-        const error = code === 0 ? null : `scenario-copilot 退出码 ${code ?? signal}`
-        finish(run, status, code, error)
-      })
-      persist()
+      // testVersion / testGeneration / binding 在 create 阶段只算一次：重试必须沿用同一个
+      // 版本号，否则每次重试都新开一版并把 binding 覆盖掉。
       await ctx.store
         .set(`binding:${bindingStorageKey(subject)}`, {
           targetUrl,
@@ -1000,8 +1685,413 @@ export async function startScenario(ctx) {
           updatedAt: new Date().toISOString(),
         })
         .catch(() => {})
-      ctx.events.publish('scenario-copilot/run.started', summaryOf(run)).catch(() => {})
+      generationQueue.enqueue({
+        id,
+        kind: 'pipeline',
+        label: `${numbers.witops}-${outlineName}`,
+        start: () => launchRun(run),
+        maxAttempts: 1 + config.generationRetryAttempts,
+      })
+      persist()
       return run
+    }
+
+    /**
+     * 启动（或重试）一次 pipeline。返回值给队列：
+     * - resolve：进程结束或已由 finish 落终态；
+     * - reject：429 且执行尚未开始，交给队列退避后重试。
+     */
+    function launchRun(run) {
+      const plan = run.plan || {}
+      return new Promise((resolve, reject) => {
+        const args = [...(plan.args || [])]
+        // 插件级重试优先 --resume，复用上次 chunk cache，不重新生成已完成的用例。
+        if (run.attempt > 1 && !args.includes('--resume')) args.push('--resume')
+        run.status = 'running'
+        run.launchedAt = new Date().toISOString()
+        appendLog(run, `$ node ${plan.cliPath} ${args.slice(1).join(' ')}\n`)
+        if (run.attempt > 1) {
+          appendLog(run, `[scenario-copilot] 限流重试第 ${run.attempt - 1} 次（复用 chunk cache）\n`)
+        }
+        const child = spawn(process.execPath, args, {
+          cwd: plan.cwd,
+          env: plan.env,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        })
+        children.set(run.id, child)
+        const timer = setTimeout(() => {
+          appendLog(run, `\n[scenario-copilot] 超时 ${config.timeoutMs}ms，终止进程\n`)
+          child.kill('SIGTERM')
+        }, config.timeoutMs)
+        timer.unref?.()
+        // `data` 块按任意字节边界切片：显式 utf8 解码由流内部的 StringDecoder 拼完多字节字符，
+        // 否则半个汉字会被解成 U+FFFD 并污染结果行解析（失败用例标题）。
+        child.stdout.setEncoding('utf8')
+        child.stderr.setEncoding('utf8')
+        child.stdout.on('data', (chunk) => appendLog(run, chunk))
+        child.stderr.on('data', (chunk) => appendLog(run, chunk))
+        child.on('error', (error) => {
+          clearTimeout(timer)
+          if (run.status !== 'running') {
+            resolve(null)
+            return
+          }
+          appendLog(run, `\n[scenario-copilot] 启动失败: ${error.message}\n`)
+          finish(run, 'failed', null, error.message)
+          resolve(null)
+        })
+        child.on('close', (code, signal) => {
+          clearTimeout(timer)
+          if (run.status !== 'running') {
+            resolve(null)
+            return
+          }
+          run.exitCode = code
+          if (shouldRetryGeneration(run, code)) {
+            appendLog(run, `\n[scenario-copilot] LLM 限流（退出码 ${code ?? signal}），等待退避后重试\n`)
+            run.error = 'LLM request failed (HTTP 429)：限流后重试'
+            persist()
+            reject(new Error('LLM request failed (HTTP 429)：执行尚未开始，等待限流退避后重试'))
+            return
+          }
+          const status = code === 0 ? 'succeeded' : 'failed'
+          // 退出码恒为 1 的硬失败（页面快照过稀疏等）要把日志里的原因抬进 run.error。
+          const reason = code === 0 ? '' : parseFailureReason(run.logs)
+          const error =
+            code === 0
+              ? null
+              : `scenario-copilot 退出码 ${code ?? signal}${reason ? `：${reason}` : ''}`
+          finish(run, status, code, error)
+          resolve(null)
+        })
+      })
+    }
+
+    /** 只有"执行尚未开始"的最终 429 才自动重试（审计 R10）。 */
+    function shouldRetryGeneration(run, exitCode) {
+      if (run.cancelRequested) return false
+      if (exitCode === 0) return false
+      if (classifyGenerationError(run.logs) !== 'RATE_LIMITED') return false
+      applyResult(run)
+      if ((run.failedTests || []).length > 0) return false
+      if ((run.caseResults || []).length > 0) return false
+      return true
+    }
+
+    function curatedSettings() {
+      const specDir = text(config.curatedSpecDir)
+      return {
+        outlineDir:
+          outlineDirOf(config) || path.join(workspaceDir(), '.trellis', 'scenario-outlines'),
+        specDir: specDir ? path.resolve(specDir) : path.join(outputRoot(), 'scripts'),
+        outlines: parseList(config.curatedOutlines),
+        specs: parseList(config.curatedSpecs),
+        seedScripts: parseList(config.curatedSeedScripts),
+        playwrightBin: text(config.playwrightBin),
+      }
+    }
+
+    /** curated 资产必须显式配置：缺哪项报哪项，不退回任何内置清单。 */
+    function curatedMissingConfig(settings) {
+      const missing = []
+      if (settings.outlines.length === 0) missing.push('curatedOutlines')
+      if (settings.specs.length === 0) missing.push('curatedSpecs')
+      return missing
+    }
+
+    function curatedConfigProblem(missing) {
+      return {
+        code: 'curated-unconfigured',
+        target: missing.join(', '),
+        message: `curated 回归需要显式配置 ${missing.join(' 与 ')}`,
+      }
+    }
+
+    function curatedPreflightResult() {
+      const settings = curatedSettings()
+      const preflight = curatedPreflight(settings)
+      const missing = curatedMissingConfig(settings)
+      if (missing.length > 0) {
+        // 空清单时 curatedPreflight 只报 playwright/config；补一条配置问题码，面板与 CI 都能看到原因。
+        preflight.ready = false
+        preflight.problems.unshift(curatedConfigProblem(missing))
+      }
+      return preflight
+    }
+
+    function curatedPreflightLog(preflight) {
+      const lines = [`[curated] 预检${preflight.ready ? '通过' : '未通过'}`]
+      for (const outline of preflight.outlines) {
+        const ok = outline.present && outline.problems.length === 0
+        lines.push(`  ${ok ? '✓' : '✗'} ${outline.name}（${outline.caseCount} 个用例）`)
+      }
+      for (const spec of preflight.specs) {
+        const ok = spec.present && spec.size > 0
+        lines.push(`  ${ok ? '✓' : '✗'} ${spec.name}（${spec.size}B）`)
+      }
+      for (const script of preflight.seedScripts || []) {
+        const ok = script.present && script.problems.length === 0
+        lines.push(`  ${ok ? '✓' : '✗'} ${script.name}（${script.size}B）`)
+      }
+      lines.push(`  playwright：${preflight.playwright.bin || '未找到'}`)
+      for (const problem of preflight.problems) lines.push(`  ! ${problem.code} ${problem.message}`)
+      if (preflight.specEnvWarning) lines.push(`  ! ${preflight.specEnvWarning}`)
+      return `${lines.join('\n')}\n`
+    }
+
+    function curatedEnv(run) {
+      const env = { ...process.env, MOM_TEST_TIMEOUT: String(Math.min(config.timeoutMs, 120_000)) }
+      const targetUrl = text(run.targetUrl) || text(config.targetUrl)
+      if (targetUrl) env.MOM_TARGET_URL = targetUrl
+      if (text(config.username)) env.MOM_USERNAME = text(config.username)
+      if (text(config.password)) env.MOM_PASSWORD = text(config.password)
+      if (text(config.orgName)) env.MOM_ORG_NAME = text(config.orgName)
+      return env
+    }
+
+    /** curated 运行的归属标识：按关联项目目录名区分，不绑定某个业务线的任务号。 */
+    function curatedProjectKey() {
+      const name = path.basename(workspaceDir())
+      return name || 'default'
+    }
+
+    /**
+     * curated 回归入口：预检通过后直接执行既有 spec，不生成新 spec。
+     * `noRun:true` 只记录预检结果（Q5），供面板/CI 做前置检查。
+     */
+    function startCuratedRun(input = {}) {
+      const settings = curatedSettings()
+      const missing = curatedMissingConfig(settings)
+      if (missing.length > 0) {
+        // 未配置清单时不进入预检，也不创建运行记录；allowMissing 不能绕过这里。
+        const problem = curatedConfigProblem(missing)
+        throw ctx.error(2011, problem.message, { mode: 'curated', problems: [problem] })
+      }
+      const preflight = curatedPreflight(settings)
+      if (!preflight.ready && input.allowMissing !== true) {
+        throw ctx.error(2011, 'curated 回归预检未通过', {
+          mode: 'curated',
+          problems: preflight.problems,
+        })
+      }
+      if (!preflight.playwright.bin) {
+        throw ctx.error(2011, 'curated 回归未找到 Playwright', {
+          mode: 'curated',
+          problems: preflight.problems,
+        })
+      }
+      const targetUrl = text(input.targetUrl) || text(config.targetUrl)
+      const title = 'Curated 回归'
+      const subjectKey = `curated:${curatedProjectKey()}`
+      const id = `sc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+      const run = {
+        id,
+        kind: 'curated',
+        groupId: '',
+        regressionName: text(input.name),
+        status: 'queued',
+        subject: { kind: 'curated', key: subjectKey, title },
+        subjectKey,
+        requirementId: '',
+        requirementCode: '',
+        taskKey: '',
+        taskTitle: title,
+        outline: settings.specs.join(' + '),
+        testVersion: `curated-${testVersionStamp()}`,
+        stateKey: '',
+        stage: 'execute',
+        paused: false,
+        nextStage: '',
+        resumed: false,
+        failedTests: [],
+        caseResults: [],
+        fixtures: null,
+        statePath: '',
+        input: {
+          outline: settings.specs.join(' + '),
+          targetUrl,
+          noRun: input.noRun === true,
+          mode: 'curated',
+        },
+        targetUrl,
+        noRun: input.noRun === true,
+        startedAt: new Date().toISOString(),
+        finishedAt: null,
+        durationMs: null,
+        exitCode: null,
+        scriptPath: settings.specDir,
+        error: null,
+        logs: '',
+        stdout: '',
+        attempt: 0,
+        specEnvWarning: preflight.specEnvWarning,
+      }
+      runs.set(id, run)
+      prune()
+      if (run.noRun) {
+        appendLog(run, curatedPreflightLog(preflight))
+        appendLog(run, '\n[scenario-copilot] noRun=true：仅预检，不执行浏览器用例\n')
+        finish(run, 'succeeded', 0, null)
+        return run
+      }
+      persist()
+      generationQueue.enqueue({
+        id,
+        kind: 'curated',
+        label: title,
+        start: () =>
+          prepareCuratedRun(run, preflight).then((ready) =>
+            ready ? launchCuratedRun(run, preflight, settings) : null,
+          ),
+        maxAttempts: 1,
+      })
+      return run
+    }
+
+    function runCuratedSeedScript(run, script) {
+      return new Promise((resolve) => {
+        const command = buildSeedScriptCommand(script.path)
+        run.status = 'running'
+        run.launchedAt = run.launchedAt || new Date().toISOString()
+        appendLog(run, `$ ${[command.file, ...command.args].join(' ')}\n`)
+        const child = spawn(command.file, command.args, {
+          cwd: command.cwd,
+          env: curatedEnv(run),
+          stdio: ['ignore', 'pipe', 'pipe'],
+        })
+        children.set(run.id, child)
+        const timer = setTimeout(() => {
+          appendLog(run, `\n[scenario-copilot] 初始化脚本超时 ${config.timeoutMs}ms，终止进程\n`)
+          child.kill('SIGTERM')
+        }, config.timeoutMs)
+        timer.unref?.()
+        child.stdout.setEncoding('utf8')
+        child.stderr.setEncoding('utf8')
+        child.stdout.on('data', (chunk) => appendLog(run, chunk))
+        child.stderr.on('data', (chunk) => appendLog(run, chunk))
+        let settled = false
+        const done = (result) => {
+          if (settled) return
+          settled = true
+          clearTimeout(timer)
+          resolve(result)
+        }
+        child.on('error', (error) => {
+          appendLog(run, `\n[scenario-copilot] 初始化脚本启动失败: ${error.message}\n`)
+          finish(
+            run,
+            'failed',
+            null,
+            `curated 初始化脚本启动失败（${path.basename(script.path)}）: ${error.message}`,
+          )
+          done({ ok: false })
+        })
+        child.on('close', (code, signal) => {
+          if (run.cancelRequested) {
+            finish(run, 'cancelled', code, null)
+            done({ ok: false })
+            return
+          }
+          if (code === 0) {
+            appendLog(run, `\n[scenario-copilot] 初始化脚本完成: ${path.basename(script.path)}\n`)
+            done({ ok: true })
+            return
+          }
+          appendLog(
+            run,
+            `\n[scenario-copilot] 初始化脚本失败: ${path.basename(script.path)} 退出码 ${code ?? signal}\n`,
+          )
+          finish(
+            run,
+            'failed',
+            code,
+            `curated 初始化脚本失败（${path.basename(script.path)}，退出码 ${code ?? signal}）`,
+          )
+          done({ ok: false })
+        })
+      })
+    }
+
+    async function prepareCuratedRun(run, preflight) {
+      for (const script of preflight.seedScripts || []) {
+        // 脚本之间的空档里被取消时不再启动下一个脚本或 Playwright。
+        if (run.cancelRequested) {
+          finish(run, 'cancelled', null, null)
+          return false
+        }
+        if (!script.present) {
+          finish(run, 'failed', null, `curated 初始化脚本缺失: ${script.name}`)
+          return false
+        }
+        const prepared = await runCuratedSeedScript(run, script)
+        if (!prepared.ok) return false
+      }
+      if (run.cancelRequested) {
+        finish(run, 'cancelled', null, null)
+        return false
+      }
+      return true
+    }
+
+    function launchCuratedRun(run, preflight, settings) {
+      return new Promise((resolve) => {
+        const command = buildCuratedCommand({
+          bin: preflight.playwright.bin,
+          specDir: preflight.specDir,
+          specs: settings.specs,
+          configPath: preflight.playwright.configPath,
+        })
+        run.status = 'running'
+        run.launchedAt = run.launchedAt || new Date().toISOString()
+        appendLog(run, `$ ${[command.file, ...command.args].join(' ')}\n`)
+        const child = spawn(command.file, command.args, {
+          cwd: command.cwd,
+          env: curatedEnv(run),
+          stdio: ['ignore', 'pipe', 'pipe'],
+        })
+        children.set(run.id, child)
+        const timer = setTimeout(() => {
+          appendLog(run, `\n[scenario-copilot] 超时 ${config.timeoutMs}ms，终止进程\n`)
+          child.kill('SIGTERM')
+        }, config.timeoutMs)
+        timer.unref?.()
+        // JSON reporter 只走 stdout：单独收集，避免被 stderr 日志混进 JSON。
+        child.stdout.setEncoding('utf8')
+        child.stderr.setEncoding('utf8')
+        child.stdout.on('data', (chunk) => {
+          run.stdout = tail(run.stdout + String(chunk))
+          appendLog(run, chunk)
+        })
+        child.stderr.on('data', (chunk) => appendLog(run, chunk))
+        child.on('error', (error) => {
+          clearTimeout(timer)
+          if (run.status !== 'running') {
+            resolve(null)
+            return
+          }
+          appendLog(run, `\n[scenario-copilot] 启动失败: ${error.message}\n`)
+          finish(run, 'failed', null, error.message)
+          resolve(null)
+        })
+        child.on('close', (code, signal) => {
+          clearTimeout(timer)
+          if (run.status !== 'running') {
+            resolve(null)
+            return
+          }
+          const parsed = parsePlaywrightJson(run.stdout)
+          if (parsed) {
+            run.caseResults = parsed.caseResults
+            run.failedTests = parsed.failedTests
+            run.stats = parsed.stats
+          } else {
+            appendLog(run, '\n[scenario-copilot] 未能解析 Playwright JSON reporter 输出\n')
+          }
+          if (code === 0) finish(run, 'succeeded', 0, null)
+          else finish(run, 'failed', code, `playwright 退出码 ${code ?? signal}`)
+          resolve(null)
+        })
+      })
     }
 
     function listRuns(params = {}) {
@@ -1021,7 +2111,8 @@ export async function startScenario(ctx) {
         })
         .sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)))
         .slice(0, limit)
-        .map(summaryOf)
+        // 门禁状态活在线性台账里（旧运行可能没有持久化 gate），列表读时现取。
+        .map((run) => ({ ...summaryOf(run), gate: gateSnapshotFor(run) }))
     }
 
     function defaultsResult() {
@@ -1035,6 +2126,13 @@ export async function startScenario(ctx) {
         outlines: listOutlines(config),
         canGenerateOutline: Boolean(cliEntry()),
         canGenerateWithLlm: Boolean(cliEntry() && config.llmBaseUrl && config.llmModel),
+        // 不在这里读盘跑完整预检（每次 boot 读一遍 curated 大纲代价高），预检走 GET /curated。
+        canRunCurated: Boolean(
+          resolvePlaywrightBin({
+            configured: text(config.playwrightBin),
+            specDir: curatedSettings().specDir,
+          }).bin,
+        ),
       }
     }
 
@@ -1060,10 +2158,34 @@ export async function startScenario(ctx) {
       'testTimeoutMs',
       'workers',
       'outlineTimeoutMs',
+      'genChunkCases',
       'maxHealingRetries',
       'maxTokens',
+      'curatedOutlines',
+      'curatedSpecs',
+      'curatedSpecDir',
+      'curatedSeedScripts',
+      'playwrightBin',
+      'maxConcurrentGenerations',
+      'generationRetryAttempts',
+      'generationRetryBaseMs',
+      'llmRetries',
+      'canonicalPack',
+      'fixturesPath',
+      'fixturesBaseUrl',
+      'fixturesToken',
+      'fixturesUsername',
+      'fixturesPassword',
+      'fixturesOrgId',
+      'allowFixtureScripts',
+      'gateGeneratedRatio',
+      'gateGeneratedDelta',
+      'curatedGateMinCases',
+      'gateEvidenceTtlHours',
+      'gateRequireSeedHash',
+      'quarantineGreenRuns',
     ]
-    const SECRET_FIELDS = ['llmApiKey', 'password']
+    const SECRET_FIELDS = ['llmApiKey', 'password', 'fixturesToken', 'fixturesPassword']
 
     function settingsResult() {
       const values = {}
@@ -1076,6 +2198,8 @@ export async function startScenario(ctx) {
         hasSecret: {
           llmApiKey: Boolean(config.llmApiKey),
           password: Boolean(config.password),
+          fixturesToken: Boolean(config.fixturesToken),
+          fixturesPassword: Boolean(config.fixturesPassword),
         },
         effective: {
           scenarioRoot: text(config.scenarioRoot),
@@ -1085,6 +2209,12 @@ export async function startScenario(ctx) {
           cliEntry: cliEntry(),
           canGenerateOutline: Boolean(cliEntry()),
           canGenerateWithLlm: Boolean(cliEntry() && config.llmBaseUrl && config.llmModel),
+          curatedSpecDir: curatedSettings().specDir,
+          playwrightBin: curatedSettings().playwrightBin,
+          maxConcurrentGenerations: config.maxConcurrentGenerations,
+          generationRetryAttempts: config.generationRetryAttempts,
+          // 门禁策略的生效值（归一化后），面板直接展示面门槛而不是原始输入。
+          gate: gatePolicyView(),
         },
         updatedAt: settingsUpdatedAt,
       }
@@ -1112,6 +2242,12 @@ export async function startScenario(ctx) {
         }
       }
       Object.assign(config, buildConfig())
+      // 并发与重试参数即时生效，不需要重启插件。
+      generationQueue.setConcurrency(config.maxConcurrentGenerations)
+      generationQueue.setRetry({
+        attempts: config.generationRetryAttempts,
+        baseMs: config.generationRetryBaseMs,
+      })
       settingsUpdatedAt = updatedAt
       return settingsResult()
     }
@@ -1161,10 +2297,13 @@ export async function startScenario(ctx) {
         }
       }
       const childrenRuns = group.runIds.map((id) => runs.get(id)).filter(Boolean)
-      const failed = group.errors.length > 0 || childrenRuns.some((run) => run.status === 'failed')
-      const succeeded = childrenRuns.some((run) => run.status === 'succeeded')
-      let finalStatus = 'succeeded'
-      if (failed) finalStatus = succeeded ? 'partial' : 'failed'
+      // paused / 实验态子运行不算成功：组终态与子运行质量保持一致。
+      const derived = groupStatus(childrenRuns)
+      let finalStatus = derived
+      if (group.errors.length > 0) {
+        finalStatus =
+          childrenRuns.length === 0 ? 'failed' : derived === 'succeeded' ? 'partial' : derived
+      }
       finishGroup(group, finalStatus)
     }
 
@@ -1179,6 +2318,10 @@ export async function startScenario(ctx) {
     }
 
     async function startRegression(input = {}) {
+      if (text(input.mode) === 'curated') {
+        const run = startCuratedRun(input)
+        return { mode: 'curated', run: summaryOf(run) }
+      }
       const subjects = Array.isArray(input.subjects)
         ? input.subjects.filter((item) => item && typeof item === 'object')
         : []
@@ -1235,7 +2378,16 @@ export async function startScenario(ctx) {
       const child = children.get(key)
       const run = runs.get(key)
       if (!run) throw ctx.error(2004, '运行记录不存在')
+      // 排队中/等待重试的运行没有子进程：直接从队列移除并落终态。
+      if (!child && ['queued', 'retrying'].includes(run.status)) {
+        run.cancelRequested = true
+        generationQueue.cancel(key)
+        finish(run, 'cancelled', null, null)
+        return { cancelled: true, status: run.status }
+      }
       if (!child) return { cancelled: false, status: run.status }
+      // 标记后 kill：close 回调仍会走到 finish，那里据此把终态定成 cancelled。
+      run.cancelRequested = true
       child.kill('SIGTERM')
       appendLog(run, '\n[scenario-copilot] 已请求取消\n')
       return { cancelled: true, status: run.status }
@@ -1256,7 +2408,12 @@ export async function startScenario(ctx) {
       if (config.maxTokens) env.MOM_LLM_MAX_TOKENS = String(config.maxTokens)
       if (config.effort) env.MOM_LLM_EFFORT = config.effort
       if (config.effortField) env.MOM_LLM_EFFORT_FIELD = config.effortField
+      env.MOM_GEN_CHUNK_CASES = String(config.genChunkCases || 2)
+      // 与 pipeline spawn 保持同一套 canonical 开关：空配置钉到 core/none，避免宿主泄漏。
+      Object.assign(env, canonicalEnv(config.canonicalPack))
       env.MOM_LLM_TIMEOUT = String(Math.round(config.outlineTimeoutMs / 1000))
+      env.MOM_LLM_RETRIES = String(config.llmRetries)
+      env.MOM_LLM_RETRY_BASE_MS = String(config.generationRetryBaseMs)
       return env
     }
 
@@ -1275,6 +2432,8 @@ export async function startScenario(ctx) {
           child.kill('SIGTERM')
         }, timeoutMs)
         timer.unref?.()
+        child.stdout.setEncoding('utf8')
+        child.stderr.setEncoding('utf8')
         child.stdout.on('data', (chunk) => {
           stdout += chunk
         })
@@ -1318,7 +2477,7 @@ export async function startScenario(ctx) {
         const knowledge = text(config.knowledgePath)
         if (knowledge && fs.existsSync(knowledge)) args.push('--knowledge', knowledge)
         const caseCount = Number(input.caseCount)
-        // 不再硬压到 8 个：大需求（如 R35872 的 F1–F9 + AC 清单）需要十几到几十个用例，
+        // 不再硬压到 8 个：大需求（如 F1–F9 + AC 清单）需要十几到几十个用例，
         // 上限交给 CLI 统一收敛（1–50）。
         if (Number.isFinite(caseCount) && caseCount > 0) {
           args.push('--cases', String(Math.min(50, Math.round(caseCount))))
@@ -1327,12 +2486,21 @@ export async function startScenario(ctx) {
         const start = stdout.indexOf('{')
         if (start < 0) throw new Error('scenario-copilot 未返回 JSON')
         const parsed = JSON.parse(stdout.slice(start))
+        const content = String(parsed.content ?? '')
+        const validation = content
+          ? outlineValidationFor({ content, route: text(input.targetRoute) })
+          : { warnings: [], issues: [], blocked: false }
         return {
           title: text(parsed.title),
-          content: String(parsed.content ?? ''),
+          content,
           cases: Number(parsed.cases) || 0,
           steps: Number(parsed.steps) || 0,
-          warnings: Array.isArray(parsed.warnings) ? parsed.warnings : [],
+          warnings: [
+            ...(Array.isArray(parsed.warnings) ? parsed.warnings : []),
+            ...validation.warnings,
+          ],
+          outlineIssues: validation.issues,
+          outlineBlocked: validation.blocked,
         }
       } catch (error) {
         // CLI 的 stderr 已经带「大纲生成失败：」前缀，这里去掉避免重复
@@ -1350,13 +2518,20 @@ export async function startScenario(ctx) {
     const OUTLINE_JOB_LIMIT = 20
 
     function pruneOutlineJobs(now = Date.now()) {
+      // TTL 只对已结束的任务生效：排队/运行中/等待重试的任务不能被淘汰。
       for (const [id, job] of outlineJobs) {
-        if (now - Date.parse(job.startedAt) > OUTLINE_JOB_TTL_MS) outlineJobs.delete(id)
+        if (!['done', 'failed', 'cancelled'].includes(job.state)) continue
+        if (now - Date.parse(job.finishedAt || job.startedAt) > OUTLINE_JOB_TTL_MS) {
+          outlineJobs.delete(id)
+        }
       }
-      while (outlineJobs.size > OUTLINE_JOB_LIMIT) {
-        const oldest = outlineJobs.keys().next().value
-        if (!oldest) break
-        outlineJobs.delete(oldest)
+      if (outlineJobs.size <= OUTLINE_JOB_LIMIT) return
+      const terminal = [...outlineJobs.entries()].filter(([, job]) =>
+        ['done', 'failed', 'cancelled'].includes(job.state),
+      )
+      for (const [id] of terminal) {
+        if (outlineJobs.size <= OUTLINE_JOB_LIMIT) break
+        outlineJobs.delete(id)
       }
     }
 
@@ -1365,23 +2540,34 @@ export async function startScenario(ctx) {
       const id = `og-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
       const job = {
         id,
-        state: 'running',
+        state: 'queued',
         startedAt: new Date().toISOString(),
         requirementId: text(input.requirementId),
+        attempt: 0,
+        maxAttempts: 1 + config.generationRetryAttempts,
+        nextRetryAt: '',
+        errorCode: '',
+        queuePosition: 0,
       }
       outlineJobs.set(id, job)
-      generateOutline(input)
-        .then((result) => {
-          job.state = 'done'
+      // 大纲生成与 pipeline 共用信号量：并发默认 1，第二个任务排队而不是同时打 LLM。
+      generationQueue.enqueue({
+        id,
+        kind: 'outline',
+        label: text(input.title) || '生成大纲',
+        maxAttempts: 1 + config.generationRetryAttempts,
+        start: async () => {
+          const result = await generateOutline(input)
           job.result = result
-          job.finishedAt = new Date().toISOString()
-        })
-        .catch((error) => {
-          job.state = 'failed'
-          job.error = String(error?.message || error)
-          job.finishedAt = new Date().toISOString()
-        })
-      return { id: job.id, state: job.state, startedAt: job.startedAt }
+          return result
+        },
+      })
+      return {
+        id: job.id,
+        state: job.state,
+        startedAt: job.startedAt,
+        queuePosition: job.queuePosition,
+      }
     }
 
     function outlineJobResult(id) {
@@ -1394,6 +2580,11 @@ export async function startScenario(ctx) {
         finishedAt: job.finishedAt || '',
         result: job.result || null,
         error: job.error || '',
+        attempt: job.attempt,
+        maxAttempts: job.maxAttempts,
+        nextRetryAt: job.nextRetryAt || '',
+        errorCode: job.errorCode || '',
+        queuePosition: job.queuePosition || 0,
       }
     }
 
@@ -1447,12 +2638,16 @@ export async function startScenario(ctx) {
       )
       manifest.outlines[name] = meta
       writeManifest(config, manifest)
+      const validation = outlineValidationFor({ content: normalized, route: meta.route })
       return {
         name,
         title,
         size: fs.statSync(full).size,
         outline: { name, ...meta },
         outlines: listOutlines(config, manifest),
+        warnings: validation.warnings,
+        outlineIssues: validation.issues,
+        outlineBlocked: validation.blocked,
       }
     }
 
@@ -1499,7 +2694,10 @@ export async function startScenario(ctx) {
     async function resumeRun(input = {}) {
       const run = runs.get(text(input.id))
       if (!run) throw ctx.error(2004, '运行记录不存在')
-      if (run.status === 'running') throw ctx.error(2011, '运行尚未结束，不能续跑')
+      if (run.kind === 'curated') throw ctx.error(2014, 'curated 回归不支持续跑')
+      if (['running', 'queued', 'retrying'].includes(run.status)) {
+        throw ctx.error(2011, '运行尚未结束，不能续跑')
+      }
       if (!run.input?.taskKey && !run.input?.requirementId) {
         throw ctx.error(2014, '该运行缺少原始任务信息（插件升级前创建），请重新发起测试')
       }
@@ -1541,7 +2739,8 @@ export async function startScenario(ctx) {
       saveOutline, resolveBatch, associateOutline, listBindings, listRuns, maxRuns, startRun,
       summaryOf, runs, text, cancelRun, resumeRun, groups, groupSummary, startRegression,
       getRegression, cancelRegression, regressionPreflight, settingsResult, setSettings,
-      startOutlineJob, outlineJobResult,
+      startOutlineJob, outlineJobResult, curatedPreflightResult, startCuratedRun,
+      generationQueue, gateApi,
     })
     ctx.capabilities.register('scenario.copilot', {
       'defaults.get': async () => defaultsResult(),
@@ -1564,9 +2763,16 @@ export async function startScenario(ctx) {
       'outlines.save': async (params) => saveOutline(params),
       'outlines.resolve': async (params) => resolveBatch(params),
       'outlines.associate': async (params) => associateOutline(params),
+      'gates.list': async () => gateApi.list(),
+      'gates.get': async (params) => gateApi.get(params?.subject),
+      'gates.review': async (params) => gateApi.review(params),
+      'gates.promote': async (params) => gateApi.promote(params),
+      'gates.rollback': async (params) => gateApi.rollback(params),
+      'gates.evaluate': async (params) => gateApi.evaluate(params),
     })
 
     ctx.effect(() => {
+      generationQueue.dispose()
       for (const child of children.values()) child.kill('SIGTERM')
       children.clear()
     })

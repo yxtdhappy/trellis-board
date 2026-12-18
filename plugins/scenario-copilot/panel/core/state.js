@@ -3,7 +3,10 @@ const state = {
   tasks: [],
   runs: [],
   selected: null,
+  curated: null,
+  entry: 'regression',
   timer: null,
+  queueTimer: null,
   init: false,
   theme: 'light',
   outlineDraft: null,
@@ -19,9 +22,20 @@ bridge.onInit(() => {
 
 bridge.onEvent((event) => {
   const name = event?.name
-  if (name === 'scenario-copilot/run.finished' || name === 'scenario-copilot/run.started') {
+  if (
+    name === 'scenario-copilot/run.finished' ||
+    name === 'scenario-copilot/run.started' ||
+    name === 'scenario-copilot/gate.reviewed' ||
+    name === 'scenario-copilot/gate.promoted' ||
+    name === 'scenario-copilot/gate.rollback' ||
+    name === 'scenario-copilot/gate.invalidated' ||
+    name === 'scenario-copilot/generation.queued' ||
+    name === 'scenario-copilot/generation.retrying' ||
+    name === 'scenario-copilot/generation.failed'
+  ) {
     void loadRuns()
     if (state.selected) void loadRun(state.selected)
+    void refreshQueueHint()
   }
 })
 
@@ -59,21 +73,51 @@ function setHint(message, tone = 'warn') {
 }
 
 const STATUS_CHIP = {
+  queued: 'tb-chip tb-chip-warn',
+  retrying: 'tb-chip tb-chip-warn',
   running: 'tb-chip tb-chip-warn',
   paused: 'tb-chip tb-chip-warn',
+  experimental: 'tb-chip tb-chip-experimental',
   succeeded: 'tb-chip tb-chip-ok',
   failed: 'tb-chip tb-chip-danger',
+  cancelled: 'tb-chip',
 }
 
 const STATUS_LABEL = {
+  queued: '排队中',
+  retrying: '限流重试中',
   running: '运行中',
   paused: '已暂停',
+  experimental: '实验态',
   succeeded: '成功',
   failed: '失败',
+  cancelled: '已取消',
 }
 
 function statusText(status) {
   return STATUS_LABEL[status] || status || '-'
+}
+
+// 门禁生命周期与运行状态是两件事：徽标必须分开，否则 "stable + failed" 会互相覆盖。
+const GATE_CHIP = {
+  draft: 'tb-chip',
+  reviewed: 'tb-chip tb-chip-warn',
+  stable: 'tb-chip tb-chip-ok',
+}
+
+const GATE_LABEL = {
+  draft: '草案',
+  reviewed: '已审核',
+  stable: '已稳定',
+}
+
+function gateStateText(run) {
+  const state = run?.gate?.state
+  return GATE_LABEL[state] || GATE_LABEL.draft
+}
+
+function gateStateClass(run) {
+  return GATE_CHIP[run?.gate?.state] || GATE_CHIP.draft
 }
 
 function statusClass(status) {

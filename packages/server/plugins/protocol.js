@@ -5,6 +5,7 @@
  * 行内不允许出现换行。协议层不暴露任何运行环境概念（信号、shell、路径分隔符），
  * 这些差异由宿主封装点吸收。
  */
+import { StringDecoder } from 'node:string_decoder'
 
 export const HOST_API_VERSION = 1
 export const MAX_FRAME_BYTES = 1024 * 1024
@@ -166,6 +167,10 @@ export function encodeFrame(message) {
 
 /**
  * 增量帧解码器。缓冲区只保留未完成的一行；超限帧整体丢弃并上报。
+ *
+ * 子进程 stdout 的 `data` 事件按任意字节边界切片：多字节 UTF-8 字符可能被切成两半，
+ * 逐块 `Buffer#toString('utf8')` 会把半个字符解码成 U+FFFD（例如 `清` 变成 3 个替换符）。
+ * 因此 Buffer 块统一交给 `StringDecoder`，由它把残留字节留到下一块再拼完。
  */
 export function createFrameDecoder({
   maxBytes = MAX_FRAME_BYTES,
@@ -174,9 +179,10 @@ export function createFrameDecoder({
 } = {}) {
   let buffer = ''
   let dropped = 0
+  let utf8 = new StringDecoder('utf8')
 
   function push(chunk) {
-    buffer += typeof chunk === 'string' ? chunk : chunk.toString('utf8')
+    buffer += typeof chunk === 'string' ? chunk : utf8.write(chunk)
     let index = buffer.indexOf('\n')
     while (index >= 0) {
       const line = buffer.slice(0, index)
@@ -221,6 +227,7 @@ export function createFrameDecoder({
     push,
     reset() {
       buffer = ''
+      utf8 = new StringDecoder('utf8')
     },
     get pending() {
       return buffer
