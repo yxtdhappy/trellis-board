@@ -368,3 +368,26 @@
 ### Next Steps
 
 - GUI 窗口级证据未取：debug 构建未启用 custom-protocol，客户端加载 devUrl；如需目视确认需以 --features custom-protocol 重建并由该客户端持有 binding 重跑
+
+
+## Session 78: 添加 Jenkins Windows 客户端构建 Makefile
+<!-- trellis-session: v=2 fp=219e7f576b5ab0d9 -->
+
+**Date**: 2026-12-18
+**Task**: 添加 Jenkins Windows 客户端构建 Makefile
+**Package**: server
+**Branch**: `main`
+
+### Summary
+
+新增根目录 Makefile 与产物校验导出脚本 scripts/export-client-outputs.mjs，增强 resolveTauriCommand 的 npx 回退并补充单元测试与文档，实测端到端 make 构建导出三件套至 outputs/ 通过。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `1163a86187d9e239ee0fd033d3dbb1c86b0e9347` | feat(desktop): 新增 Jenkins Windows 客户端构建 Makefile 与 outputs 导出脚本 |
+
+### Status
+
+[OK] **Completed**

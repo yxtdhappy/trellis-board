@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-2.md`
-- **Total Sessions**: 77
-- **Last Active**: 2026-12-11
+- **Total Sessions**: 78
+- **Last Active**: 2026-12-18
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-2.md` | ~370 | Active |
+| `journal-2.md` | ~393 | Active |
 | `journal-1.md` | ~1990 | Archived |
 <!-- @@@/auto:active-documents -->
 
@@ -30,6 +30,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 78 | 2026-12-18 | 添加 Jenkins Windows 客户端构建 Makefile | `1163a86187d9e239ee0fd033d3dbb1c86b0e9347` | `main` |
 | 77 | 2026-12-11 | 抑制新建任务的归属确认弹窗 | `a917ddc50922b65035e3f4117a8d5e8d26290230` | `main` |
 | 76 | 2026-12-04 | 项目与分支任务统计徽标及显示偏好 | `bbc5869` | `main` |
 | 75 | 2026-12-04 | 修复桌面插件凭据重启丢失 | `111fef24` | `main` |
