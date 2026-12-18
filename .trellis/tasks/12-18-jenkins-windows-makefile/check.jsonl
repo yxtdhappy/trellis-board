@@ -1,0 +1,2 @@
+{"file": ".trellis/spec/guides/index.md", "reason": "检查 LF 行尾与通用质量基线"}
+{"file": ".trellis/spec/desktop/tauri-commands/index.md", "reason": "校验导出产物与客户端自动更新契约一致"}

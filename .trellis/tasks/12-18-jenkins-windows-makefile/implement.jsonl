@@ -1,0 +1,2 @@
+{"file": ".trellis/spec/guides/index.md", "reason": "仓库 LF 行尾约束、验证基线与通用脚本约定"}
+{"file": ".trellis/spec/desktop/tauri-commands/index.md", "reason": "客户端自动更新清单与便携包契约"}

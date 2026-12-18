@@ -15,6 +15,7 @@
     ".yarn",
     ".github",
     "packages/desktop/src-tauri",
+    "outputs",
     "**/*.md",
     "*.pen"
   ]
