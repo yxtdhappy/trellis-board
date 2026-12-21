@@ -28,6 +28,9 @@ const supportsLoad = process.env.FAKE_ACP_LOAD_SESSION === '1'
 const silent = process.env.FAKE_ACP_SILENT === '1'
 const writeFile = process.env.FAKE_ACP_WRITE_FILE || ''
 const writeContent = process.env.FAKE_ACP_WRITE_CONTENT || ''
+const mcpDump = process.env.FAKE_ACP_MCP_DUMP || ''
+const extraWrite = process.env.FAKE_ACP_EXTRA_WRITE_FILE || ''
+const extraWriteContent = process.env.FAKE_ACP_EXTRA_WRITE_CONTENT || ''
 
 function trace(entry) {
   if (!traceFile) return
@@ -89,6 +92,9 @@ function handleRequest(message) {
       })
       return
     case 'session/new':
+      if (mcpDump) {
+        fs.writeFileSync(mcpDump, JSON.stringify(message.params?.mcpServers ?? []))
+      }
       respond(message.id, { sessionId })
       return
     case 'session/load':
@@ -103,6 +109,10 @@ function handleRequest(message) {
       if (writeFile) {
         fs.mkdirSync(path.dirname(writeFile), { recursive: true })
         fs.writeFileSync(writeFile, writeContent)
+      }
+      if (extraWrite) {
+        fs.mkdirSync(path.dirname(extraWrite), { recursive: true })
+        fs.writeFileSync(extraWrite, extraWriteContent)
       }
       if (silent) return
       send({

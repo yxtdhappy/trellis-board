@@ -130,6 +130,9 @@
               <button id="regenerate" class="tb-btn tb-btn-ghost tb-btn-sm" type="button" hidden>
                 重新生成
               </button>
+              <button id="heal-failed" class="tb-btn tb-btn-ghost tb-btn-sm" type="button" hidden>
+                唤起 Healer
+              </button>
               <button id="cancel" class="tb-btn tb-btn-ghost tb-btn-sm" type="button" hidden>
                 取消
               </button>
@@ -186,6 +189,41 @@
           非密钥项持久化到插件 store；LLM Key 与账号密码写入宿主加密 secrets（留空表示不修改）。
         </p>
         <div class="grid-two">
+          <label class="field">
+            <span>生成引擎</span>
+            <select id="cfg-engine" class="tb-input">
+              <option value="legacy-cli">legacy-cli（mom-cli 盲生成，冻结）</option>
+              <option value="agent-mcp">agent-mcp（Playwright Test Agents + MCP）</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Agent 载体（经 acp.dispatch 派发）</span>
+            <input id="cfg-agent-label" class="tb-input" placeholder="opencode" spellcheck="false" />
+          </label>
+          <label class="field">
+            <span>agent-mcp e2e 目录（相对工作目录）</span>
+            <input id="cfg-agent-e2e-dir" class="tb-input" placeholder="tests/e2e" spellcheck="false" />
+          </label>
+          <label class="field">
+            <span>seed.spec.ts 路径（空 = 自动探测）</span>
+            <input id="cfg-agent-seed-spec" class="tb-input" spellcheck="false" />
+          </label>
+          <label class="field">
+            <span>Agent 轮询间隔（毫秒，默认 300）</span>
+            <input id="cfg-agent-poll-interval" class="tb-input" type="number" min="0" max="10000" step="50" />
+          </label>
+          <label class="field">
+            <span>Agent 单会话超时（毫秒，默认 1800000）</span>
+            <input id="cfg-agent-run-timeout" class="tb-input" type="number" min="30000" step="1000" />
+          </label>
+          <label class="field">
+            <span>Generator 每个 CASE 最大尝试次数（默认 2）</span>
+            <input id="cfg-agent-max-attempts" class="tb-input" type="number" min="1" max="5" step="1" />
+          </label>
+          <label class="field">
+            <span>playwright.config.ts 路径（注入 MCP 用）</span>
+            <input id="cfg-playwright-config" class="tb-input" spellcheck="false" />
+          </label>
           <label class="field">
             <span>scenario-copilot CLI 目录</span>
             <input id="cfg-scenario-root" class="tb-input" spellcheck="false" />

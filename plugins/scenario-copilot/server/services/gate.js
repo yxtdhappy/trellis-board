@@ -141,6 +141,7 @@ function specListKey(list) {
  */
 export function evidenceFromRun(run, { report = null } = {}) {
   if (!run || typeof run !== 'object') return null
+  const engine = str(run.engine) || 'legacy-cli'
   const kind = str(run.kind) === 'curated' ? 'curated' : 'generated'
   const reportCoverage =
     report && report.coverage && typeof report.coverage === 'object' ? report.coverage : null
@@ -260,6 +261,22 @@ export function evidenceFromRun(run, { report = null } = {}) {
     expected: num(stats?.expected) ?? caseResults.length,
     unexpected: num(stats?.unexpected) ?? failedCases.length,
     flaky: num(stats?.flaky) ?? 0,
+    // 引擎来源与固化证据：agent-mcp 运行必须带 CASE 固化结论（跑绿落盘 + curated 验收）。
+    engine,
+    solidification:
+      run.solidify && typeof run.solidify === 'object'
+        ? {
+            state: str(run.solidify.state),
+            cases: Array.isArray(run.solidify.cases)
+              ? run.solidify.cases.map((item) => ({
+                  id: str(item?.id),
+                  state: str(item?.state),
+                  specPath: str(item?.specPath),
+                }))
+              : [],
+            curatedRunId: str(run.solidify.curatedRunId || run.curatedRunId),
+          }
+        : null,
   }
 }
 

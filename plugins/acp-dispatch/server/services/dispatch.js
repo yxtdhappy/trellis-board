@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { AcpClient } from './acp-client.js'
+import { createGenericDispatcher } from './generic-dispatch.js'
 
 const PLUGIN_ID = 'acp-dispatch'
 const PANEL_DIR = path.join(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..'), 'panel')
@@ -708,6 +709,20 @@ export async function startDispatch(ctx) {
       ensureCommand, getLastDiscovery: () => lastDiscovery, queue, sessions, shouldDispatch,
       enqueue, discover,
     })
+
+    // acp.dispatch：通用 ACP 会话派发，与上面的 Trellis 任务队列互不干扰。
+    const generic = createGenericDispatcher({
+      ctx,
+      config,
+      ensureCommand,
+      resolveCommand: (agent) => detectCommand(agent)?.command ?? '',
+    })
+    ctx.capabilities.register('acp.dispatch', {
+      'status.get': async () => generic.status(),
+      'runs.start': async (params) => generic.start(params),
+      'runs.get': async (params) => generic.get(params),
+      'runs.cancel': async (params) => generic.cancel(params),
+    })
     reaperTimer = setInterval(reapSessions, 60_000)
     reaperTimer.unref?.()
 
@@ -724,6 +739,7 @@ export async function startDispatch(ctx) {
       if (reaperTimer) clearInterval(reaperTimer)
       for (const entry of active.values()) entry.client?.cancel()
       for (const taskKey of [...sessions.keys()]) closeSession(taskKey, 'shutdown')
+      generic.dispose()
     })
 
 }

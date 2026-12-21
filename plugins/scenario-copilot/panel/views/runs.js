@@ -25,6 +25,23 @@ function renderRuns() {
           }),
           el('span', {
             className: 'tb-chip',
+            textContent: run.engine === 'agent-mcp' ? 'agent-mcp' : run.engine === 'curated' ? 'curated' : 'legacy-cli',
+          }),
+          ...(run.solidify
+            ? [
+                el('span', {
+                  className: run.solidify.state === 'solidified' ? 'tb-chip tb-chip-ok' : 'tb-chip tb-chip-warn',
+                  textContent:
+                    run.solidify.state === 'solidified'
+                      ? '已固化'
+                      : run.solidify.state === 'failed'
+                        ? '固化失败'
+                        : '固化待定',
+                }),
+              ]
+            : []),
+          el('span', {
+            className: 'tb-chip',
             textContent: run.paused ? `停在 ${run.stage}` : run.stage || 'execute',
           }),
           // heal / quarantine 只在有数据时出场；空态在详情里明说，不在列表刷「无」。
@@ -109,6 +126,28 @@ function renderDetail(run) {
     ['耗时', formatDuration(run.durationMs)],
     ['入口', run.kind === 'curated' ? 'curated 回归（执行既有 spec）' : '生成（实验态）'],
     [
+      '引擎',
+      run.engine === 'agent-mcp'
+        ? 'agent-mcp（Playwright Test Agents + Playwright MCP）'
+        : run.engine === 'curated'
+          ? 'curated（既有 spec 回归）'
+          : 'legacy-cli（mom-cli 盲生成）',
+    ],
+    ...(run.solidify
+      ? [
+          [
+            '固化',
+            `${
+              run.solidify.state === 'solidified'
+                ? '已固化（逐 CASE 跑绿并验收）'
+                : run.solidify.state === 'failed'
+                  ? '固化失败'
+                  : '固化待定'
+            }${run.solidify.curatedRunId ? ` · curated ${run.solidify.curatedRunId}` : ''}`,
+          ],
+        ]
+      : []),
+    [
       '模式',
       run.kind === 'curated'
         ? run.noRun
@@ -159,6 +198,8 @@ function renderDetail(run) {
   }
   const quality = renderQuality(run)
   if (quality) meta.append(quality)
+  const casePlanBlock = renderCasePlan(run)
+  if (casePlanBlock) meta.append(casePlanBlock)
   // heal / quarantine 是运行收尾的证据补充：没有数据时明确写「无」，不留空白。
   meta.append(renderHeal(run))
   const gate = renderGate(run)
@@ -217,6 +258,8 @@ function renderDetail(run) {
   $('resume-next').hidden = !run.paused || running
   $('retry-failed').hidden = failed.length === 0 || running
   $('regenerate').hidden = running
+  const healable = run.kind !== 'curated' && (failed.length > 0 || cases.some((item) => item.status === 'failed'))
+  if ($('heal-failed')) $('heal-failed').hidden = !healable || running
   const logs = $('logs')
   const atBottom = logs.scrollTop + logs.clientHeight >= logs.scrollHeight - 40
   logs.textContent = run.logs || '（暂无输出）'
@@ -430,4 +473,86 @@ async function rerunCase(runId, caseIndex) {
   } catch (error) {
     setHint(error.message)
   }
+}
+
+/**
+ * agent-mcp 的 CASE 级进度：automatable 逐个 Generator 固化，
+ * manual / unsupported 不生成（由 Planner 标注决定），这里据实展示。
+ */
+function renderCasePlan(run) {
+  const plan = run.casePlan
+  if (!plan || !Array.isArray(plan.cases) || !plan.cases.length) return null
+  const block = el('div', { className: 'quality-block' })
+  block.append(
+    el('div', { className: 'quality-head' }, [
+      el('span', { className: 'quality-title', textContent: 'CASE 级进度' }),
+    ]),
+  )
+  block.append(
+    qualityRow(
+      '标注统计',
+      `可自动化 ${plan.automatable || 0} / 手工 ${plan.manual || 0} / 不支持 ${plan.unsupported || 0} / 共 ${plan.total || 0}`,
+    ),
+  )
+  const details = el('details', { className: 'quality-details' })
+  details.append(el('summary', { textContent: `逐 CASE 状态（${plan.cases.length}）` }))
+  for (const item of plan.cases) {
+    const label = CASE_PLAN_STATE[item.state] || item.state || '-'
+    details.append(
+      el('div', {
+        className: item.state === 'failed' ? 'quality-warn' : 'quality-row',
+        textContent: `${item.id} ${item.title}：${label}（${item.status}${
+          item.attempts ? ` · 尝试 ${item.attempts} 次` : ''
+        }${item.error ? ` · ${item.error}` : ''}）`,
+      }),
+    )
+  }
+  block.append(details)
+  return block
+}
+
+const CASE_PLAN_STATE = {
+  pending: '待生成',
+  generating: '生成中',
+  generated: '已生成并落盘',
+  failed: '生成失败',
+  manual: '手工（不生成）',
+  unsupported: '不支持（不生成）',
+}
+
+async function waitHealJob(jobId) {
+  for (let tick = 0; tick < 300; tick += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 2000))
+    const job = await bridge.get(`/runs/heal?id=${encodeURIComponent(jobId)}`)
+    if (job.state === 'done' && job.result) return job.result
+    if (job.state === 'failed') throw new Error(job.error || 'Healer 诊断失败')
+    setHint(`Healer 正在现场诊断，已等待 ${(tick + 1) * 2}s…`, 'muted')
+  }
+  throw new Error('Healer 诊断超时（10 分钟）')
+}
+
+if ($('heal-failed')) {
+  $('heal-failed').addEventListener('click', async () => {
+    if (!state.selected) return
+    const button = $('heal-failed')
+    button.disabled = true
+    setHint('正在唤起 Healer（test_debug 现场诊断），通常需要几十秒…', 'muted')
+    try {
+      const started = await bridge.post('/runs/heal', { id: state.selected, async: true })
+      const result = started?.id ? await waitHealJob(started.id) : started
+      const outcomeLabel =
+        result.outcome === 'spec-fixed'
+          ? `已修复 spec${result.patchSummary ? `：${result.patchSummary}` : ''}`
+          : result.outcome === 'product-bug'
+            ? `确认产品缺陷：${result.fixmeReason || '已标 test.fixme(PRODUCT_BUG)'}`
+            : 'Healer 未能定位（blocked）'
+      setHint(outcomeLabel, result.outcome === 'spec-fixed' ? 'muted' : 'warn')
+      await loadRun(state.selected)
+      await loadRuns()
+    } catch (error) {
+      setHint(error.message)
+    } finally {
+      button.disabled = false
+    }
+  })
 }

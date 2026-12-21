@@ -5,7 +5,14 @@
 面板有两个入口：
 
 - **回归（curated）**：直接执行已配置的 curated spec，不生成 spec，结果按用例统计。
-- **生成（实验态）**：按大纲让 CLI 生成/修复 spec 再执行，质量未达标时运行状态是 `experimental`。
+- **生成（实验态）**：按大纲让 Agent 或 CLI 生成/修复 spec 再执行，质量未达标时运行状态是 `experimental`。
+
+生成有两个引擎（`engine` 配置 / 单次运行 `engine` 入参，默认 `legacy-cli`）：
+
+| 引擎 | 行为 | 状态 |
+| --- | --- | --- |
+| `legacy-cli` | 直接 spawn mom-cli `pipeline`（离线盲生成整份 spec + normalizer 修补） | 默认值，已冻结（见 `mom-cli` 的 FROZEN 标注） |
+| `agent-mcp` | 经 `acp.dispatch` 拉起 Playwright Test Planner / Generator / Healer，注入 `playwright-test` MCP，逐 CASE 一用例一会话生成并验收 | Phase 2 全闭环 |
 
 ## 命名
 
@@ -60,6 +67,14 @@
 | `curatedSpecDir` | curated spec 所在目录；为空时用 `<outputRoot>/scripts` |
 | `curatedSeedScripts` | 可选；curated 回归前按顺序执行的幂等初始化脚本（相对路径按 `curatedSpecDir` 解析，绝对路径原样使用）。预检只校验存在且非空，执行发生在队列启动、Playwright 之前；`noRun: true` 跳过 |
 | `playwrightBin` | Playwright CLI 入口；为空时从 `curatedSpecDir` 解析 `@playwright/test/cli` |
+| `engine` | 生成引擎：`legacy-cli`（默认）或 `agent-mcp`；单次运行可用 `runs.start` 的 `engine` 入参覆盖 |
+| `agentLabel` | agent-mcp 的 Agent 载体名（经 `acp.dispatch` 派发），默认 `opencode` |
+| `agentE2eDir` | agent-mcp 的 e2e 目录，相对 `workspaceDir`，默认 `tests/e2e`；必须落在 `workspaceDir` 内 |
+| `agentSeedSpec` | Project 的 `seed.spec.ts` 路径；为空时探测 `<agentE2eDir>/seed.spec.ts` |
+| `agentPollIntervalMs` | 轮询 `acp.dispatch runs.get` 的间隔，默认 300ms（0–10000） |
+| `agentRunTimeoutMs` | 单个 Agent 会话超时，默认 30 分钟（30s–4h） |
+| `agentMaxGenerateAttempts` | 单个 CASE 的 Generator 最大尝试次数，默认 2（1–5） |
+| `playwrightConfigPath` | 注入 playwright-test MCP 与固化验收的 `playwright.config.ts`；为空时用 `<agentE2eDir>/playwright.config.ts` |
 | `maxConcurrentGenerations` | 生成队列并发，默认 1，可配 1–4（大纲任务与 pipeline 共用） |
 | `generationRetryAttempts` | 插件级 429 重试次数，默认 2（`0` 关闭）；只对执行尚未开始的最终 429 生效 |
 | `generationRetryBaseMs` | 指数退避基数，默认 5000ms（1000–60000），带 ±20% 抖动 |
@@ -83,9 +98,45 @@ manifest `provides` 发布 `scenario.copilot` v1.5.0：
 - `outlines.resolve` / `outlines.associate`
 - `regressions.preflight`
 - `runs.resume`（`action: next | only-failed | regenerate`）
+- `runs.heal`（agent-mcp 的 Healer 入口，见下）
 - `gates.list` / `gates.get`（`subject`）/ `gates.review` / `gates.promote` / `gates.rollback` / `gates.evaluate`
 
 `witops-workbench` 通过宿主能力桥调用这些方法，不直接依赖 HTTP 路由。
+
+## agent-mcp 引擎（Phase 2）
+
+### 三个入口
+
+| 入口 | 行为 |
+| --- | --- |
+| `outlines.generate`（`engine: 'agent-mcp'`） | 经 `acp.dispatch` 启动 Planner（注入 `playwright-test` MCP + PRD/`requirementText` + `targetUrl` + `seed.spec.ts`）→ 产出带 `automatable / manual / unsupported` 标注的 Markdown 大纲 → 写回 `outlinesDir` 并回填 `outlines.manifest.json`（`source: 'agent-planner'`，`contentHash` 是 sha256） |
+| `runs.start`（`engine: 'agent-mcp'`） | 按大纲里 `automatable` 的 CASE 逐个拉起 Generator（一用例一会话，复用 `generation-queue.js` 限流）→ 单 CASE 落盘 `<workspaceDir>/<agentE2eDir>/<outline-slug>/<CASE-id>.spec.ts` → 用 Playwright JSON reporter 执行验收 → 写 `caseResults` / `coverage` / `scriptHash` 与 `solidify` 固化状态，并额外落一条 `kind: 'curated'` 的验收运行作为 curated 证据 |
+| `runs.heal` | `POST /runs/heal`（`{id?, caseId?, specPath?, runReportPath?, tracePath?, errorMessage?, targetUrl?}`）→ 启动 Healer → 返回 `{ runId, caseId, specPath, sessionStatus, outcome, patchSummary, fixmeReason }`，`outcome` ∈ `spec-fixed | product-bug | blocked` |
+
+- `spec-fixed` 会自动重跑验收并落 `curated` 验收运行；`product-bug` 把 `PRODUCT_BUG` 失败分类写进运行（门禁 `open-product-bug` 拦截，供一键建缺陷任务）；`blocked` 不写 patch、不误标缺陷。
+- Healer 返回里刻意不用 `status` 字段名：宿主把带 `status` 的返回值当成 `{status, body}` HTTP 信封，会让路由返回空对象。
+- 生成运行恒为 `experimental`（与 legacy-cli 一致）：固化结论看 `solidify.state`，不要看 `status`。
+
+### 大纲 CASE 标注
+
+`parsePlanCases(markdown)` 只认 `### CASE-NNN 标题` 形式，按段内关键字判定：
+
+- `automatable`（或「可自动化」）→ 逐 CASE 生成；
+- `manual`（或「手工」）→ 不生成，`casePlan.cases[].state = 'manual'`；
+- `unsupported`（或「不支持」）→ 不生成，`state = 'unsupported'`；
+- 未标注默认按 `automatable` 走，但 `annotated: false` 会计入 `automatable` 统计，`outlines.generate` 的返回里带 `annotations: {total, automatable, manual, unsupported, annotated}`。
+
+### 权限边界
+
+- **白名单由 `acp.dispatch` 的 `allowedWriteGlobs` 强制**：Generator 只允许写 `<agentE2eDir>/**` 与该 CASE 自己的 spec 文件；Healer 只允许写它要修的那一个失败 spec。运行后 `acp.dispatch` 用 `git diff --name-only` + `ls-files --others` 校验，越界即该会话 `failed`。
+- 插件侧另有路径校验：`agentE2eDir` 必须落在 `workspaceDir` 内（越界返回 2018），Healer 的 `specPath` 必须落在工作目录内。
+- 取消：`runs.cancel` 对 agent-mcp 运行落 `cancelled` 并同步 `acp.dispatch runs.cancel` 停掉进行中的会话；插件 `onUnload` 时同样取消所有 Agent 会话，避免 MCP/Agent 进程泄漏。
+
+### 面板
+
+- 设置弹窗：生成引擎选择（`cfg-engine`）、Agent 载体（`cfg-agent-label`）、e2e 目录（`cfg-agent-e2e-dir`）、seed 路径、轮询间隔、单会话超时、最大尝试次数、playwright config 路径。
+- 运行列表：引擎徽标（`legacy-cli` / `agent-mcp` / `curated`）与固化状态徽标（已固化 / 固化失败 / 固化待定）。
+- 运行详情：引擎来源行、固化状态行、`CASE 级进度` 区块（标注统计 + 逐 CASE 状态/尝试次数/错误）与「唤起 Healer」按钮（对失败运行可见，调用 `POST /runs/heal`）。
 
 ## 大纲关联与解析
 

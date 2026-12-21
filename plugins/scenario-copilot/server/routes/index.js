@@ -2,7 +2,7 @@ export function registerRoutes(ctx, api) {
   const {
     ASSETS, fs, path, PANEL_DIR, defaultsResult, listOutlines, config, generateOutline,
     saveOutline, resolveBatch, associateOutline, listBindings, listRuns, maxRuns, startRun,
-    summaryOf, runs, text, cancelRun, resumeRun, groups, groupSummary, startRegression,
+    summaryOf, runs, text, cancelRun, resumeRun, healRun, startHealJob, healJobResult, groups, groupSummary, startRegression,
     getRegression, cancelRegression, regressionPreflight, settingsResult, setSettings,
     startOutlineJob, outlineJobResult, curatedPreflightResult, startCuratedRun, generationQueue,
     gateApi,
@@ -96,11 +96,41 @@ export function registerRoutes(ctx, api) {
       return { run: { ...summaryOf(run), logs: run.logs } }
     })
 
-    ctx.http.route('POST', '/cancel', async (request) => cancelRun(request.json().id))
+    // 显式包成 { body }：cancelRun 的返回值带 status 字段，裸返回会被宿主当成
+    // { status, body } HTTP 信封，导致 cancelled 字段丢失。
+    ctx.http.route('POST', '/cancel', async (request) => ({
+      body: cancelRun(request.json().id),
+    }))
 
     ctx.http.route('POST', '/runs/resume', async (request) => ({
       run: await resumeRun(request.json()),
     }))
+
+    // Healer 入口：传 { async: true } 返回 202 任务号供面板轮询（绕开宿主 30s http/request 超时）；
+    // 否则保持同步语义返回 { outcome, patchSummary, fixmeReason }。
+    ctx.http.route('POST', '/runs/heal', async (request) => {
+      try {
+        const body = request.json() ?? {}
+        if (body.async === true) return { status: 202, body: startHealJob(body) }
+        return await healRun(body)
+      } catch (error) {
+        return {
+          status: Number.isInteger(error?.status) ? error.status : 400,
+          body: { error: error?.message || String(error), code: error?.code ?? null },
+        }
+      }
+    })
+
+    ctx.http.route('GET', '/runs/heal', async (request) => {
+      try {
+        return healJobResult(request.query?.id)
+      } catch (error) {
+        return {
+          status: Number.isInteger(error?.status) ? error.status : 404,
+          body: { error: error?.message || String(error), code: error?.code ?? null },
+        }
+      }
+    })
 
     ctx.http.route('GET', '/regressions', async (request) => {
       if (request.query?.id) return { group: await getRegression(request.query.id) }

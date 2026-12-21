@@ -1,4 +1,12 @@
 const SETTINGS_INPUTS = {
+  engine: 'cfg-engine',
+  agentLabel: 'cfg-agent-label',
+  agentE2eDir: 'cfg-agent-e2e-dir',
+  agentSeedSpec: 'cfg-agent-seed-spec',
+  agentPollIntervalMs: 'cfg-agent-poll-interval',
+  agentRunTimeoutMs: 'cfg-agent-run-timeout',
+  agentMaxGenerateAttempts: 'cfg-agent-max-attempts',
+  playwrightConfigPath: 'cfg-playwright-config',
   scenarioRoot: 'cfg-scenario-root',
   workspaceDir: 'cfg-workspace',
   outlinesDir: 'cfg-outlines-dir',
@@ -59,6 +67,7 @@ function renderSettingsEffective(result) {
   // 面板展示的是「本次生成实际会用的开关」：空值等于 canonical 关闭，不要显示成空串。
   const canonicalPack = result?.values?.canonicalPack || ''
   const parts = [
+    `引擎：${result?.values?.engine === 'agent-mcp' ? 'agent-mcp（Playwright Test Agents）' : 'legacy-cli（mom-cli 盲生成，冻结）'}`,
     `CLI：${effective.cliEntry ? '已找到' : '未找到'}`,
     `大纲目录：${effective.outlinesDir || '未配置'}`,
     `可生成大纲：${effective.canGenerateWithLlm ? '是' : '否'}`,

@@ -1,0 +1,305 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  buildOutlineArgs,
+  buildOutlineEnv,
+  buildPipelineArgs,
+  buildPipelineEnv,
+  canonicalEnv,
+  findCliRoot,
+} from '../server/services/engines/legacy-cli.js'
+import {
+  DEFAULT_AGENT,
+  buildGeneratorPrompt,
+  buildHealerPrompt,
+  buildPlannerPrompt,
+  buildPlaywrightMcpServer,
+  createAgentMcpEngine,
+  outlineSeedNotes,
+  parseHealOutcome,
+  parsePlanCases,
+} from '../server/services/engines/agent-mcp.js'
+import { normalizeEngineName } from '../server/services/scenario.js'
+
+test('引擎名归一化：默认 legacy-cli，未知值回落', () => {
+  assert.equal(normalizeEngineName(''), 'legacy-cli')
+  assert.equal(normalizeEngineName('legacy-cli'), 'legacy-cli')
+  assert.equal(normalizeEngineName('agent-mcp'), 'agent-mcp')
+  assert.equal(normalizeEngineName('mom-cli'), 'legacy-cli')
+})
+
+test('legacy-cli：pipeline argv 保持既有契约（--no-run / --resume / --fixtures / --workers）', () => {
+  const base = {
+    cliPath: '/x/dist/bin/scenario-copilot.js',
+    outlinePath: '/outlines/a.md',
+    targetUrl: 'https://app.example.test/#/',
+    workspace: '/ws',
+    specDir: '/out/scripts',
+    scriptPath: '/out/scripts/a.spec.ts',
+    stateKey: 'trellis:T1::a.md',
+    stage: 'execute',
+    config: { maxHealingRetries: 1, testTimeoutMs: 90_000 },
+    input: {},
+    noRun: true,
+  }
+  const args = buildPipelineArgs(base)
+  assert.equal(args[0], base.cliPath)
+  assert.deepEqual(args.slice(1, 5), ['pipeline', '--outline', '/outlines/a.md', '--api-url'])
+  assert.ok(args.includes('--no-run'))
+  assert.ok(args.includes('--test-timeout'))
+  assert.equal(args[args.indexOf('--test-timeout') + 1], '90000')
+
+  // no-run 只在 execute 阶段追加；其它阶段不追加。
+  const verify = buildPipelineArgs({ ...base, stage: 'verify' })
+  assert.ok(!verify.includes('--no-run'))
+
+  const resumed = buildPipelineArgs({
+    ...base,
+    fixturesPath: '/proj/fixtures.json',
+    allowFixtureScripts: true,
+    input: { resume: true, onlyFailed: true, onlyCases: [3, 7], grep: 'CASE' },
+  })
+  assert.ok(resumed.includes('--resume'))
+  assert.ok(resumed.includes('--only-failed'))
+  assert.equal(resumed[resumed.indexOf('--fixtures') + 1], '/proj/fixtures.json')
+  assert.ok(resumed.includes('--allow-fixture-scripts'))
+  assert.equal(resumed[resumed.indexOf('--only-cases') + 1], '3,7')
+  assert.equal(resumed[resumed.indexOf('--grep') + 1], 'CASE')
+})
+
+test('legacy-cli：outline argv 与 outline/pipeline env', () => {
+  const args = buildOutlineArgs({
+    cliPath: '/x/dist/bin/scenario-copilot.js',
+    inputFile: '/tmp/req.md',
+    title: 'T'.repeat(200),
+    notes: '要点',
+    requirementId: 'R1',
+    targetRoute: '#/list',
+    caseCount: 99,
+  })
+  assert.deepEqual(args.slice(0, 4), ['/x/dist/bin/scenario-copilot.js', 'outline', '--json', '--input'])
+  assert.equal(args[args.indexOf('--title') + 1].length, 120)
+  assert.equal(args[args.indexOf('--cases') + 1], '50')
+
+  const outlineEnv = buildOutlineEnv({
+    baseEnv: {},
+    config: { llmApiKey: 'k', llmModel: 'm', canonicalPack: '', outlineTimeoutMs: 60_000 },
+  })
+  assert.equal(outlineEnv.MOM_LLM_API_KEY, 'k')
+  assert.equal(outlineEnv.MOM_LLM_TIMEOUT, '60')
+  assert.deepEqual(canonicalEnv(''), { MOM_CANONICAL_HELPERS: 'none', MOM_CANONICAL_PACK: 'core' })
+
+  const env = buildPipelineEnv({
+    baseEnv: {},
+    config: { timeoutMs: 600_000, canonicalPack: 'sample-app', fixturesBaseUrl: 'https://api.test' },
+    targetUrl: 'https://app.test',
+    username: 'u',
+    password: 'p',
+    orgName: 'o',
+    momRoot: '/mom',
+    fixturesPath: '/proj/fixtures.json',
+    fixtureToken: 'tok',
+  })
+  assert.equal(env.MOM_TARGET_URL, 'https://app.test')
+  assert.equal(env.MOM_TEST_TIMEOUT, '120000')
+  assert.equal(env.MOM_TOKEN, 'tok')
+  assert.equal(env.MOM_FIXTURES, '/proj/fixtures.json')
+  assert.equal(env.MOM_CANONICAL_PACK, 'sample-app')
+  assert.equal(env.MOM_CANONICAL_HELPERS, 'canonical')
+})
+
+test('legacy-cli：findCliRoot 只认已构建的 CLI 目录', async () => {
+  const fs = await import('node:fs')
+  const os = await import('node:os')
+  const path = await import('node:path')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'engine-root-'))
+  try {
+    assert.equal(findCliRoot([dir]), undefined)
+    const built = path.join(dir, 'packages', 'scenario-copilot')
+    fs.mkdirSync(path.join(built, 'dist', 'bin'), { recursive: true })
+    fs.writeFileSync(path.join(built, 'dist', 'bin', 'scenario-copilot.js'), '// cli')
+    assert.equal(findCliRoot([dir, built]), built)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('agent-mcp：CASE 标注解析（automatable / manual / unsupported + 中文）', () => {
+  const markdown = [
+    '# 大纲',
+    '',
+    '### CASE-001 列表筛选',
+    '',
+    '- automatable：走页面筛选与断言',
+    '',
+    '### CASE-002 双会话审批',
+    '',
+    '- unsupported：并发竞态无法构造',
+    '',
+    '### CASE-003 主观视觉判断',
+    '',
+    '- 手工：需人工比对',
+    '',
+    '### CASE-004 未标注用例',
+    '',
+    '1. 打开页面',
+    '',
+    '#### CASE-005 四级标题用例',
+    '',
+    '##### Steps',
+    '1. 兼容四级标题',
+    '- manual：四级标题同样可解析',
+  ].join('\n')
+  const cases = parsePlanCases(markdown)
+  assert.deepEqual(
+    cases.map((item) => [item.id, item.status, item.annotated]),
+    [
+      ['CASE-001', 'automatable', true],
+      ['CASE-002', 'unsupported', true],
+      ['CASE-003', 'manual', true],
+      ['CASE-004', 'automatable', false],
+      ['CASE-005', 'manual', true],
+    ],
+  )
+  assert.equal(outlineSeedNotes('## 前置 seed\n用 seed.spec.ts 进入起始状态').length > 0, true)
+})
+
+test('agent-mcp：MCP server 与三类 Agent prompt 的关键约束', () => {
+  const server = buildPlaywrightMcpServer({ configPath: '/p/playwright.config.ts' })
+  assert.equal(server.name, 'playwright-test')
+  assert.deepEqual(server.args.slice(0, 4), [
+    'playwright',
+    'run-test-mcp-server',
+    '--headless',
+    '-c',
+  ])
+
+  const planner = buildPlannerPrompt({ prdText: 'PRD', targetUrl: 'https://app.test', route: '#/a' })
+  assert.match(planner, /automatable \/ manual \/ unsupported/)
+  assert.match(planner, /planner_setup_page/)
+  assert.match(planner, /#\/a/)
+
+  const generator = buildGeneratorPrompt({
+    caseId: 'CASE-001',
+    caseTitle: '列表',
+    specPath: '/e2e/case-001.spec.ts',
+    targetUrl: 'https://app.test',
+  })
+  assert.match(generator, /generator_write_test/)
+  assert.match(generator, /\/e2e\/case-001\.spec\.ts/)
+  assert.match(generator, /禁止写死 URL 与账号/)
+
+  const healer = buildHealerPrompt({
+    caseId: 'CASE-001',
+    specPath: '/e2e/case-001.spec.ts',
+    errorMessage: 'expect failed',
+  })
+  assert.match(healer, /test_debug/)
+  assert.match(healer, /"outcome":"spec-fixed\|product-bug\|blocked"/)
+  assert.match(healer, /禁止修改业务源码/)
+})
+
+test('agent-mcp：Healer 结论解析与未给结构化输出时回落 blocked', () => {
+  assert.deepEqual(
+    parseHealOutcome('修复完成。\n{"outcome":"spec-fixed","patchSummary":"waitFor 选择器"}'),
+    { outcome: 'spec-fixed', patchSummary: 'waitFor 选择器', fixmeReason: '' },
+  )
+  assert.equal(
+    parseHealOutcome('{"outcome":"product-bug","fixmeReason":"实测 500 vs 预期 200"}').outcome,
+    'product-bug',
+  )
+  assert.match(
+    parseHealOutcome(`await test.fixme('PRODUCT_BUG: 实测 500 vs 预期 200')`).fixmeReason,
+    /实测 500/,
+  )
+  const blocked = parseHealOutcome('环境不可用，未能诊断')
+  assert.equal(blocked.outcome, 'blocked')
+  assert.equal(blocked.patchSummary, '')
+})
+
+test('agent-mcp：runSession 走 acp.dispatch call 并注入 playwright-test MCP', async () => {
+  const calls = []
+  const engine = createAgentMcpEngine({
+    config: {},
+    pollIntervalMs: 1,
+    call: async (method, params) => {
+      calls.push([method, params])
+      if (method === 'runs.start') return { runId: 'run-1' }
+      if (method === 'runs.get') return { runId: 'run-1', status: 'succeeded', summary: 'ok' }
+      return null
+    },
+  })
+  const started = []
+  const { runId, record } = await engine.runSession({
+    label: 'CASE-001',
+    prompt: '生成用例',
+    cwd: '/repo',
+    allowedWriteGlobs: ['tests/e2e/**'],
+    onRunStarted: (info) => started.push(info),
+  })
+  assert.equal(engine.agentLabel(), DEFAULT_AGENT)
+  assert.equal(runId, 'run-1')
+  assert.equal(record.status, 'succeeded')
+  assert.deepEqual(started.map((item) => item.runId), ['run-1'])
+  const [method, params] = calls[0]
+  assert.equal(method, 'runs.start')
+  assert.equal(params.agent, 'opencode')
+  assert.equal(params.cwd, '/repo')
+  assert.deepEqual(params.mcpServers.map((item) => item.name), ['playwright-test'])
+  assert.deepEqual(params.allowedWriteGlobs, ['tests/e2e/**'])
+  assert.equal(engine.inflight.size, 0)
+})
+
+test('agent-mcp：cancel(runId) 只取消目标会话，无参 cancel() 才全量取消', async () => {
+  const cancelled = []
+  const gates = {}
+  const engine = createAgentMcpEngine({
+    config: {},
+    pollIntervalMs: 5,
+    call: async (method, params) => {
+      if (method === 'runs.start') {
+        return { runId: params.label === 'A' ? 'acp-a' : 'acp-b' }
+      }
+      if (method === 'runs.get') {
+        if (gates[params.runId]) return { runId: params.runId, status: 'cancelled' }
+        return { runId: params.runId, status: 'running' }
+      }
+      if (method === 'runs.cancel') {
+        cancelled.push(params.runId)
+        gates[params.runId] = true
+        return { cancelled: true }
+      }
+      return null
+    },
+  })
+
+  const runA = engine.runSession({ label: 'A', prompt: 'p', cwd: '/repo' })
+  const runB = engine.runSession({ label: 'B', prompt: 'p', cwd: '/repo' })
+  while (engine.inflight.size < 2) await new Promise((r) => setTimeout(r, 5))
+
+  await engine.cancel('acp-a')
+  assert.deepEqual(cancelled, ['acp-a'])
+  assert.equal(engine.inflight.has('acp-b'), true)
+  await runA
+
+  await engine.cancel()
+  assert.deepEqual(cancelled, ['acp-a', 'acp-b'])
+  await runB
+  assert.equal(engine.inflight.size, 0)
+})
+
+test('acp.dispatch 不可用时引擎报明确错误（capability 版本 / 缺失）', async () => {
+  const err = new Error('capability 不可用: acp.dispatch')
+  await assert.rejects(
+    async () => {
+      const engine = createAgentMcpEngine({
+        config: {},
+        call: async () => {
+          throw err
+        },
+      })
+      await engine.runSession({ label: 'x', prompt: 'p', cwd: '/repo' })
+    },
+    /capability 不可用: acp\.dispatch/,
+  )
+})

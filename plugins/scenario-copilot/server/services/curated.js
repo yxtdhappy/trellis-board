@@ -136,6 +136,7 @@ export function curatedPreflight({
   specs = [],
   seedScripts = [],
   playwrightBin = '',
+  requireOutlines = true,
 } = {}) {
   const problems = []
   const outlineResults = outlines.map((name) => {
@@ -245,7 +246,7 @@ export function curatedPreflight({
   }
 
   return {
-    ready: problems.length === 0 && outlines.length > 0 && specs.length > 0,
+    ready: problems.length === 0 && (outlines.length > 0 || !requireOutlines) && specs.length > 0,
     outlineDir,
     specDir,
     outlines: outlineResults,

@@ -34,6 +34,7 @@ test('面板资源返回 200 且非空', async () => {
       ['/views/gate.js', 'javascript'],
       ['/views/runs.js', 'javascript'],
       ['/dialogs/outline.js', 'javascript'],
+      ['/dialogs/settings.js', 'javascript'],
       ['/app.js', 'javascript'],
       ['/app.css', 'text/css'],
     ]) {
@@ -74,6 +75,22 @@ test('面板资源返回 200 且非空', async () => {
     assert.match(panel, /id="cfg-fixtures-path"/)
     assert.match(panel, /id="cfg-allow-fixture-scripts"/)
     assert.match(panel, /views\/gate.js/)
+    // Phase 2（agent-mcp）：设置里可选引擎与载体，详情页有 Healer 入口。
+    assert.match(panel, /id="cfg-engine"/)
+    assert.match(panel, /id="cfg-agent-label"/)
+    assert.match(panel, /id="cfg-agent-e2e-dir"/)
+    assert.match(panel, /id="cfg-agent-max-attempts"/)
+    assert.match(panel, /id="cfg-playwright-config"/)
+    assert.match(panel, /id="heal-failed"/)
+    assert.match(runsView, /renderCasePlan/)
+    assert.match(runsView, /solidify/)
+    assert.match(runsView, /CASE 级进度/)
+    assert.match(runsView, /\/runs\/heal/)
+
+    const settingsView = bodies.get('/dialogs/settings.js')
+    assert.ok(settingsView, '未取到 dialogs/settings.js')
+    assert.match(settingsView, /cfg-engine/)
+    assert.match(settingsView, /cfg-agent-label/)
   } finally {
     await http.close()
     await harness.cleanup()

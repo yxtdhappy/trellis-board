@@ -24,6 +24,16 @@ import {
   resolvePlaywrightBin,
 } from './curated.js'
 import { classifyGenerationError, createGenerationQueue } from './generation-queue.js'
+import {
+  buildOutlineArgs,
+  buildOutlineEnv,
+  buildPipelineArgs,
+  buildPipelineEnv,
+  canonicalEnv,
+  findCliRoot,
+} from './engines/legacy-cli.js'
+import { DEFAULT_AGENT } from './engines/agent-mcp.js'
+import { createAgentRunner } from './engines/agent-runner.js'
 import { hasFixtureAuth, resolveFixtureToken } from './fixture-auth.js'
 import {
   createGateBook,
@@ -70,6 +80,17 @@ const DEFAULTS = {
   curatedSeedScripts: [],
   playwrightBin: '',
   // 生成队列：并发与插件级 429 重试（CLI provider 内部另有 MOM_LLM_RETRIES）。
+  // 引擎：legacy-cli = mom-cli 离线盲生成 CLI（Phase 1 保留默认）；agent-mcp = Playwright
+  // Test Agents（Planner/Generator/Healer）+ Playwright MCP 活浏览器闭环。
+  engine: 'legacy-cli',
+  // agent-mcp 载体：经 acp-dispatch 派发的 Agent 命令（默认 opencode）。
+  agentLabel: '',
+  agentPollIntervalMs: 300,
+  agentRunTimeoutMs: 30 * 60_000,
+  agentMaxGenerateAttempts: 2,
+  agentE2eDir: 'tests/e2e',
+  agentSeedSpec: '',
+  playwrightConfigPath: '',
   maxConcurrentGenerations: 1,
   generationRetryAttempts: 2,
   generationRetryBaseMs: 5000,
@@ -157,15 +178,30 @@ function normalizeConfig(raw = {}) {
       Number.isFinite(Number(raw.llmRetries)) && Number(raw.llmRetries) >= 0
         ? Math.max(0, Math.min(10, Math.round(Number(raw.llmRetries))))
         : DEFAULTS.llmRetries,
+    engine: normalizeEngineName(raw.engine),
+    agentLabel: text(raw.agentLabel),
+    agentE2eDir: text(raw.agentE2eDir) || DEFAULTS.agentE2eDir,
+    agentSeedSpec: text(raw.agentSeedSpec),
+    playwrightConfigPath: text(raw.playwrightConfigPath),
+    agentPollIntervalMs:
+      Number.isFinite(Number(raw.agentPollIntervalMs)) && Number(raw.agentPollIntervalMs) >= 0
+        ? Math.max(0, Math.min(10_000, Math.round(Number(raw.agentPollIntervalMs))))
+        : DEFAULTS.agentPollIntervalMs,
+    agentRunTimeoutMs:
+      Number.isFinite(Number(raw.agentRunTimeoutMs)) && Number(raw.agentRunTimeoutMs) > 0
+        ? Math.max(30_000, Math.min(4 * 60 * 60_000, Math.round(Number(raw.agentRunTimeoutMs))))
+        : DEFAULTS.agentRunTimeoutMs,
+    agentMaxGenerateAttempts:
+      Number.isFinite(Number(raw.agentMaxGenerateAttempts)) &&
+      Number(raw.agentMaxGenerateAttempts) >= 0
+        ? Math.max(1, Math.min(5, Math.round(Number(raw.agentMaxGenerateAttempts))))
+        : DEFAULTS.agentMaxGenerateAttempts,
     ...gateConfigFields(raw),
   }
 }
 
-/**
- * 门禁策略字段：归一化只做一次（gate.js 的 normalizeGatePolicy），避免两处 clamp 漂移。
- */
-function gateConfigFields(raw = {}) {
-  const policy = normalizeGatePolicy({
+function gatePolicyFromConfig(raw = {}) {
+  return normalizeGatePolicy({
     generatedRatio: raw.gateGeneratedRatio,
     generatedDelta: raw.gateGeneratedDelta,
     curatedGateMinCases: raw.curatedGateMinCases,
@@ -173,6 +209,13 @@ function gateConfigFields(raw = {}) {
     requireSeedHash: raw.gateRequireSeedHash,
     quarantineGreenRuns: raw.quarantineGreenRuns,
   })
+}
+
+/**
+ * 门禁策略字段：归一化只做一次（gate.js 的 normalizeGatePolicy），避免两处 clamp 漂移。
+ */
+function gateConfigFields(raw = {}) {
+  const policy = gatePolicyFromConfig(raw)
   return {
     gateGeneratedRatio: policy.generatedRatio,
     gateGeneratedDelta: policy.generatedDelta,
@@ -192,11 +235,7 @@ function text(value, fallback = '') {
  * 防止宿主继承的 `MOM_CANONICAL_PACK=sample-app` 悄悄带进示例应用文案改写。
  * 非空 pack 显式启用（HELPERS=canonical 覆盖继承的 none），不静默回退。
  */
-export function canonicalEnv(canonicalPack = '') {
-  const pack = text(canonicalPack)
-  if (!pack) return { MOM_CANONICAL_HELPERS: 'none', MOM_CANONICAL_PACK: 'core' }
-  return { MOM_CANONICAL_PACK: pack, MOM_CANONICAL_HELPERS: 'canonical' }
-}
+export { canonicalEnv }
 
 function parseList(value) {
   if (Array.isArray(value)) {
@@ -239,6 +278,20 @@ function requirementNumbers(subject) {
 }
 
 const OUTLINE_MANIFEST = 'outlines.manifest.json'
+
+/** 引擎名归一化：未知值回落到 legacy-cli，保证老配置与老测试行为不变。 */
+export function normalizeEngineName(value) {
+  const name = text(value)
+  return name === 'agent-mcp' ? 'agent-mcp' : 'legacy-cli'
+}
+
+/**
+ * 判断一次运行由哪个引擎执行。agent-mcp 只在显式开启（配置或输入）时启用；
+ * legacy-cli 永远是默认，输入里的 engine 可用于单次运行切换（面板/测试）。
+ */
+function engineOf(config, input) {
+  return normalizeEngineName(text(input?.engine) || config.engine)
+}
 
 function outlineDirOf(config) {
   const configured = text(config.outlinesDir)
@@ -345,6 +398,8 @@ function summaryOf(run) {
     regressionName: run.regressionName || '',
     status: run.status,
     kind: run.kind === 'curated' ? 'curated' : 'generated',
+    // 引擎来源：老记录没有 engine 字段，按 legacy-cli 读；curated 运行恒执行既有 spec。
+    engine: run.kind === 'curated' ? 'curated' : run.engine || 'legacy-cli',
     subject: run.subject,
     subjectKey: run.subjectKey || '',
     requirementId: run.requirementId || '',
@@ -364,6 +419,10 @@ function summaryOf(run) {
     qualityBlock: run.qualityBlock || null,
     // heal 统计只在结果行上报时才有值；为 null 表示“本次没有 heal 记录”，不是 0/0/0。
     heal: run.heal || null,
+    // agent-mcp：每 CASE 的生成/固化进度 + 固化状态（curated 验收是否已触发）。
+    casePlan: run.casePlan || null,
+    solidify: run.solidify || null,
+    curatedRunId: run.curatedRunId || '',
     queue: run.queue || null,
     specEnvWarning: run.specEnvWarning || '',
     placeholderSteps: run.placeholderSteps || 0,
@@ -638,7 +697,7 @@ export async function startScenario(ctx) {
       load: () => ctx.store.get('promotions').catch(() => null),
       save: (records) => ctx.store.set('promotions', records),
       locate: locateGateSubject,
-      policy: () => normalizeGatePolicy(config),
+      policy: () => gatePolicyFromConfig(config),
       publish: (event, payload) =>
         ctx.events.publish(`scenario-copilot/gate.${event}`, payload).catch(() => {}),
     })
@@ -745,15 +804,7 @@ export async function startScenario(ctx) {
 
     /** 生效中的门禁策略（归一化后），面板与 `GET /gates` 都读同一个值。 */
     function gatePolicyView() {
-      const value = normalizeGatePolicy(config)
-      return {
-        generatedRatio: value.generatedRatio,
-        generatedDelta: value.generatedDelta,
-        curatedGateMinCases: value.curatedGateMinCases,
-        evidenceTtlHours: value.evidenceTtlHours,
-        requireSeedHash: value.requireSeedHash,
-        quarantineGreenRuns: value.quarantineGreenRuns,
-      }
+      return gatePolicyFromConfig(config)
     }
 
     /**
@@ -1133,9 +1184,7 @@ export async function startScenario(ctx) {
 
     function resolveRoot() {
       const candidates = scenarioRootCandidates()
-      const root = candidates.find((candidate) =>
-        fs.existsSync(path.join(candidate, 'dist', 'bin', 'scenario-copilot.js')),
-      )
+      const root = findCliRoot(candidates)
       if (!root) {
         throw ctx.error(
           2001,
@@ -1499,6 +1548,21 @@ export async function startScenario(ctx) {
       const noRun =
         input.noRun === true ||
         (input.noRun !== false && !username && !password && !config.storageState)
+      const engineName = engineOf(config, input)
+      if (engineName === 'agent-mcp') {
+        return startAgentRun({
+          subject,
+          task,
+          binding,
+          manifest,
+          outlineName,
+          outlinePath,
+          outlineValidation,
+          targetUrl,
+          resolution,
+          input,
+        })
+      }
       const scenarioRoot = resolveRoot()
       const momRoot = path.resolve(scenarioRoot, '../..')
       const workspace = workspaceDir()
@@ -1534,90 +1598,42 @@ export async function startScenario(ctx) {
         : 'execute'
       const scriptPath = path.join(specDir, `${slugify(testVersion)}.spec.ts`)
       const knowledgePath = text(config.knowledgePath)
-      const args = [
-        cliPath,
-        'pipeline',
-        '--outline',
-        outlinePath,
-        '--api-url',
-        targetUrl,
-        '--workspace',
-        workspace,
-        '--spec-dir',
-        specDir,
-        '--output',
-        scriptPath,
-        '--state-key',
-        stateKey,
-        '--stop-after',
-        stage,
-      ]
-      // JSON 走组件契约；markdown/text 走生成阶段的领域知识，二者不互斥。
-      if (knowledgePath && fs.existsSync(knowledgePath)) {
-        if (/\.json$/i.test(knowledgePath)) {
-          args.push('--app-contract', knowledgePath)
-        } else {
-          args.push('--knowledge', knowledgePath)
-        }
-      }
-      args.push('--max-healing', String(Number(config.maxHealingRetries ?? 1)))
-      // fixture registry 由项目维护；插件不解析它，只把路径和开关交给 core。
+      // fixture registry 由项目维护；插件不解析它，只把路径和开关交给引擎。
       const fixturesPath = text(config.fixturesPath)
-      if (fixturesPath) {
-        args.push('--fixtures', path.resolve(fixturesPath))
-        if (config.allowFixtureScripts === true) args.push('--allow-fixture-scripts')
+      const args = buildPipelineArgs({
+        cliPath,
+        outlinePath,
+        targetUrl,
+        workspace,
+        specDir,
+        scriptPath,
+        stateKey,
+        stage,
+        knowledgePath,
+        fixturesPath,
+        allowFixtureScripts: config.allowFixtureScripts === true,
+        config,
+        input,
+        noRun,
+      })
+      // 项目 fixture 模板用 {{env.MOM_TOKEN}} 调后端接口：优先显式 token，否则用 fixture 专用
+      // 账号登录换 token（登录失败直接下发失败，不静默跑出缺鉴权的运行）。
+      // 两者都没配时不注入：只用 fixtures 做数据隔离、不需要 HTTP token 的项目保持旧行为。
+      let fixtureToken = ''
+      if (fixturesPath && hasFixtureAuth(config, secretValues)) {
+        fixtureToken = await resolveFixtureToken(config, secretValues)
       }
-      if (input.resume === true) args.push('--resume')
-      if (input.regenerate === true) args.push('--regenerate')
-      if (input.onlyFailed === true) args.push('--only-failed')
-      const onlyCases = parseList(input.onlyCases || input.caseIndexes)
-        .map((value) => Number(value))
-        .filter((value) => Number.isInteger(value) && value > 0)
-      if (onlyCases.length) args.push('--only-cases', onlyCases.join(','))
-      if (text(input.grep)) args.push('--grep', text(input.grep))
-      // 用例级超时与并发：以前把流水线总预算（15 分钟）当成单用例超时，
-      // 一个卡住的用例就能吃掉整轮执行时间。
-      const testTimeout = Number(input.testTimeoutMs ?? config.testTimeoutMs)
-      if (Number.isFinite(testTimeout) && testTimeout > 0) args.push('--test-timeout', String(testTimeout))
-      const workers = Number(input.workers ?? config.workers)
-      if (Number.isFinite(workers) && workers > 0) args.push('--workers', String(workers))
-      if (noRun && stage === 'execute') args.push('--no-run')
-      const env = {
-        ...process.env,
-        MOM_TARGET_URL: targetUrl,
-        MOM_USERNAME: username,
-        MOM_PASSWORD: password,
-        MOM_ORG_NAME: text(input.orgName) || config.orgName,
-        NODE_PATH: [path.join(momRoot, 'node_modules'), process.env.NODE_PATH]
-          .filter(Boolean)
-          .join(path.delimiter),
-        MOM_TEST_TIMEOUT: String(Math.min(config.timeoutMs, 120_000)),
-      }
-      if (config.storageState && fs.existsSync(config.storageState)) {
-        env.MOM_STORAGE_STATE = config.storageState
-      }
-      if (fixturesPath) {
-        env.MOM_FIXTURES = path.resolve(fixturesPath)
-        if (config.fixturesBaseUrl) env.MOM_FIXTURE_BASE_URL = config.fixturesBaseUrl
-        // 项目 fixture 模板用 {{env.MOM_TOKEN}} 调后端接口：优先显式 token，否则用 fixture 专用
-        // 账号登录换 token（登录失败直接下发失败，不静默跑出缺鉴权的运行）。
-        // 两者都没配时不注入：只用 fixtures 做数据隔离、不需要 HTTP token 的项目保持旧行为。
-        if (hasFixtureAuth(config, secretValues)) {
-          env.MOM_TOKEN = await resolveFixtureToken(config, secretValues)
-        }
-        if (config.allowFixtureScripts === true) env.MOM_ALLOW_FIXTURE_SCRIPTS = '1'
-      }
-      if (config.llmApiKey) env.MOM_LLM_API_KEY = config.llmApiKey
-      if (config.llmBaseUrl) env.MOM_LLM_BASE_URL = config.llmBaseUrl
-      if (config.llmModel) env.MOM_LLM_MODEL = config.llmModel
-      if (config.maxTokens) env.MOM_LLM_MAX_TOKENS = String(config.maxTokens)
-      if (config.effort) env.MOM_LLM_EFFORT = config.effort
-      if (config.effortField) env.MOM_LLM_EFFORT_FIELD = config.effortField
-      env.MOM_GEN_CHUNK_CASES = String(config.genChunkCases || 2)
-      Object.assign(env, canonicalEnv(config.canonicalPack))
-      // CLI provider 内部的 429 重试次数；插件级只对最终 429 再试，避免双层叠乘。
-      env.MOM_LLM_RETRIES = String(config.llmRetries)
-      env.MOM_LLM_RETRY_BASE_MS = String(config.generationRetryBaseMs)
+      const env = buildPipelineEnv({
+        baseEnv: process.env,
+        config,
+        targetUrl,
+        username,
+        password,
+        orgName: text(input.orgName) || config.orgName,
+        momRoot,
+        fixturesPath,
+        fixtureToken,
+      })
       const id = `sc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
       const run = {
         id,
@@ -1669,6 +1685,7 @@ export async function startScenario(ctx) {
         error: null,
         logs: '',
         attempt: 0,
+        engine: engineName,
         plan: { cliPath, args, env, cwd: momRoot },
       }
       runs.set(id, run)
@@ -1767,6 +1784,7 @@ export async function startScenario(ctx) {
       })
     }
 
+
     /** 只有"执行尚未开始"的最终 429 才自动重试（审计 R10）。 */
     function shouldRetryGeneration(run, exitCode) {
       if (run.cancelRequested) return false
@@ -1846,6 +1864,7 @@ export async function startScenario(ctx) {
       if (text(config.username)) env.MOM_USERNAME = text(config.username)
       if (text(config.password)) env.MOM_PASSWORD = text(config.password)
       if (text(config.orgName)) env.MOM_ORG_NAME = text(config.orgName)
+      if (text(config.storageState)) env.MOM_STORAGE_STATE = path.resolve(text(config.storageState))
       return env
     }
 
@@ -2138,6 +2157,14 @@ export async function startScenario(ctx) {
 
     // 面板「配置」持久化的字段：密钥（llmApiKey/password）不进 store，只报是否存在。
     const SETTINGS_FIELDS = [
+      'engine',
+      'agentLabel',
+      'agentE2eDir',
+      'agentSeedSpec',
+      'agentPollIntervalMs',
+      'agentRunTimeoutMs',
+      'agentMaxGenerateAttempts',
+      'playwrightConfigPath',
       'scenarioRoot',
       'workspaceDir',
       'outlinesDir',
@@ -2202,6 +2229,11 @@ export async function startScenario(ctx) {
           fixturesPassword: Boolean(config.fixturesPassword),
         },
         effective: {
+          engine: normalizeEngineName(config.engine),
+          agentLabel: text(config.agentLabel) || DEFAULT_AGENT,
+          agentE2eDir: text(config.agentE2eDir),
+          agentSeedSpec: text(config.agentSeedSpec),
+          agentMaxGenerateAttempts: config.agentMaxGenerateAttempts,
           scenarioRoot: text(config.scenarioRoot),
           outlinesDir: text(config.outlinesDir),
           workspaceDir: workspaceDir(),
@@ -2385,6 +2417,16 @@ export async function startScenario(ctx) {
         finish(run, 'cancelled', null, null)
         return { cancelled: true, status: run.status }
       }
+      // agent-mcp：只取消该 run 当前正在执行的 ACP 会话，不波及其他并发任务。
+      if (!child && run.engine === 'agent-mcp') {
+        // 先落终态再取消会话：finish 只接受 queued/running/retrying，
+        // 提前把 status 改成 cancelled 会让收尾逻辑直接 return。
+        run.cancelRequested = true
+        appendLog(run, '\n[scenario-copilot] 已请求取消 Agent 会话\n')
+        finish(run, 'cancelled', null, null)
+        void cancelAgentRun(run).catch(() => {})
+        return { cancelled: true, status: run.status }
+      }
       if (!child) return { cancelled: false, status: run.status }
       // 标记后 kill：close 回调仍会走到 finish，那里据此把终态定成 cancelled。
       run.cancelRequested = true
@@ -2394,27 +2436,13 @@ export async function startScenario(ctx) {
     }
 
     function cliEntry() {
-      const root = scenarioRootCandidates().find((candidate) =>
-        fs.existsSync(path.join(candidate, 'dist', 'bin', 'scenario-copilot.js')),
-      )
+      const root = findCliRoot(scenarioRootCandidates())
       return root ? path.join(root, 'dist', 'bin', 'scenario-copilot.js') : ''
     }
 
     function outlineEnv() {
-      const env = { ...process.env }
-      if (config.llmApiKey) env.MOM_LLM_API_KEY = config.llmApiKey
-      if (config.llmBaseUrl) env.MOM_LLM_BASE_URL = config.llmBaseUrl
-      if (config.llmModel) env.MOM_LLM_MODEL = config.llmModel
-      if (config.maxTokens) env.MOM_LLM_MAX_TOKENS = String(config.maxTokens)
-      if (config.effort) env.MOM_LLM_EFFORT = config.effort
-      if (config.effortField) env.MOM_LLM_EFFORT_FIELD = config.effortField
-      env.MOM_GEN_CHUNK_CASES = String(config.genChunkCases || 2)
-      // 与 pipeline spawn 保持同一套 canonical 开关：空配置钉到 core/none，避免宿主泄漏。
-      Object.assign(env, canonicalEnv(config.canonicalPack))
-      env.MOM_LLM_TIMEOUT = String(Math.round(config.outlineTimeoutMs / 1000))
-      env.MOM_LLM_RETRIES = String(config.llmRetries)
-      env.MOM_LLM_RETRY_BASE_MS = String(config.generationRetryBaseMs)
-      return env
+      // env 组装收敛在 legacy-cli 引擎适配器，scenario.js 不再直接拼 LLM/canonical 变量。
+      return buildOutlineEnv({ config })
     }
 
     // 生成大纲只读 stdout：CLI 的日志一律走 stderr，--json 输出才是协议。
@@ -2456,32 +2484,31 @@ export async function startScenario(ctx) {
     }
 
     async function generateOutline(input = {}) {
+      if (engineOf(config, input) === 'agent-mcp') return generateAgentOutline(input)
       const cliPath = cliEntry()
       if (!cliPath) {
         throw ctx.error(2005, '未找到 scenario-copilot CLI，请检查配置 scenarioRoot 并先构建 dist')
       }
-      const args = [cliPath, 'outline', '--json']
       let tempDir = ''
       try {
         const requirementText = String(input.requirementText ?? '').trim()
+        let inputFile = ''
         if (requirementText) {
           tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'scenario-outline-'))
-          const tempFile = path.join(tempDir, 'requirement.md')
-          fs.writeFileSync(tempFile, requirementText, 'utf8')
-          args.push('--input', tempFile)
+          inputFile = path.join(tempDir, 'requirement.md')
+          fs.writeFileSync(inputFile, requirementText, 'utf8')
         }
-        if (text(input.title)) args.push('--title', text(input.title).slice(0, 120))
-        if (text(input.notes)) args.push('--text', text(input.notes).slice(0, 40_000))
-        if (text(input.requirementId)) args.push('--requirement-id', text(input.requirementId))
-        if (text(input.targetRoute)) args.push('--route', text(input.targetRoute))
-        const knowledge = text(config.knowledgePath)
-        if (knowledge && fs.existsSync(knowledge)) args.push('--knowledge', knowledge)
-        const caseCount = Number(input.caseCount)
-        // 不再硬压到 8 个：大需求（如 F1–F9 + AC 清单）需要十几到几十个用例，
-        // 上限交给 CLI 统一收敛（1–50）。
-        if (Number.isFinite(caseCount) && caseCount > 0) {
-          args.push('--cases', String(Math.min(50, Math.round(caseCount))))
-        }
+        // 用例数不再硬压到 8 个：上限交给 CLI 统一收敛（1–50）。
+        const args = buildOutlineArgs({
+          cliPath,
+          inputFile,
+          title: text(input.title),
+          notes: text(input.notes),
+          requirementId: text(input.requirementId),
+          targetRoute: text(input.targetRoute),
+          knowledgePath: text(config.knowledgePath),
+          caseCount: Number(input.caseCount),
+        })
         const stdout = await runCliJson(args, config.outlineTimeoutMs)
         const start = stdout.indexOf('{')
         if (start < 0) throw new Error('scenario-copilot 未返回 JSON')
@@ -2734,10 +2761,46 @@ export async function startScenario(ctx) {
       return summaryOf(next)
     }
 
+    const {
+      startAgentRun,
+      healRun,
+      startHealJob,
+      healJobResult,
+      generateAgentOutline,
+      cancelAgentRun,
+      dispose: disposeAgentRunner,
+    } = createAgentRunner({
+      ctx,
+      config,
+      runs,
+      children,
+      generationQueue,
+      gateBook,
+      workspaceDir,
+      outputRoot,
+      outlineDirOf,
+      outlineStem,
+      slugify,
+      testVersionStamp,
+      text,
+      tail,
+      taskNumbers,
+      requirementNumbers,
+      bindingStorageKey,
+      appendLog,
+      finish,
+      persist,
+      prune,
+      curatedEnv,
+      gateSnapshotFor,
+      withRunReport,
+      saveOutline,
+    })
+
     registerRoutes(ctx, {
       ASSETS, fs, path, PANEL_DIR, defaultsResult, listOutlines, config, generateOutline,
       saveOutline, resolveBatch, associateOutline, listBindings, listRuns, maxRuns, startRun,
-      summaryOf, runs, text, cancelRun, resumeRun, groups, groupSummary, startRegression,
+      summaryOf, runs, text, cancelRun, resumeRun, healRun, startHealJob, healJobResult, groups, groupSummary, startRegression,
       getRegression, cancelRegression, regressionPreflight, settingsResult, setSettings,
       startOutlineJob, outlineJobResult, curatedPreflightResult, startCuratedRun,
       generationQueue, gateApi,
@@ -2754,6 +2817,7 @@ export async function startScenario(ctx) {
       'runs.start': async (params) => summaryOf(await startRun(params)),
       'runs.cancel': async (params) => cancelRun(params?.id),
       'runs.resume': async (params) => resumeRun(params),
+      'runs.heal': async (params) => healRun(params),
       'regressions.start': async (params) => startRegression(params),
       'regressions.get': async (params) => getRegression(params?.id),
       'regressions.cancel': async (params) => cancelRegression(params?.id),
@@ -2775,6 +2839,8 @@ export async function startScenario(ctx) {
       generationQueue.dispose()
       for (const child of children.values()) child.kill('SIGTERM')
       children.clear()
+      // MCP / Agent 会话进程由 acp.dispatch 托管，插件停止时同步取消，避免泄漏。
+      void disposeAgentRunner().catch(() => {})
     })
 
 }

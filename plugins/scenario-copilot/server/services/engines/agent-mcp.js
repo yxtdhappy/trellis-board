@@ -1,0 +1,344 @@
+/**
+ * agent-mcp 引擎：Playwright Test Agents（Planner / Generator / Healer）+ Playwright MCP
+ * 的活浏览器闭环。
+ *
+ * 与 legacy-cli 的差别：不再离线分 chunk 盲写整份 spec，而是每个 CASE 单独拉起一个
+ * Agent 会话，经 playwright-test MCP 在真实页面验证后固化为原生 `*.spec.ts`；
+ * 插件只负责发上下文（大纲 / 用例 / URL / seed / 报告路径）与收产物。
+ *
+ * 底层传输走 acp-dispatch 的 `acp.dispatch` capability（runs.start / runs.get / runs.cancel），
+ * 不在插件里绑死某个 CLI。
+ */
+
+// 默认使用支持 ACP 协议的 opencode（`opencode acp`）；可按需配置其他 ACP 兼容 CLI。
+const DEFAULT_AGENT = 'opencode'
+const DEFAULT_E2E_DIR = 'tests/e2e'
+const POLL_INTERVAL_MS = 300
+const CAPABILITY_TIMEOUT_MS = 30_000
+
+function text(value, fallback = '') {
+  return typeof value === 'string' ? value.trim() : fallback
+}
+
+function slugify(value) {
+  return (
+    String(value || 'case')
+      .replace(/[^\w\u4e00-\u9fa5.-]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 60) || 'case'
+  )
+}
+
+/** playwright-test MCP server 的注入配置（acp.dispatch 透传给 session/new.mcpServers）。 */
+export function buildPlaywrightMcpServer({ configPath = '', extraArgs = [] } = {}) {
+  const args = ['playwright', 'run-test-mcp-server', '--headless']
+  if (configPath) args.push('-c', configPath)
+  args.push(...extraArgs)
+  return {
+    name: 'playwright-test',
+    command: process.platform === 'win32' ? 'npx.cmd' : 'npx',
+    args,
+  }
+}
+
+/**
+ * 解析大纲中的 CASE 标注：支持 `##` ~ `###### CASE-001 标题`（兼容官方 Planner 的
+ * `#### CASE-001` 层级），并在正文内识别 `automatable` / `manual` / `unsupported`
+ * （或中文 可自动化 / 手工 / 不支持）。返回 `[{ id, title, status, annotated }]`。
+ */
+export function parsePlanCases(markdown) {
+  const content = String(markdown ?? '').replace(/\r\n/g, '\n')
+  const lines = content.split('\n')
+  const cases = []
+  let current = null
+  const flush = () => {
+    if (!current) return
+    const body = current.body.join('\n')
+    const match =
+      /\b(automatable|manual|unsupported)\b/i.exec(body) ||
+      /(可自动化|手工|不支持)/.exec(body)
+    let status = 'automatable'
+    if (match) {
+      const raw = (match[1] || match[0]).toLowerCase()
+      status =
+        raw === 'manual' || raw === '手工'
+          ? 'manual'
+          : raw === 'unsupported' || raw === '不支持'
+            ? 'unsupported'
+            : 'automatable'
+    }
+    cases.push({
+      id: current.id,
+      title: current.title,
+      status,
+      annotated: Boolean(match),
+      body: body.trim(),
+      line: current.line,
+    })
+    current = null
+  }
+  lines.forEach((line, index) => {
+    const trimmed = line.trim()
+    const heading = /^(#{2,6})\s+(CASE-\d+)\s*(.*)$/.exec(trimmed)
+    if (heading) {
+      flush()
+      current = {
+        level: heading[1].length,
+        id: heading[2].toUpperCase(),
+        title: heading[3].trim() || heading[2].toUpperCase(),
+        body: [],
+        line: index + 1,
+      }
+      return
+    }
+    if (current) {
+      const nextHeading = /^(#{1,6})\s+/.exec(trimmed)
+      if (nextHeading && nextHeading[1].length <= current.level) {
+        flush()
+        return
+      }
+      current.body.push(line)
+    }
+  })
+  flush()
+  return cases
+}
+
+/** 大纲里声明的前置 seed / 共享数据约束（给 Generator 提示用）。 */
+export function outlineSeedNotes(markdown) {
+  const content = String(markdown ?? '')
+  const match = /(?:^|\n)\s*(?:>+\s*)?(?:#{1,6}\s*)?\*{0,2}(?:前置|seed)[^\n]*\n([\s\S]{0,600})/i.exec(
+    content,
+  )
+  return match ? match[1].trim() : ''
+}
+
+export function buildPlannerPrompt({
+  prdText = '',
+  targetUrl = '',
+  seedPath = '',
+  outlineName = '',
+  e2eDir = DEFAULT_E2E_DIR,
+  existingPlan = '',
+  route = '',
+} = {}) {
+  return [
+    '你是 Playwright Test Planner。按官方 playwright-test-planner 模板探索真实页面并产出测试计划。',
+    '',
+    '硬约束：',
+    '1. 先调用 planner_setup_page 进入起始状态，再用 browser_* 工具探索（若环境通过 execute/search 挂载 MCP，检索 playwright-test 命名空间，如 tools["playwright-test"].planner_setup_page）。',
+    '2. 逐条对照 PRD 验收点，用 `### CASE-NNN 标题` 标题格式列出用例，并标注 automatable / manual / unsupported',
+    '   （并发竞态、双会话审批等不可构造场景标 unsupported；需要人工判断的标 manual）。',
+    '3. 写清前置 seed 依赖；禁止修改共享 seed 数据；禁止写任何业务代码。',
+    `4. 把 Markdown 计划写入 \`${outlineName || '<outlinesDir>/plan.md'}\`，不要写到其它目录。`,
+    '',
+    `目标地址：${targetUrl || '（未提供）'}`,
+    route ? `目标路由：${route}` : '',
+    `e2e 目录：${e2eDir}`,
+    seedPath ? `seed spec：${seedPath}（先用它进入起始状态）` : '',
+    existingPlan ? `已有大纲（如需沿用可在此基础上补标注）：\n${existingPlan.slice(0, 12_000)}` : '',
+    prdText ? `PRD 原文：\n${prdText.slice(0, 16_000)}` : '',
+    '',
+    '完成后只回复简短摘要（写入的文件路径 + 各 CASE 标注统计）。',
+  ]
+    .filter(Boolean)
+    .join('\n')
+}
+
+export function buildGeneratorPrompt({
+  caseId,
+  caseTitle,
+  caseBody = '',
+  targetUrl = '',
+  seedPath = '',
+  specPath = '',
+  e2eDir = DEFAULT_E2E_DIR,
+  seedNotes = '',
+  attempt = 1,
+} = {}) {
+  return [
+    '你是 Playwright Test Generator。只处理下面这一个 CASE，用官方 playwright-test-generator 模板：',
+    'generator_setup_page → 逐步执行并用 browser_verify_* 校验 → generator_read_log → generator_write_test（若环境通过 execute/search 挂载 MCP，检索 tools["playwright-test"].*）。',
+    '',
+    '硬约束：',
+    `1. 只允许写入 \`${specPath}\`（以及同目录必要 fixture）；禁止修改业务源码、seed、playwright.config。`,
+    '2. 必须真实执行过每一步再写测试；禁止猜测选择器；禁止写死 URL 与账号（从环境变量读取）。',
+    '3. 写完立即用 playwright 运行该文件确认跑绿；不绿不算完成。',
+    '4. 破坏性操作只在隔离 fixture 上执行，并做清理。',
+    '5. 不要改动断言强弱来迁就失败；页面与 PRD 不符时报告产品缺陷。',
+    '',
+    `CASE：${caseId} ${caseTitle}`,
+    `目标地址：${targetUrl || '（未提供）'}`,
+    `e2e 目录：${e2eDir}`,
+    seedPath ? `seed spec（进入起始状态）：${seedPath}` : '',
+    seedNotes ? `前置 seed 依赖：\n${seedNotes}` : '',
+    attempt > 1 ? `这是第 ${attempt} 次生成尝试，上一次未通过，请先诊断再动手。` : '',
+    caseBody ? `CASE 步骤：\n${caseBody.slice(0, 8000)}` : '',
+    '',
+    `最终产物文件：${specPath}`,
+  ]
+    .filter(Boolean)
+    .join('\n')
+}
+
+export function buildHealerPrompt({
+  caseId,
+  caseTitle,
+  specPath,
+  runReportPath = '',
+  tracePath = '',
+  errorMessage = '',
+  targetUrl = '',
+  seedPath = '',
+} = {}) {
+  return [
+    '你是 Playwright Test Healer。用 test_list / test_run / test_debug 在失败现场定位问题（若环境通过 execute/search 挂载 MCP，检索 tools["playwright-test"].*）。',
+    '',
+    '硬约束：',
+    `1. 只允许修改失败的 spec：\`${specPath}\`；禁止修改业务源码（packages/、src/ 等）。`,
+    '2. 禁止改弱断言来变绿；确认是产品缺陷时改为 test.fixme("PRODUCT_BUG: <实测 vs 预期>") 并注释原因。',
+    '3. 只修 locator / 等待策略 / 数据准备，不重写整份测试。',
+    '4. 最终回复必须包含一行 JSON：',
+    '   {"outcome":"spec-fixed|product-bug|blocked","patchSummary":"...","fixmeReason":"..."}',
+    '',
+    `CASE：${caseId || ''} ${caseTitle || ''}`,
+    `spec：${specPath}`,
+    runReportPath ? `运行报告：${runReportPath}` : '',
+    tracePath ? `失败 trace：${tracePath}` : '',
+    errorMessage ? `失败信息：${errorMessage.slice(0, 4000)}` : '',
+    targetUrl ? `目标地址：${targetUrl}` : '',
+    seedPath ? `seed spec：${seedPath}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n')
+}
+
+/** 从 Agent 最终回复里解析 Healer 结构化结论。 */
+export function parseHealOutcome(summary = '') {
+  const value = String(summary ?? '')
+  const candidates = (value.match(/\{[^{}]*\}/g) || []).reverse()
+  for (const candidate of candidates) {
+    try {
+      const parsed = JSON.parse(candidate)
+      if (parsed && typeof parsed === 'object' && typeof parsed.outcome === 'string') {
+        const outcome = ['spec-fixed', 'product-bug', 'blocked'].includes(parsed.outcome)
+          ? parsed.outcome
+          : 'blocked'
+        return {
+          outcome,
+          patchSummary: text(parsed.patchSummary),
+          fixmeReason: text(parsed.fixmeReason),
+        }
+      }
+    } catch {
+      // 继续尝试更靠前的 `{`。
+    }
+  }
+  if (/PRODUCT_BUG/i.test(value)) {
+    const match = /test\.fixme\(\s*['"`]PRODUCT_BUG:?\s*([^'"`]*)['"`]/.exec(value)
+    return { outcome: 'product-bug', patchSummary: '', fixmeReason: text(match?.[1]) }
+  }
+  return { outcome: 'blocked', patchSummary: '', fixmeReason: '' }
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+/**
+ * 创建 agent-mcp 引擎实例。`call(method, params)` 由 scenario.js 注入
+ * （通常是 ctx.capabilities.call('acp.dispatch', method, params) 的薄封装）。
+ */
+export function createAgentMcpEngine({
+  call,
+  config = {},
+  log = () => {},
+  pollIntervalMs = POLL_INTERVAL_MS,
+  runTimeoutMs = 30 * 60_000,
+  onRunStarted = () => {},
+}) {
+  const inflight = new Set()
+
+  // config 会被 setSettings 原地替换字段，所以这里每次调用时读，不缓存到闭包。
+  function interval() {
+    const value = Number(config.agentPollIntervalMs)
+    return Number.isFinite(value) && value >= 0 ? value : pollIntervalMs
+  }
+
+  function timeout() {
+    const value = Number(config.agentRunTimeoutMs)
+    return Number.isFinite(value) && value > 0 ? value : runTimeoutMs
+  }
+
+  function agentLabel() {
+    return text(config.agentLabel) || DEFAULT_AGENT
+  }
+
+  function mcpServer() {
+    const configPath = text(config.playwrightConfigPath)
+    return buildPlaywrightMcpServer({ configPath })
+  }
+
+  async function waitFor(runId, { timeoutMs = runTimeoutMs, onProgress = () => {} } = {}) {
+    const deadline = Date.now() + timeoutMs
+    for (;;) {
+      const record = await call('runs.get', { runId })
+      onProgress(record)
+      if (!record || record.status !== 'running') return record
+      if (Date.now() > deadline) {
+        await call('runs.cancel', { runId }).catch(() => {})
+        return { ...record, status: 'timeout', error: `Agent 运行超时（${timeoutMs}ms）` }
+      }
+      await sleep(interval())
+    }
+  }
+
+  /** 启动一个一用例一会话的 Agent 任务并等待结束。 */
+  async function runSession({
+    label,
+    prompt,
+    cwd,
+    allowedWriteGlobs = [],
+    timeoutMs = timeout(),
+    env = {},
+    onRunStarted: onStarted = onRunStarted,
+  }) {
+    const started = await call('runs.start', {
+      label,
+      agent: agentLabel(),
+      cwd,
+      prompt,
+      mcpServers: [mcpServer()],
+      env,
+      timeoutMs,
+      allowedWriteGlobs,
+    })
+    const runId = started?.runId
+    if (!runId) throw new Error('acp.dispatch 未返回 runId')
+    inflight.add(runId)
+    onStarted({ label, runId, cwd })
+    try {
+      const record = await waitFor(runId, { timeoutMs })
+      return { runId, record }
+    } finally {
+      inflight.delete(runId)
+    }
+  }
+
+  async function cancel(runId) {
+    const id = text(runId)
+    if (id) {
+      inflight.delete(id)
+      await call('runs.cancel', { runId: id }).catch(() => {})
+      return
+    }
+    for (const activeId of [...inflight]) {
+      inflight.delete(activeId)
+      await call('runs.cancel', { runId: activeId }).catch(() => {})
+    }
+  }
+
+  return { agentLabel, mcpServer, runSession, waitFor, cancel, inflight }
+}
+
+export { DEFAULT_AGENT, DEFAULT_E2E_DIR }

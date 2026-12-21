@@ -20,7 +20,8 @@
     "http:route",
     "panels",
     "runs:read",
-    "runs:write"
+    "runs:write",
+    "capabilities:provide"
   ],
   "panels": [
     {
@@ -31,5 +32,30 @@
       "order": 20
     }
   ],
-  "config": {}
+  "config": {},
+  "provides": [
+    {
+      "name": "acp.dispatch",
+      "version": "1.0.0",
+      "description": "通用 ACP 会话派发（不感知测试语义）：支持 cwd/prompt/mcpServers/env/timeoutMs/allowedWriteGlobs",
+      "methods": {
+        "status.get": {
+          "access": "read",
+          "timeoutMs": 10000
+        },
+        "runs.start": {
+          "access": "write",
+          "timeoutMs": 300000
+        },
+        "runs.get": {
+          "access": "read",
+          "timeoutMs": 10000
+        },
+        "runs.cancel": {
+          "access": "write",
+          "timeoutMs": 10000
+        }
+      }
+    }
+  ]
 }

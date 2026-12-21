@@ -1,0 +1,912 @@
+/**
+ * agent-mcp 引擎运行时编排（Planner / Generator / Healer + Playwright 验收 + 固化）。
+ *
+ * 从 scenario.js 拆出：不感知队列持久化/HTTP 路由/门禁策略存储细节，仅通过注入的
+ * 回调写回运行状态、日志与 curated 验收记录。
+ */
+import fs from 'node:fs'
+import path from 'node:path'
+import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import {
+  buildCuratedCommand,
+  parsePlaywrightJson,
+  playwrightConfigOf,
+  resolvePlaywrightBin,
+} from '../curated.js'
+import {
+  buildGeneratorPrompt,
+  buildHealerPrompt,
+  buildPlannerPrompt,
+  createAgentMcpEngine,
+  outlineSeedNotes,
+  parseHealOutcome,
+  parsePlanCases,
+} from './agent-mcp.js'
+
+export function createAgentRunner({
+  ctx,
+  config,
+  runs,
+  children,
+  generationQueue,
+  gateBook,
+  workspaceDir,
+  outputRoot,
+  outlineDirOf,
+  outlineStem,
+  slugify,
+  testVersionStamp,
+  text,
+  tail,
+  taskNumbers,
+  requirementNumbers,
+  bindingStorageKey,
+  appendLog,
+  finish,
+  persist,
+  prune,
+  curatedEnv,
+  gateSnapshotFor,
+  withRunReport,
+  saveOutline,
+}) {
+  function acpDispatchCall(method, params) {
+    return ctx.capabilities.call('acp.dispatch', method, params, { timeoutMs: 120_000 })
+  }
+
+  let agentEngineInstance = null
+
+  function agentEngine() {
+    if (agentEngineInstance) return agentEngineInstance
+    agentEngineInstance = createAgentMcpEngine({
+      call: acpDispatchCall,
+      config,
+      onRunStarted: ({ runId, label, cwd }) => {
+        ctx.log.info('scenario-copilot 启动 Agent 会话', { runId, label, cwd })
+      },
+    })
+    return agentEngineInstance
+  }
+
+  function agentE2eDir() {
+    return path.resolve(workspaceDir(), text(config.agentE2eDir) || 'tests/e2e')
+  }
+
+  function agentSeedPath() {
+    const configured = text(config.agentSeedSpec)
+    if (configured) return path.resolve(configured)
+    const candidate = path.join(agentE2eDir(), 'seed.spec.ts')
+    return fs.existsSync(candidate) ? candidate : ''
+  }
+
+  function buildAgentEnv(targetUrl) {
+    const env = {
+      MOM_TARGET_URL: text(targetUrl),
+      MOM_USERNAME: text(config.username),
+      MOM_PASSWORD: text(config.password),
+      MOM_ORG_NAME: text(config.orgName),
+    }
+    if (text(config.storageState)) env.MOM_STORAGE_STATE = path.resolve(text(config.storageState))
+    return env
+  }
+
+  function relativeGlob(cwd, target) {
+    const relative = path.relative(cwd, target).split(path.sep).join('/')
+    return relative.startsWith('..') ? '' : relative
+  }
+
+  /** 路径必须落在 root 之内（防止配置/输入把写入引到仓库外）。 */
+  function withinDir(root, target) {
+    const base = path.resolve(root)
+    const resolved = path.resolve(target)
+    return resolved === base || resolved.startsWith(`${base}${path.sep}`)
+  }
+
+  function planOfOutline(content) {
+    const cases = parsePlanCases(content)
+    return {
+      cases,
+      plan: {
+        total: cases.length,
+        automatable: cases.filter((item) => item.status === 'automatable').length,
+        manual: cases.filter((item) => item.status === 'manual').length,
+        unsupported: cases.filter((item) => item.status === 'unsupported').length,
+        annotated: cases.filter((item) => item.annotated).length,
+      },
+    }
+  }
+
+  async function startAgentRun({
+    subject,
+    task,
+    binding,
+    outlineName,
+    outlinePath,
+    outlineValidation,
+    targetUrl,
+    input,
+  }) {
+    const outlineContent = fs.readFileSync(outlinePath, 'utf8')
+    const { cases, plan } = planOfOutline(outlineContent)
+    if (plan.automatable === 0) {
+      throw ctx.error(2017, '大纲没有可自动化的 CASE（automatable），无法启动生成', {
+        outline: outlineName,
+        annotations: plan,
+      })
+    }
+    const numbers =
+      subject.kind === 'trellis'
+        ? taskNumbers(task, subject.taskKey)
+        : requirementNumbers(subject)
+    const generation = Number(binding.testGeneration || 0) + 1
+    const version = `v${generation}`
+    const nameParts = [numbers.witops, numbers.trellis].filter(Boolean)
+    const testVersion = `${slugify(nameParts.join('')).slice(0, 80)}-${testVersionStamp()}-${version}`
+    const repoRoot = workspaceDir()
+    const e2eDir = agentE2eDir()
+    if (!withinDir(repoRoot, e2eDir)) {
+      throw ctx.error(2018, `agent-mcp 的 e2e 目录必须位于工作目录内：${e2eDir}`)
+    }
+    const featureSlug = slugify(outlineStem(outlineName))
+    const caseDir = path.join(e2eDir, featureSlug)
+    const noRun = input.noRun === true
+    const stage = ['generate', 'execute'].includes(text(input.stage))
+      ? text(input.stage)
+      : 'execute'
+    const casePlan = cases.map((item) => ({
+      id: item.id,
+      title: item.title,
+      status: item.status,
+      state:
+        item.status === 'automatable'
+          ? 'pending'
+          : item.status === 'manual'
+            ? 'manual'
+            : 'unsupported',
+      specPath:
+        item.status === 'automatable' ? path.join(caseDir, `${slugify(item.id)}.spec.ts`) : '',
+      attempts: 0,
+      error: '',
+    }))
+    const id = `sc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+    const run = {
+      id,
+      kind: 'generated',
+      engine: 'agent-mcp',
+      groupId: text(input.groupId),
+      regressionName: text(input.regressionName),
+      status: 'queued',
+      subject,
+      subjectKey: subject.key,
+      requirementId: subject.requirementId || '',
+      requirementCode: subject.requirementCode || '',
+      taskKey: subject.taskKey || '',
+      taskTitle: subject.title,
+      outline: outlineName,
+      witopsTaskNo: numbers.witops,
+      trellisTaskNo: numbers.trellis,
+      testVersion,
+      testGeneration: generation,
+      stateKey: `${subject.key}::${outlineName}`,
+      stage,
+      paused: false,
+      nextStage: '',
+      resumed: false,
+      failedTests: [],
+      caseResults: [],
+      outlineWarnings: outlineValidation.warnings,
+      outlineIssues: outlineValidation.issues,
+      fixtures: null,
+      qualityBlock: null,
+      statePath: '',
+      input: {
+        taskKey: subject.kind === 'trellis' ? subject.taskKey : '',
+        requirementId: subject.kind === 'requirement' ? subject.requirementId : '',
+        requirementCode: subject.kind === 'requirement' ? subject.requirementCode : '',
+        outline: outlineName,
+        targetUrl,
+        orgName: text(input.orgName) || config.orgName,
+        noRun,
+        engine: 'agent-mcp',
+        fixturesPath: text(config.fixturesPath) ? path.resolve(config.fixturesPath) : '',
+      },
+      targetUrl,
+      noRun,
+      startedAt: new Date().toISOString(),
+      finishedAt: null,
+      durationMs: null,
+      exitCode: null,
+      scriptPath: caseDir,
+      error: null,
+      logs: '',
+      attempt: 0,
+      activeAcpRunId: '',
+      agentRunIds: [],
+      casePlan: { ...plan, cases: casePlan },
+      solidify: { state: 'pending', curatedRunId: '', cases: [] },
+      plan: {
+        engine: 'agent-mcp',
+        repoRoot,
+        e2eDir,
+        outlinePath,
+        targetUrl,
+        seedPath: agentSeedPath(),
+        outlineName,
+      },
+    }
+    runs.set(id, run)
+    prune()
+    await ctx.store
+      .set(`binding:${bindingStorageKey(subject)}`, {
+        targetUrl,
+        outline: outlineName,
+        testGeneration: generation,
+        testVersion,
+        scriptPath: caseDir,
+        updatedAt: new Date().toISOString(),
+      })
+      .catch(() => {})
+    generationQueue.enqueue({
+      id,
+      kind: 'pipeline',
+      label: `${numbers.witops}-${outlineName}`,
+      start: () => launchAgentRun(run),
+      maxAttempts: 1,
+    })
+    persist()
+    return run
+  }
+
+  function updateCasePlan(run, caseId, patch) {
+    const entry = (run.casePlan?.cases || []).find((item) => item.id === caseId)
+    if (entry) Object.assign(entry, patch)
+    persist()
+  }
+
+  function writeAgentState(run, { totalCases, passedCases }) {
+    const ratio = totalCases > 0 ? passedCases / totalCases : 0
+    const file = path.join(outputRoot(), `agent-state-${run.id}.json`)
+    try {
+      fs.mkdirSync(path.dirname(file), { recursive: true })
+      fs.writeFileSync(
+        file,
+        `${JSON.stringify(
+          {
+            version: 1,
+            engine: 'agent-mcp',
+            coverage: {
+              ratio,
+              passed: totalCases > 0 && passedCases === totalCases,
+              matched: passedCases,
+              partial: 0,
+              missing: Math.max(0, totalCases - passedCases),
+              placeholder: 0,
+              assertions: passedCases,
+            },
+          },
+          null,
+          2,
+        )}\n`,
+        'utf8',
+      )
+    } catch {
+      return ''
+    }
+    return file
+  }
+
+  /** 用 Playwright 跑指定 spec，解析 JSON reporter 结果（agent 通道与 healed 验收共用）。 */
+  function runPlaywrightSpecs(run, { specs, cwd }) {
+    return new Promise((resolve) => {
+      const resolved = resolvePlaywrightBin({
+        configured: text(config.playwrightBin),
+        specDir: cwd,
+      })
+      if (!resolved.bin) {
+        appendLog(run, '\n[scenario-copilot] 未找到 Playwright，跳过验收执行\n')
+        resolve({ ok: false, skipped: true, parsed: null })
+        return
+      }
+      const command = buildCuratedCommand({
+        bin: resolved.bin,
+        specDir: cwd,
+        specs,
+        configPath: playwrightConfigOf(cwd) || text(config.playwrightConfigPath),
+      })
+      appendLog(run, `$ ${[command.file, ...command.args].join(' ')}\n`)
+      const child = spawn(command.file, command.args, {
+        cwd: command.cwd,
+        env: curatedEnv(run),
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+      children.set(run.id, child)
+      const timer = setTimeout(() => {
+        appendLog(run, `\n[scenario-copilot] 验收执行超时 ${config.timeoutMs}ms，终止进程\n`)
+        child.kill('SIGTERM')
+      }, config.timeoutMs)
+      timer.unref?.()
+      let stdout = ''
+      child.stdout.setEncoding('utf8')
+      child.stderr.setEncoding('utf8')
+      child.stdout.on('data', (chunk) => {
+        stdout = tail(stdout + String(chunk))
+        appendLog(run, chunk)
+      })
+      child.stderr.on('data', (chunk) => appendLog(run, chunk))
+      const done = (code) => {
+        clearTimeout(timer)
+        children.delete(run.id)
+        const parsed = parsePlaywrightJson(stdout)
+        if (!parsed) {
+          appendLog(run, '\n[scenario-copilot] 未能解析 Playwright JSON reporter 输出\n')
+        }
+        resolve({ ok: code === 0, skipped: false, parsed })
+      }
+      child.on('error', (error) => {
+        appendLog(run, `\n[scenario-copilot] 验收执行启动失败: ${error.message}\n`)
+        done(-1)
+      })
+      child.on('close', (code) => done(code))
+    })
+  }
+
+  async function launchAgentRun(run) {
+    const plan = run.plan || {}
+    const engine = agentEngine()
+    const repoRoot = text(plan.repoRoot) || workspaceDir()
+    const e2eDir = text(plan.e2eDir) || agentE2eDir()
+    const outline = fs.readFileSync(text(plan.outlinePath), 'utf8')
+    const seedNotes = outlineSeedNotes(outline)
+    const seedPath = text(plan.seedPath)
+    const glob = relativeGlob(repoRoot, e2eDir)
+    const cases = (run.casePlan?.cases || []).filter((item) => item.status === 'automatable')
+    const content = fs.existsSync(text(plan.outlinePath)) ? outline : ''
+    const detailOf = (caseId) => {
+      const match = parsePlanCases(content).find((item) => item.id === caseId)
+      return match?.body || ''
+    }
+    run.agentRunIds = Array.isArray(run.agentRunIds) ? run.agentRunIds : []
+    run.activeAcpRunId = ''
+    try {
+      for (const item of cases) {
+        if (run.cancelRequested) {
+          finish(run, 'cancelled', null, null)
+          return null
+        }
+        let succeeded = false
+        const maxAttempts = Math.max(1, Number(config.agentMaxGenerateAttempts) || 1)
+        for (let attempt = 1; attempt <= maxAttempts && !succeeded; attempt += 1) {
+          updateCasePlan(run, item.id, {
+            state: 'generating',
+            attempts: (item.attempts || 0) + 1,
+            error: '',
+          })
+          fs.mkdirSync(path.dirname(item.specPath), { recursive: true })
+          const relativeSpec = relativeGlob(repoRoot, item.specPath)
+          let record = null
+          try {
+            const session = await engine.runSession({
+              label: `${run.id}:${item.id}`,
+              prompt: buildGeneratorPrompt({
+                caseId: item.id,
+                caseTitle: item.title,
+                caseBody: detailOf(item.id),
+                targetUrl: plan.targetUrl,
+                seedPath,
+                specPath: item.specPath,
+                e2eDir: glob || e2eDir,
+                seedNotes,
+                attempt,
+              }),
+              cwd: repoRoot,
+              allowedWriteGlobs: glob ? [`${glob}/**`, relativeSpec] : [],
+              env: buildAgentEnv(plan.targetUrl),
+              onRunStarted: ({ runId: acpRunId, label, cwd }) => {
+                run.activeAcpRunId = acpRunId
+                run.agentRunIds.push(acpRunId)
+                ctx.log.info('scenario-copilot 启动 Agent 会话', { runId: acpRunId, label, cwd })
+              },
+            })
+            record = session.record
+          } finally {
+            run.activeAcpRunId = ''
+          }
+          if (run.cancelRequested) {
+            finish(run, 'cancelled', null, null)
+            return null
+          }
+          const exists =
+            fs.existsSync(item.specPath) && fs.statSync(item.specPath).size > 0
+          appendLog(
+            run,
+            `\n[scenario-copilot] ${item.id} 生成会话 ${record?.status || 'unknown'}${
+              exists ? '，spec 已落盘' : '，spec 未落盘'
+            }\n`,
+          )
+          if (record?.status === 'succeeded' && exists) {
+            succeeded = true
+            updateCasePlan(run, item.id, { state: 'generated', error: '' })
+          } else {
+            updateCasePlan(run, item.id, {
+              error: text(record?.error) || text(record?.status) || 'spec 未落盘',
+            })
+          }
+        }
+        if (!succeeded) updateCasePlan(run, item.id, { state: 'failed' })
+      }
+      const generated = cases.filter((item) => item.state === 'generated')
+      run.solidify = { state: 'pending', curatedRunId: '', cases: [] }
+      let exitCode = 0
+      if (!run.noRun && run.stage === 'execute' && generated.length > 0) {
+        const specs = generated.map((item) => path.relative(e2eDir, item.specPath))
+        const accepted = await runPlaywrightSpecs(run, { specs, cwd: e2eDir })
+        if (accepted.skipped) {
+          exitCode = generated.length === cases.length ? 0 : 1
+        } else {
+          exitCode = accepted.ok ? 0 : 1
+          const parsed = accepted.parsed
+          if (parsed) {
+            run.acceptedParsed = parsed
+            run.caseResults = parsed.caseResults
+            run.failedTests = parsed.failedTests
+            run.stats = parsed.stats
+          }
+        }
+      } else if (generated.length < cases.length) {
+        exitCode = 1
+      }
+      const caseResults =
+        Array.isArray(run.caseResults) && run.caseResults.length
+          ? run.caseResults
+          : (run.casePlan?.cases || [])
+              .filter((item) => item.status === 'automatable')
+              .map((item) => ({
+                title: `${item.id} ${item.title}`,
+                status:
+                  item.state === 'generated'
+                    ? 'passed'
+                    : item.state === 'generating'
+                      ? 'failed'
+                      : item.state === 'pending'
+                        ? 'skipped'
+                        : 'failed',
+              }))
+      run.caseResults = caseResults
+      const passedCases = caseResults.filter((item) => item.status === 'passed').length
+      const stateFile = writeAgentState(run, {
+        totalCases: caseResults.length,
+        passedCases,
+      })
+      if (stateFile) run.statePath = stateFile
+      run.coverageBasis = 'executed'
+      run.scriptHash = createHash('sha256')
+        .update(
+          generated
+            .map((item) => {
+              try {
+                return fs.readFileSync(item.specPath, 'utf8')
+              } catch {
+                return ''
+              }
+            })
+            .join('\n'),
+        )
+        .digest('hex')
+        .slice(0, 16)
+      const allPassed =
+        generated.length === cases.length &&
+        passedCases === caseResults.length &&
+        run.caseResults.every((item) => item.status === 'passed')
+      const acceptanceId = run.acceptedParsed
+        ? recordCuratedAcceptance(run, {
+            specs: generated.map((item) => path.relative(e2eDir, item.specPath)),
+            parsed: run.acceptedParsed,
+            ok: exitCode === 0 && allPassed,
+          })
+        : ''
+      run.curatedRunId = acceptanceId
+      run.solidify = {
+        state: allPassed && exitCode === 0 ? 'solidified' : 'failed',
+        curatedRunId: acceptanceId,
+        cases: (run.casePlan?.cases || [])
+          .filter((item) => item.status === 'automatable')
+          .map((item) => ({
+            id: item.id,
+            state:
+              item.state === 'generated' ? (allPassed ? 'solidified' : 'generated') : item.state,
+            specPath: item.specPath,
+          })),
+      }
+      const error =
+        exitCode === 0
+          ? null
+          : `agent-mcp 固化未完成：${generated.length}/${cases.length} 个 CASE 生成成功，${
+              caseResults.filter((item) => item.status !== 'passed').length
+            } 个用例未通过验收`
+      finish(run, exitCode === 0 ? 'succeeded' : 'failed', exitCode, error)
+      return null
+    } catch (error) {
+      const message = String(error?.message || error)
+      appendLog(run, `\n[scenario-copilot] agent-mcp 运行失败: ${message}\n`)
+      finish(run, run.cancelRequested ? 'cancelled' : 'failed', null, message)
+      return null
+    }
+  }
+
+  /**
+   * curated 重跑验收：把固化后的 spec 执行结果记成一条 kind='curated' 的运行记录，
+   * 让 gate.js 拿到 curated 证据（artifact.curatedRunId 指向它）。返回该运行 id。
+   */
+  function recordCuratedAcceptance(run, { specs, parsed, ok }) {
+    if (!parsed) return ''
+    const id = `sc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+    const acceptance = {
+      id,
+      kind: 'curated',
+      engine: 'agent-mcp',
+      groupId: run.groupId || '',
+      regressionName: 'agent-mcp 固化验收',
+      status: 'running',
+      subject: { kind: 'curated', key: run.stateKey, title: run.taskTitle },
+      // curated 证据按 subjectKey 归属：这里复用生成运行的 stateKey，让门禁记录能同时看到
+      // generated 与 curated 两侧证据。
+      subjectKey: run.stateKey,
+      requirementId: run.requirementId || '',
+      requirementCode: run.requirementCode || '',
+      taskKey: run.taskKey || '',
+      taskTitle: run.taskTitle,
+      outline: run.outline,
+      witopsTaskNo: run.witopsTaskNo,
+      trellisTaskNo: run.trellisTaskNo,
+      testVersion: run.testVersion,
+      stateKey: run.stateKey,
+      stage: 'execute',
+      paused: false,
+      nextStage: '',
+      resumed: false,
+      failedTests: parsed.failedTests || [],
+      caseResults: parsed.caseResults || [],
+      stats: parsed.stats || null,
+      fixtures: null,
+      statePath: '',
+      input: {
+        outline: run.outline,
+        targetUrl: run.targetUrl,
+        mode: 'curated',
+        parentRunId: run.id,
+        specs,
+      },
+      targetUrl: run.targetUrl,
+      noRun: false,
+      startedAt: new Date().toISOString(),
+      finishedAt: null,
+      durationMs: null,
+      exitCode: ok ? 0 : 1,
+      scriptPath: run.plan?.e2eDir || '',
+      error: null,
+      logs: `[scenario-copilot] agent-mcp 固化验收：${specs.join(', ')}\n`,
+      stdout: '',
+      attempt: 1,
+    }
+    runs.set(id, acceptance)
+    prune()
+    finish(acceptance, ok ? 'succeeded' : 'failed', ok ? 0 : 1, null)
+    return id
+  }
+
+  /**
+   * runs.heal：对失败用例启动 Healer，返回 { outcome, patchSummary, fixmeReason }。
+   * spec-fixed 自动重跑验收；product-bug 留下缺陷证据，供上层一键建 Trellis 任务。
+   */
+  async function healRun(input = {}) {
+    const run = text(input.id) ? runs.get(text(input.id)) : null
+    if (text(input.id) && !run) throw ctx.error(2004, '运行记录不存在')
+    if (run?.kind === 'curated') {
+      throw ctx.error(2014, 'curated 回归不支持 Healer，请直接修复既有 spec')
+    }
+    const caseId = text(input.caseId)
+    const planCase = (run?.casePlan?.cases || []).find((item) => item.id === caseId)
+    const failed = (run?.caseResults || []).filter((item) => item.status === 'failed')
+    const fallback =
+      planCase || (run?.casePlan?.cases || []).find((item) => item.status === 'automatable')
+    const specPath = text(input.specPath) || text(fallback?.specPath)
+    if (!specPath) throw ctx.error(2014, 'Healer 需要失败的 spec 路径或带 CASE 计划的运行')
+    const repoRoot = text(run?.plan?.repoRoot) || workspaceDir()
+    if (!withinDir(repoRoot, specPath)) {
+      throw ctx.error(2018, `Healer 只允许修复工作目录内的 spec：${specPath}`)
+    }
+    const relativeSpec = relativeGlob(repoRoot, path.resolve(specPath))
+    const engine = agentEngine()
+    const targetUrl = text(input.targetUrl) || text(run?.targetUrl) || text(config.targetUrl)
+    const seedPath = text(run?.plan?.seedPath) || agentSeedPath()
+    const errorMessage =
+      text(input.errorMessage) ||
+      text((run?.failures || []).find((item) => item.stepId === caseId)?.errorMessage) ||
+      text(failed.find((item) => caseId && item.title.includes(caseId))?.title) ||
+      text(failed[0]?.title)
+    if (run) {
+      appendLog(run, `\n[scenario-copilot] 启动 Healer：${caseId || path.basename(specPath)}\n`)
+      persist()
+    }
+    const { record } = await engine.runSession({
+      label: `heal:${run?.id || 'standalone'}:${caseId || path.basename(specPath)}`,
+      prompt: buildHealerPrompt({
+        caseId: caseId || fallback?.id || '',
+        caseTitle: fallback?.title || '',
+        specPath,
+        runReportPath: text(input.runReportPath) || text(run?.runReportPath),
+        tracePath: text(input.tracePath),
+        errorMessage,
+        targetUrl,
+        seedPath,
+      }),
+      cwd: repoRoot,
+      allowedWriteGlobs: relativeSpec ? [relativeSpec] : [],
+      env: buildAgentEnv(targetUrl),
+      timeoutMs: Number(config.agentRunTimeoutMs) || undefined,
+    })
+    const parsed = parseHealOutcome(record?.summary || '')
+    const outcome = record?.status === 'succeeded' ? parsed.outcome : 'blocked'
+    const patches = parsed.patchSummary
+      ? [{ path: relativeSpec || specPath, reason: parsed.patchSummary }]
+      : []
+    let curatedRunId = ''
+    if (run) {
+      const accepted = outcome === 'spec-fixed'
+      run.heal = {
+        applied: outcome === 'spec-fixed' ? 1 : 0,
+        skipped: outcome === 'blocked' ? 1 : 0,
+        rejected: outcome === 'product-bug' ? 1 : 0,
+        patches,
+        outcome,
+        patchSummary: parsed.patchSummary,
+        fixmeReason: parsed.fixmeReason,
+      }
+      if (accepted) {
+        const e2eDir = text(run.plan?.e2eDir) || agentE2eDir()
+        const specs = (run.casePlan?.cases || [])
+          .filter((item) => item.state === 'generated' && fs.existsSync(item.specPath))
+          .map((item) => path.relative(e2eDir, item.specPath))
+        const result = await runPlaywrightSpecs(run, { specs, cwd: e2eDir })
+        if (result.parsed) {
+          run.caseResults = result.parsed.caseResults
+          run.failedTests = result.parsed.failedTests
+          run.stats = result.parsed.stats
+          curatedRunId = recordCuratedAcceptance(run, {
+            specs,
+            parsed: result.parsed,
+            ok: result.ok,
+          })
+        }
+        run.curatedRunId = curatedRunId || run.curatedRunId
+        run.finishNote = result.ok ? 'healed' : 'heal-failed'
+      }
+      if (outcome === 'product-bug' && parsed.fixmeReason) {
+        const list = Array.isArray(run.failures) ? run.failures : []
+        run.failures = [
+          ...list.filter((item) => item.stepId !== caseId),
+          {
+            testTitle: `${caseId || ''} ${fallback?.title || ''}`.trim() || path.basename(specPath),
+            category: 'PRODUCT_BUG',
+            owner: 'product',
+            reason: parsed.fixmeReason,
+            stepId: caseId,
+            errorMessage,
+            hasTrace: Boolean(text(input.tracePath)),
+            hasErrorContext: false,
+            lastPass: '',
+          },
+        ]
+      }
+      run.gate = gateSnapshotFor(run)
+      persist()
+      // Healer 会改写失败分类（PRODUCT_BUG）与验收结果：必须重新评估门禁证据，
+      // 否则 draft 记录还停在 heal 之前的结论。
+      await gateBook
+        .evaluateRun(withRunReport(run), {
+          actor: 'system',
+          requestId: `evaluate:${run.id}:heal:${Date.now()}`,
+          reason: `heal:${outcome}`,
+        })
+        .catch(() => null)
+      run.gate = gateSnapshotFor(run)
+      persist()
+    }
+    return {
+      runId: run?.id || '',
+      caseId: caseId || fallback?.id || '',
+      specPath,
+      // 不能叫 status：宿主把带 status 字段的返回值当成 {status, body} HTTP 信封。
+      sessionStatus: record?.status || 'failed',
+      outcome,
+      patchSummary: parsed.patchSummary,
+      fixmeReason: parsed.fixmeReason,
+      curatedRunId,
+    }
+  }
+
+  /**
+   * agent-mcp 引擎的 Planner 通道：把 PRD / 测试要点 + targetUrl + seed.spec.ts 交给
+   * Playwright Test Planner（注入 playwright-test MCP），产出带
+   * automatable / manual / unsupported 标注的大纲，回填 outlines.manifest.json。
+   */
+  async function generateAgentOutline(input = {}) {
+    const directory = outlineDirOf(config)
+    if (!directory) throw ctx.error(2002, '未配置 outlinesDir（测试大纲目录）')
+    fs.mkdirSync(directory, { recursive: true })
+    const targetUrl = text(input.targetUrl) || text(config.targetUrl)
+    if (!/^https?:\/\//i.test(targetUrl)) {
+      throw ctx.error(2003, 'agent-mcp 生成大纲需要配置测试地址（targetUrl）')
+    }
+    const title = text(input.title) || 'Agent 生成大纲'
+    const desiredName = `${slugify(outlineStem(text(input.name) || title))}.md`
+    const outlineFile = path.join(directory, desiredName)
+    const repoRoot = workspaceDir()
+    const e2eDir = agentE2eDir()
+    const seedPath = agentSeedPath()
+    const relDirectory = relativeGlob(repoRoot, directory)
+    const prdText = [text(input.requirementText), text(input.notes)].filter(Boolean).join('\n\n')
+    const engine = agentEngine()
+    const started = Date.now()
+    let record = null
+    try {
+      const session = await engine.runSession({
+        label: `planner:${desiredName}`,
+        prompt: buildPlannerPrompt({
+          prdText,
+          targetUrl,
+          seedPath,
+          outlineName: outlineFile,
+          e2eDir: relativeGlob(repoRoot, e2eDir) || e2eDir,
+          route: text(input.targetRoute),
+        }),
+        cwd: repoRoot,
+        allowedWriteGlobs: relDirectory ? [`${relDirectory}/*.md`, `${relDirectory}/**/*.md`] : [],
+        timeoutMs: Number(config.outlineTimeoutMs) || undefined,
+        env: buildAgentEnv(targetUrl),
+      })
+      record = session.record
+    } catch (error) {
+      throw ctx.error(2006, `大纲生成失败: ${String(error?.message || error)}`)
+    }
+    if (record?.status !== 'succeeded') {
+      throw ctx.error(
+        2006,
+        `大纲生成失败: Planner 会话结束状态 ${record?.status || 'unknown'}${
+          record?.error ? `（${record.error}）` : ''
+        }`,
+      )
+    }
+    // Planner 可能把计划写到同目录的另一个文件名：优先取指定路径，否则取对话期间最新的 .md。
+    let content = ''
+    let writtenName = desiredName
+    if (fs.existsSync(outlineFile)) {
+      content = fs.readFileSync(outlineFile, 'utf8')
+    } else {
+      const candidates = fs
+        .readdirSync(directory, { withFileTypes: true })
+        .filter((entry) => entry.isFile() && /\.md$/i.test(entry.name))
+        .map((entry) => path.join(directory, entry.name))
+        .filter((file) => fs.statSync(file).mtimeMs >= started - 1000)
+        .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)
+      if (candidates.length) {
+        writtenName = path.basename(candidates[0])
+        content = fs.readFileSync(candidates[0], 'utf8')
+      }
+    }
+    if (!content.trim()) {
+      throw ctx.error(2006, '大纲生成失败: Planner 未产出大纲文件（计划文件未落盘）')
+    }
+    const { cases, plan } = planOfOutline(content)
+    if (cases.length === 0) {
+      throw ctx.error(2006, '大纲生成失败: Planner 产出的大纲缺少 `### CASE-NNN` 用例')
+    }
+    const saved = saveOutline({
+      content,
+      name: writtenName,
+      title,
+      scope: text(input.requirementId) ? 'requirement' : 'task',
+      requirementIds: text(input.requirementId) ? [text(input.requirementId)] : undefined,
+      route: text(input.targetRoute),
+      source: 'agent-planner',
+    })
+    return {
+      title: saved.title,
+      content,
+      cases: cases.length,
+      steps: content.split('\n').filter((line) => /^\s*[-*\d]/.test(line)).length,
+      warnings: saved.warnings || [],
+      outlineIssues: saved.outlineIssues || [],
+      outlineBlocked: saved.outlineBlocked || false,
+      annotations: plan,
+      outline: saved.outline,
+    }
+  }
+
+  const healJobs = new Map()
+  const HEAL_JOB_TTL_MS = 30 * 60 * 1000
+  const HEAL_JOB_LIMIT = 20
+
+  function pruneHealJobs(now = Date.now()) {
+    for (const [id, job] of healJobs) {
+      if (job.state === 'running') continue
+      if (now - Date.parse(job.finishedAt || job.startedAt) > HEAL_JOB_TTL_MS) {
+        healJobs.delete(id)
+      }
+    }
+    if (healJobs.size <= HEAL_JOB_LIMIT) return
+    for (const [id, job] of healJobs) {
+      if (healJobs.size <= HEAL_JOB_LIMIT) break
+      if (job.state !== 'running') healJobs.delete(id)
+    }
+  }
+
+  /** 异步启动 Healer 任务，避免面板经过宿主 http/request 30s 超时限制。 */
+  function startHealJob(input = {}) {
+    pruneHealJobs()
+    const id = `hl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+    const job = {
+      id,
+      state: 'running',
+      startedAt: new Date().toISOString(),
+      finishedAt: '',
+      result: null,
+      error: '',
+      code: null,
+      status: null,
+    }
+    healJobs.set(id, job)
+    Promise.resolve()
+      .then(() => healRun(input))
+      .then((result) => {
+        job.state = 'done'
+        job.result = result
+        job.finishedAt = new Date().toISOString()
+      })
+      .catch((error) => {
+        job.state = 'failed'
+        job.error = error?.message || String(error)
+        job.code = error?.code ?? null
+        job.status = Number.isInteger(error?.status) ? error.status : 400
+        job.finishedAt = new Date().toISOString()
+      })
+    return { id: job.id, state: job.state, startedAt: job.startedAt }
+  }
+
+  function healJobResult(id) {
+    const job = healJobs.get(text(id))
+    if (!job) throw ctx.error(2004, 'Healer 任务不存在或已过期')
+    return {
+      id: job.id,
+      state: job.state,
+      startedAt: job.startedAt,
+      finishedAt: job.finishedAt || '',
+      result: job.result || null,
+      error: job.error || '',
+      code: job.code,
+    }
+  }
+
+  /** 只取消指定 run 当前正在运行的 ACP 会话，避免误杀并发中的其他任务。 */
+  async function cancelAgentRun(run) {
+    const activeId = text(run?.activeAcpRunId)
+    if (!activeId || !agentEngineInstance) return
+    await agentEngineInstance.cancel(activeId)
+  }
+
+  async function dispose() {
+    if (!agentEngineInstance) return
+    await agentEngineInstance.cancel()
+  }
+
+  return {
+    startAgentRun,
+    healRun,
+    startHealJob,
+    healJobResult,
+    generateAgentOutline,
+    cancelAgentRun,
+    dispose,
+  }
+}

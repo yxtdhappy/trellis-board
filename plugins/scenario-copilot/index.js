@@ -3,7 +3,7 @@ import { startScenario } from './server/services/scenario.js'
 
 export default createPlugin({
   name: 'scenario-copilot',
-  version: '0.5.0',
+  version: '0.6.0',
   apiVersion: 1,
   permissions: [
     'capabilities:provide',

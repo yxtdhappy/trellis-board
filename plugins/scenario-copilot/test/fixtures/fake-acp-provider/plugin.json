@@ -1,0 +1,20 @@
+{
+  "id": "fake-acp-provider",
+  "name": "fake acp.dispatch provider",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "permissions": ["capabilities:provide"],
+  "provides": [
+    {
+      "name": "acp.dispatch",
+      "version": "1.0.0",
+      "description": "测试用 acp.dispatch：按 prompt 里的 spec 路径落盘并返回固定结构",
+      "methods": {
+        "status.get": { "access": "read", "timeoutMs": 10000 },
+        "runs.start": { "access": "write", "timeoutMs": 30000 },
+        "runs.get": { "access": "read", "timeoutMs": 10000 },
+        "runs.cancel": { "access": "write", "timeoutMs": 10000 }
+      }
+    }
+  ]
+}
