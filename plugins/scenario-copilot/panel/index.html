@@ -16,60 +16,99 @@
           <h1>场景自动化测试</h1>
           <p class="subtitle tb-muted tb-small">scenario-copilot · Trellis 任务验收</p>
         </div>
-        <span id="status-pill" class="tb-chip">未连接</span>
+        <div class="topbar-actions">
+          <button id="open-settings" class="tb-btn tb-btn-ghost tb-btn-sm" type="button">配置</button>
+          <span id="status-pill" class="tb-chip">未连接</span>
+        </div>
       </header>
       <main class="layout">
         <section class="card form-card">
-          <h2>发起测试</h2>
-          <label class="field">
-            <span>Trellis 任务</span>
-            <select id="task" class="tb-input"></select>
-          </label>
-          <label class="field">
-            <span>测试大纲</span>
-            <div class="outline-row">
-              <select id="outline" class="tb-input"></select>
-              <button id="generate-outline" class="tb-btn tb-btn-ghost tb-btn-sm" type="button">
-                生成大纲
-              </button>
-            </div>
-          </label>
-          <label class="field">
-            <span>执行阶段</span>
-            <select id="stage" class="tb-input">
-              <option value="execute">完整执行（生成 + 执行）</option>
-              <option value="verify">生成 + 覆盖率校验（不执行）</option>
-              <option value="generate">只生成脚本</option>
-              <option value="recon">只抓取页面快照</option>
-            </select>
-          </label>
-          <label class="field">
-            <span>测试地址</span>
-            <input id="target" class="tb-input" type="url" spellcheck="false" />
-          </label>
-          <div class="grid-two">
-            <label class="field">
-              <span>账号</span>
-              <input id="username" class="tb-input" autocomplete="off" spellcheck="false" />
-            </label>
-            <label class="field">
-              <span>密码</span>
-              <input id="password" class="tb-input" type="password" autocomplete="off" />
-            </label>
+          <div class="entry-tabs" role="tablist">
+            <button
+              id="tab-regression"
+              class="entry-tab"
+              role="tab"
+              aria-selected="true"
+              type="button"
+            >
+              回归（curated）
+            </button>
+            <button id="tab-generate" class="entry-tab" role="tab" aria-selected="false" type="button">
+              生成（实验）
+            </button>
           </div>
-          <label class="field">
-            <span>组织</span>
-            <input id="org" class="tb-input" spellcheck="false" />
-          </label>
-          <label class="check">
-            <input id="no-run" type="checkbox" />
-            <span>仅生成与覆盖率校验，不执行浏览器用例</span>
-          </label>
-          <button id="start" class="tb-btn" type="button">开始测试</button>
           <p id="hint" class="hint"></p>
-          <p class="hint tb-muted tb-small">
-            未填写账号密码时自动跳过浏览器执行；执行需要可用的目标环境登录凭据。
-          </p>
+          <div id="entry-regression">
+            <h2>Curated 回归</h2>
+            <p class="hint tb-muted tb-small">
+              直接执行配置中 curatedSpecs 指定的既有 spec，不生成新 spec；
+              清单未配置时先在「配置」里填写 curatedOutlines 与 curatedSpecs。
+            </p>
+            <ul id="curated-outlines" class="check-list"></ul>
+            <ul id="curated-specs" class="check-list"></ul>
+            <p id="curated-playwright" class="hint tb-muted tb-small"></p>
+            <p id="curated-warning" class="hint"></p>
+            <label class="check">
+              <input id="curated-no-run" type="checkbox" />
+              <span>只做预检，不执行浏览器用例</span>
+            </label>
+            <button id="curated-start" class="tb-btn" type="button" disabled>
+              运行 curated 回归
+            </button>
+            <p id="curated-hint" class="hint"></p>
+          </div>
+          <div id="entry-generate" hidden>
+            <h2>发起测试（实验态）</h2>
+            <label class="field">
+              <span>Trellis 任务</span>
+              <select id="task" class="tb-input"></select>
+            </label>
+            <label class="field">
+              <span>测试大纲</span>
+              <div class="outline-row">
+                <select id="outline" class="tb-input"></select>
+                <button id="generate-outline" class="tb-btn tb-btn-ghost tb-btn-sm" type="button">
+                  生成大纲
+                </button>
+              </div>
+            </label>
+            <label class="field">
+              <span>执行阶段</span>
+              <select id="stage" class="tb-input">
+                <option value="execute">完整执行（生成 + 执行）</option>
+                <option value="verify">生成 + 覆盖率校验（不执行）</option>
+                <option value="generate">只生成脚本</option>
+                <option value="recon">只抓取页面快照</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>测试地址</span>
+              <input id="target" class="tb-input" type="url" spellcheck="false" />
+            </label>
+            <div class="grid-two">
+              <label class="field">
+                <span>账号</span>
+                <input id="username" class="tb-input" autocomplete="off" spellcheck="false" />
+              </label>
+              <label class="field">
+                <span>密码</span>
+                <input id="password" class="tb-input" type="password" autocomplete="off" />
+              </label>
+            </div>
+            <label class="field">
+              <span>组织</span>
+              <input id="org" class="tb-input" spellcheck="false" />
+            </label>
+            <label class="check">
+              <input id="no-run" type="checkbox" />
+              <span>仅生成与覆盖率校验，不执行浏览器用例</span>
+            </label>
+            <button id="start" class="tb-btn" type="button">开始测试</button>
+            <p id="queue-hint" class="hint"></p>
+            <p class="hint tb-muted tb-small">
+              实验态：生成的 spec 只作探索/补充，验收请用「回归」页签。未填写账号密码时自动跳过浏览器执行。
+            </p>
+          </div>
         </section>
         <section class="card runs-card">
           <div class="section-head">
@@ -117,6 +156,17 @@
           <textarea id="gen-notes" class="tb-input" rows="6"></textarea>
         </label>
         <label class="field">
+          <span>目标用例数</span>
+          <input
+            id="gen-cases"
+            class="tb-input"
+            type="number"
+            min="1"
+            max="50"
+            placeholder="留空则按验收点全量覆盖"
+          />
+        </label>
+        <label class="field">
           <span>保存文件名</span>
           <input id="gen-name" class="tb-input" placeholder="留空则按标题生成" spellcheck="false" />
         </label>
@@ -129,8 +179,208 @@
         </footer>
       </div>
     </dialog>
+    <dialog id="settings-dialog" class="outline-dialog">
+      <form id="settings-form" class="dialog-shell" method="dialog">
+        <h2>插件配置</h2>
+        <p class="hint tb-muted tb-small">
+          非密钥项持久化到插件 store；LLM Key 与账号密码写入宿主加密 secrets（留空表示不修改）。
+        </p>
+        <div class="grid-two">
+          <label class="field">
+            <span>scenario-copilot CLI 目录</span>
+            <input id="cfg-scenario-root" class="tb-input" spellcheck="false" />
+          </label>
+          <label class="field">
+            <span>工作目录（spec / runs）</span>
+            <input id="cfg-workspace" class="tb-input" spellcheck="false" />
+          </label>
+          <label class="field">
+            <span>测试大纲目录</span>
+            <input id="cfg-outlines-dir" class="tb-input" spellcheck="false" />
+          </label>
+          <label class="field">
+            <span>默认目标地址</span>
+            <input id="cfg-target" class="tb-input" type="url" spellcheck="false" />
+          </label>
+          <label class="field">
+            <span>默认大纲</span>
+            <input id="cfg-default-outline" class="tb-input" spellcheck="false" />
+          </label>
+          <label class="field">
+            <span>组织名</span>
+            <input id="cfg-org" class="tb-input" spellcheck="false" />
+          </label>
+          <label class="field">
+            <span>测试账号</span>
+            <input id="cfg-username" class="tb-input" autocomplete="off" spellcheck="false" />
+          </label>
+          <label class="field">
+            <span>测试密码（secret）</span>
+            <input id="cfg-password" class="tb-input" type="password" autocomplete="off" />
+          </label>
+          <label class="field">
+            <span>storageState 文件</span>
+            <input id="cfg-storage-state" class="tb-input" spellcheck="false" />
+          </label>
+          <label class="field">
+            <span>LLM Base URL</span>
+            <input id="cfg-llm-base" class="tb-input" spellcheck="false" />
+          </label>
+          <label class="field">
+            <span>LLM 模型</span>
+            <input id="cfg-llm-model" class="tb-input" spellcheck="false" />
+          </label>
+          <label class="field">
+            <span>LLM Key（secret）</span>
+            <input id="cfg-llm-key" class="tb-input" type="password" autocomplete="off" />
+          </label>
+          <label class="field">
+            <span>生成分块用例数（1-4）</span>
+            <input id="cfg-gen-chunk-cases" class="tb-input" type="number" min="1" max="4" step="1" />
+          </label>
+          <label class="field">
+            <span>curated spec 目录（空 = outputRoot/scripts）</span>
+            <input id="cfg-curated-spec-dir" class="tb-input" spellcheck="false" />
+          </label>
+          <label class="field">
+            <span>Playwright 入口（空 = 自动探测）</span>
+            <input id="cfg-playwright-bin" class="tb-input" spellcheck="false" />
+          </label>
+          <label class="field">
+            <span>生成并发（1-4）</span>
+            <input
+              id="cfg-max-concurrent"
+              class="tb-input"
+              type="number"
+              min="1"
+              max="4"
+              step="1"
+            />
+          </label>
+          <label class="field">
+            <span>插件级限流重试次数（0-5）</span>
+            <input
+              id="cfg-generation-retry-attempts"
+              class="tb-input"
+              type="number"
+              min="0"
+              max="5"
+              step="1"
+            />
+          </label>
+          <label class="field">
+            <span>限流退避基础毫秒（1000-60000）</span>
+            <input
+              id="cfg-generation-retry-base"
+              class="tb-input"
+              type="number"
+              min="1000"
+              max="60000"
+              step="1000"
+            />
+          </label>
+          <label class="field">
+            <span>CLI 内部 LLM 重试次数（MOM_LLM_RETRIES）</span>
+            <input id="cfg-llm-retries" class="tb-input" type="number" min="0" max="10" step="1" />
+          </label>
+          <label class="field">
+            <span>Canonical Pack（空=关闭；core=通用 helper；sample-app=示例应用 helper+文案）</span>
+            <input id="cfg-canonical-pack" class="tb-input" spellcheck="false" />
+          </label>
+          <label class="field">
+            <span>门禁：生成覆盖率阈值（0-1，默认 0.70）</span>
+            <input
+              id="cfg-gate-generated-ratio"
+              class="tb-input"
+              type="number"
+              min="0"
+              max="1"
+              step="0.01"
+            />
+          </label>
+          <label class="field">
+            <span>门禁：较基线的增量要求（0-1，默认 0.30 = +30pp）</span>
+            <input
+              id="cfg-gate-generated-delta"
+              class="tb-input"
+              type="number"
+              min="0"
+              max="1"
+              step="0.01"
+            />
+          </label>
+          <label class="field">
+            <span>门禁：curated 最少用例数（默认 10）</span>
+            <input
+              id="cfg-curated-gate-min-cases"
+              class="tb-input"
+              type="number"
+              min="0"
+              max="200"
+              step="1"
+            />
+          </label>
+          <label class="field">
+            <span>门禁：证据有效期（小时，默认 72）</span>
+            <input
+              id="cfg-gate-evidence-ttl"
+              class="tb-input"
+              type="number"
+              min="1"
+              max="720"
+              step="1"
+            />
+          </label>
+          <label class="field">
+            <span>门禁：quarantine 自动解除所需连续绿运（默认 2）</span>
+            <input
+              id="cfg-quarantine-green-runs"
+              class="tb-input"
+              type="number"
+              min="0"
+              max="10"
+              step="1"
+            />
+          </label>
+        </div>
+        <label class="check">
+          <input id="cfg-gate-require-seed" type="checkbox" />
+          <span>门禁：缺少 fixtures seedHash 时拦截 stable（默认开启）</span>
+        </label>
+        <label class="field">
+          <span>fixtures.json 路径（可选，数据隔离由 core 负责）</span>
+          <input id="cfg-fixtures-path" class="tb-input" type="text" placeholder="/path/to/fixtures.json" />
+        </label>
+        <label class="check">
+          <input id="cfg-allow-fixture-scripts" type="checkbox" />
+          <span>允许 fixture 脚本（默认关闭；优先 http 实体）</span>
+        </label>
+        <label class="field">
+          <span>curated 大纲清单（逗号/换行分隔）</span>
+          <textarea id="cfg-curated-outlines" class="tb-input" rows="3"></textarea>
+        </label>
+        <label class="field">
+          <span>curated spec 清单（逗号/换行分隔）</span>
+          <textarea id="cfg-curated-specs" class="tb-input" rows="2"></textarea>
+        </label>
+        <p id="settings-effective" class="hint tb-muted tb-small"></p>
+        <p id="settings-hint" class="hint"></p>
+        <footer class="dialog-actions">
+          <button id="settings-save" class="tb-btn" type="button">保存</button>
+          <button id="settings-close" class="tb-btn tb-btn-ghost" type="button">关闭</button>
+        </footer>
+      </form>
+    </dialog>
     <script src="/plugin-ui/v1/bridge.js"></script>
     <script src="/plugin-ui/v1/ui.js"></script>
+    <script src="/api/plugins/scenario-copilot/core/state.js"></script>
+    <script src="/api/plugins/scenario-copilot/views/tasks.js"></script>
+    <script src="/api/plugins/scenario-copilot/views/curated.js"></script>
+    <script src="/api/plugins/scenario-copilot/views/quality.js"></script>
+    <script src="/api/plugins/scenario-copilot/views/gate.js"></script>
+    <script src="/api/plugins/scenario-copilot/views/runs.js"></script>
+    <script src="/api/plugins/scenario-copilot/dialogs/outline.js"></script>
+    <script src="/api/plugins/scenario-copilot/dialogs/settings.js"></script>
     <script src="/api/plugins/scenario-copilot/app.js"></script>
   </body>
 </html>

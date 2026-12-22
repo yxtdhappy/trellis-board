@@ -19,6 +19,22 @@ pub struct Appearance {
     pub font_size: String,
     #[serde(default)]
     pub notify_mode: String,
+    #[serde(
+        default = "default_task_count_badges",
+        deserialize_with = "deserialize_task_count_badges"
+    )]
+    pub show_task_count_badges: bool,
+}
+
+fn default_task_count_badges() -> bool {
+    true
+}
+
+fn deserialize_task_count_badges<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<bool, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(value.as_bool().unwrap_or(true))
 }
 
 impl Default for Appearance {
@@ -27,6 +43,7 @@ impl Default for Appearance {
             theme: DEFAULT_THEME.to_string(),
             font_size: DEFAULT_FONT_SIZE.to_string(),
             notify_mode: DEFAULT_NOTIFY_MODE.to_string(),
+            show_task_count_badges: true,
         }
     }
 }
@@ -34,6 +51,7 @@ impl Default for Appearance {
 impl Appearance {
     fn normalised(&self) -> Self {
         Self {
+            show_task_count_badges: self.show_task_count_badges,
             theme: if THEMES.contains(&self.theme.as_str()) {
                 self.theme.clone()
             } else {

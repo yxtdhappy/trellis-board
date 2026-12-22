@@ -1,0 +1,13 @@
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "保持查询权限、任务身份及 REST/SSE 契约"}
+{"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "复用现有统计、查询谓词与 UI 组件，避免重复定义口径"}
+{"file": ".trellis/spec/guides/module-size-guide.md", "reason": "服务端 800 行、web 700 行约束"}
+{"file": ".trellis/spec/backend/index.md", "reason": "当前 Team 服务架构与模块约束"}
+{"file": ".trellis/spec/backend/desktop-realtime-sync.md", "reason": "任务空间查询、权限与刷新契约"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "隔离数据夹具和行为验证"}
+{"file": ".trellis/spec/frontend/index.md", "reason": "React/Vite/TypeScript 前端约定"}
+{"file": ".trellis/spec/frontend/rendering-and-state.md", "reason": "状态唯一来源、Team 状态刷新与请求边界"}
+{"file": ".trellis/spec/frontend/component-reuse.md", "reason": "复用紧凑 Badge、可聚焦 Tooltip 与现有图标按钮，避免嵌套交互和遮挡"}
+{"file": ".trellis/spec/frontend/quality-guidelines.md", "reason": "类型检查、构建、可访问性与实际页面验收"}
+{"file": ".trellis/tasks/12-04-project-active-task-counts/research/current-behavior.md", "reason": "项目/分支统计、零隐藏与长名布局、显示开关、设备和本机桥偏好保存及 API E2E"}
+{"file": ".trellis/spec/desktop/tauri-commands/index.md", "reason": "扩展现有 appearance_load/save 参数时保持 Board 调用方权限及兼容"}
+{"file": ".trellis/spec/backend/desktop-agent-runtime.md", "reason": "桌面与 headless 本机桥偏好保存需同步，验证两种运行方式"}

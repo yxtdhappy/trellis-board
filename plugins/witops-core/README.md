@@ -52,6 +52,18 @@
   两处都用链接色 + hover 下划线，和普通文本区分开。
 - 面板与弹窗里没有任何跳转 WitOps 的链接，`Ctrl/⌘/Shift` 点击与中键点击也不会新开标签。
 
+## 外部关联（平台级绑定）
+
+WitOps 工作项与 Trellis 任务的关联由平台原语承载，不再只靠 `task.json.meta.witops`：
+
+- 权威事实：`task_external_ref` 表。`(namespace, ref)` 全局唯一，冲突时进入 `conflict` 等待裁决。
+- 稳定身份：`task_uid` 取 `task.json.uid || task.json.id`；旧数据里的 slug 行会在同一 `task_key` 认领时惰性改写。
+- `ref` 由本插件定义：需求 `requirement:<id>`，缺陷/任务/工单 `workitem:<id>`；`namespace` 固定为 `witops@prod`（可用 `config.externalNamespace` 覆盖）。
+- 自动建任务仍会 best-effort 镜像 `task.json.meta.external = [{ namespace, ref, payload }]`；手动关联以 DB 为准，活跃任务再镜像，**归档任务只写 DB**，不会重建 `task.json`。
+- 插件通过 `ctx.external.*` 认领/查询/解绑；能力不可用或冲突时**不阻断建任务**，面板里显示「待同步」「冲突」徽标。
+- 关联数据源由 `config.linksSource` 控制：`file`（只读 task.json）、`shadow`（默认，DB 为准、文件补状态）、`server`（只读服务端）。
+- 手动关联入口：面板列表 Trellis 列的「关联」按钮与详情弹窗的「关联 Trellis 任务」；接口为 `GET /trellis-tasks`、`POST /link`、`DELETE /link`，冲突返回 409（`TRELLIS_TASK_OCCUPIED` / `WITOPS_ITEM_LINKED`）。
+
 ## Agent 创建 API
 
 桌面插件宿主在 `plugin-agent-api.json` 暴露 `witops-core` 的短生命周期 API 地址和 Bearer token。API 复用插件现有 WitOps 登录态，不接受密码或 WitOps token：
@@ -141,3 +153,16 @@ node --test plugins/witops-core/test/index.test.js \
 `plugin.json` 的 `config` 为空：`repositoryId` 缺省时取 `trellis.projects` 的第一个关联项目，
 账号密码通过 `accounts-core` 的 `accounts.credentials` 解析；桌面宿主下任务直接写入本地
 `.trellis/tasks/**`，再由 Rust `TaskSync` 上行同步。
+
+桌面宿主 `GET /session` 在无 session 时会用统一账号自动登录一次；用户在面板显式退出后，
+本次宿主进程不再自动登录，重启宿主后恢复。
+
+
+## 登录与会话
+
+- 会话由本机宿主持有，按 `userId + systemId + account` 存储；`witops-core` 的 `plugin.json` 声明 `systemId: witops`。
+  多个 plugin-host 实例（4401/4403）共享同一份会话，不再互相吊销。
+- 平台把会话踢掉时（`401 connection-lost`），面板显示「连接已断开，可用统一账号重连」；
+  「用统一账号重连」只发一次 `POST /session {auto:true}`，5 分钟内重复点击返回 429。
+- 重连会结束该账号在 WitOps 网页的会话——平台单账号单会话，没有静默续期；因此必须用户显式确认。
+- 显式退出后记录 `loggedOutAt`，面板要求手输账号密码，不再自动登录。

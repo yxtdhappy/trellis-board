@@ -8,7 +8,7 @@ import { createTaskSnapshotService } from '../team/task-snapshot-service.js'
 import { createTaskSpaceIndex } from '../team/task-space-index.js'
 import { createTaskSpaceService } from '../team/task-space-service.js'
 
-function setup({ autoIndex = true, withTaskControl = false } = {}) {
+function setup({ autoIndex = true, withTaskControl = false, snapshotNow } = {}) {
   const db = openDatabase({
     databaseFile: ':memory:',
     fallbackRepositories: [],
@@ -56,6 +56,7 @@ function setup({ autoIndex = true, withTaskControl = false } = {}) {
   let index = null
   const taskControl = withTaskControl ? createTaskControlService({ db }) : null
   const snapshots = createTaskSnapshotService({
+    ...(snapshotNow ? { now: snapshotNow } : {}),
     db,
     taskSpaces,
     taskControl,
@@ -1360,6 +1361,13 @@ test('全部项目查询覆盖多个项目与分支，并保持权限、筛选�
       (error) => error.status === 400 && error.code === 'INVALID_INPUT',
     )
 
+    const counts = ctx.index.activeTaskCounts(actor)
+    assert.equal(counts.projects.get(dev.project.id), 3)
+    assert.equal(counts.projects.get(other.project.id), 1)
+    assert.equal(counts.taskSpaces.get(ctx.taskSpaceId), 2)
+    assert.equal(counts.taskSpaces.get(dev.taskSpace.id), 1)
+    assert.equal(counts.taskSpaces.get(other.taskSpace.id), 1)
+
     const oneProject = ctx.index.queryTasks(actor, { projectIds: [dev.project.id] })
     assert.equal(oneProject.total, 3)
     assert.ok(oneProject.tasks.every((task) => task.projectId === dev.project.id))
@@ -1448,6 +1456,202 @@ test('分支筛选使用 Unicode 大小写不敏感匹配', async () => {
     const result = ctx.index.queryTasks(actor, { branch: 'äbc' })
     assert.equal(result.total, 1)
     assert.equal(result.tasks[0].taskSpaceId, unicode.taskSpace.id)
+  } finally {
+    await ctx.index.close()
+    ctx.db.close()
+  }
+})
+
+test('控制面改派负责人和更新标题后，重建索引的 search_text 同步更新且可搜到新值', async () => {
+  const ctx = setup({ autoIndex: false, withTaskControl: true })
+  try {
+    const taskDir = '.trellis/tasks/12-03-reassigned-search'
+    ctx.snapshots.applyChanges(ctx.agent, ctx.taskSpaceId, {
+      batchId: 'batch-reassigned-search-1',
+      clientSequence: 1,
+      files: [
+        {
+          path: `${taskDir}/task.json`,
+          content: JSON.stringify({
+            id: 'reassigned-search',
+            title: '原始任务标题',
+            description: '前端复杂类型支持',
+            status: 'in_progress',
+            priority: 'P2',
+            assignee: 'alice',
+            creator: 'alice',
+            branch: 'main',
+          }),
+          baseSha256: null,
+        },
+        {
+          path: `${taskDir}/prd.md`,
+          content: '# 原始任务标题\n\n## Requirements\n\n- 需求\n',
+          baseSha256: null,
+        },
+      ],
+    })
+    await ctx.index.materializeNow(ctx.taskSpaceId)
+
+    const executionTaskKey = `${ctx.taskSpaceId}::reassigned-search`
+    ctx.db
+      .prepare(`
+        UPDATE sync_task
+        SET assignee_dev_id = ?, title = ?
+        WHERE execution_task_key = ?
+      `)
+      .run('kanyifei', '改派后的新标题', executionTaskKey)
+    ctx.db
+      .prepare('UPDATE sync_task_space SET revision = revision + 1 WHERE id = ?')
+      .run(ctx.taskSpaceId)
+    await ctx.index.materializeNow(ctx.taskSpaceId)
+
+    const indexed = ctx.db
+      .prepare(
+        'SELECT assignee_dev_id, title, search_text FROM sync_task_index WHERE execution_task_key = ?',
+      )
+      .get(executionTaskKey)
+    assert.equal(indexed.assignee_dev_id, 'kanyifei')
+    assert.equal(indexed.title, '改派后的新标题')
+    assert.ok(indexed.search_text.includes('kanyifei'))
+    assert.ok(indexed.search_text.includes('改派后的新标题'))
+    assert.ok(!indexed.search_text.includes('alice'))
+
+    const actor = ctx.taskSpaces.actorContext('user-1')
+    assert.equal(ctx.index.queryTasks(actor, { q: 'kanyifei' }).total, 1)
+    assert.equal(ctx.index.queryTasks(actor, { q: 'KANYIFEI' }).total, 1)
+    assert.equal(ctx.index.queryTasks(actor, { q: '改派后的新标题' }).total, 1)
+    assert.equal(ctx.index.queryTasks(actor, { q: 'alice' }).total, 0)
+  } finally {
+    await ctx.index.close()
+    ctx.db.close()
+  }
+})
+
+test('待落地受控任务写入索引后可按负责人、执行任务键和优先级搜索命中', async () => {
+  const ctx = setup({ autoIndex: false, withTaskControl: true })
+  try {
+    const pending = ctx.taskControl.createPendingTask('user-1', {
+      taskSpaceId: ctx.taskSpaceId,
+      assigneeUserId: 'user-1',
+      title: '待落地指派任务',
+      priority: 'P1',
+      slug: 'pending-search-assignee',
+      idempotencyKey: 'pending-search-assignee',
+    })
+    await ctx.index.materializeNow(ctx.taskSpaceId)
+
+    const indexed = ctx.db
+      .prepare(
+        'SELECT assignee_dev_id, search_text FROM sync_task_index WHERE execution_task_key = ?',
+      )
+      .get(pending.executionTaskKey)
+    assert.equal(indexed.assignee_dev_id, 'alice')
+    assert.ok(indexed.search_text.includes('alice'))
+    assert.ok(indexed.search_text.includes('p1'))
+    assert.ok(indexed.search_text.includes(pending.executionTaskKey.toLowerCase()))
+
+    const actor = ctx.taskSpaces.actorContext('user-1')
+    assert.equal(ctx.index.queryTasks(actor, { q: 'alice' }).total, 1)
+    assert.equal(ctx.index.queryTasks(actor, { q: 'ALICE' }).total, 1)
+    assert.equal(ctx.index.queryTasks(actor, { q: 'p1' }).total, 1)
+    assert.equal(ctx.index.queryTasks(actor, { q: pending.executionTaskKey }).total, 1)
+  } finally {
+    await ctx.index.close()
+    ctx.db.close()
+  }
+})
+
+test('存量索引行 search_text 滞后时仍可按 assignee_dev_id 和 title 兜底搜索，且转义 LIKE 通配符', async () => {
+  const ctx = setup({ autoIndex: false })
+  try {
+    ctx.snapshots.applyChanges(ctx.agent, ctx.taskSpaceId, {
+      batchId: 'batch-legacy-fallback-1',
+      clientSequence: 1,
+      files: taskFiles('.trellis/tasks/12-03-legacy-fallback', 'legacy-fallback', '存量任务标题'),
+    })
+    await ctx.index.materializeNow(ctx.taskSpaceId)
+
+    ctx.db
+      .prepare(`
+        UPDATE sync_task_index
+        SET assignee_dev_id = ?, title = ?, search_text = ?
+        WHERE execution_task_key = ?
+      `)
+      .run(
+        'KanYiFei',
+        '存量更新标题',
+        'old-stale-search-text',
+        `${ctx.taskSpaceId}::legacy-fallback`,
+      )
+
+    const actor = ctx.taskSpaces.actorContext('user-1')
+    assert.equal(ctx.index.queryTasks(actor, { q: 'kanyifei' }).total, 1)
+    assert.equal(ctx.index.queryTasks(actor, { q: 'KANYIFEI' }).total, 1)
+    assert.equal(ctx.index.queryTasks(actor, { q: '存量更新标题' }).total, 1)
+    assert.equal(ctx.index.queryTasks(actor, { q: '%' }).total, 0)
+    assert.equal(ctx.index.queryTasks(actor, { q: '_' }).total, 0)
+    assert.equal(ctx.index.queryTasks(actor, { q: '\\' }).total, 0)
+  } finally {
+    await ctx.index.close()
+    ctx.db.close()
+  }
+})
+
+test('项目与分支计数不受单页限制，排除归档与失去权限或停用的空间', async () => {
+  let tick = Date.now()
+  const ctx = setup({ autoIndex: false, snapshotNow: () => new Date((tick += 1100)) })
+  try {
+    const actor = ctx.taskSpaces.actorContext('user-1')
+    const projectId = ctx.taskSpaces.listReadable(actor)[0].id
+    assert.equal(ctx.index.activeTaskCounts(actor).projects.get(projectId), 0)
+    assert.equal(ctx.index.activeTaskCounts(actor).taskSpaces.get(ctx.taskSpaceId), 0)
+    const tasks = Array.from({ length: 105 }, (_, i) =>
+      withTaskFields(files(`count-${i}`), {
+        status: ['planning', 'in_progress', 'completed'][i % 3],
+        ...(i === 0 ? { children: ['count-1'] } : i === 1 ? { parent: 'count-0' } : {}),
+      }),
+    )
+    tasks.forEach((files, i) =>
+      ctx.snapshots.applyChanges(ctx.agent, ctx.taskSpaceId, {
+        batchId: `batch-counts-${i}`,
+        clientSequence: i + 1,
+        files,
+      }),
+    )
+    await ctx.index.materializeNow(ctx.taskSpaceId)
+    const counts = () => ctx.index.activeTaskCounts(actor)
+    const page = ctx.index.queryTasks(actor, { limit: 100 })
+    assert.equal(page.tasks.length, 100)
+    assert.equal(page.total, 105)
+    assert.equal(counts().projects.get(projectId), 105)
+    assert.equal(counts().taskSpaces.get(ctx.taskSpaceId), 105)
+    assert.equal(ctx.index.queryTasks(actor, { q: 'not-found', scope: 'mine' }).total, 0)
+    assert.equal(counts().projects.get(projectId), 105)
+    ctx.db
+      .prepare(
+        'UPDATE sync_task_index SET archived = 1 WHERE task_space_id = ? AND execution_task_key = ?',
+      )
+      .run(ctx.taskSpaceId, `${ctx.taskSpaceId}::count-0`)
+    assert.equal(counts().projects.get(projectId), 104)
+    ctx.db
+      .prepare('DELETE FROM sync_task_index WHERE task_space_id = ? AND execution_task_key = ?')
+      .run(ctx.taskSpaceId, `${ctx.taskSpaceId}::count-1`)
+    assert.equal(counts().projects.get(projectId), 103)
+    ctx.db
+      .prepare("UPDATE sync_task_space SET status = 'disabled' WHERE id = ?")
+      .run(ctx.taskSpaceId)
+    assert.equal(counts().projects.get(projectId), 0)
+    assert.equal(counts().taskSpaces.has(ctx.taskSpaceId), false)
+    ctx.db
+      .prepare("UPDATE sync_task_space SET status = 'active', retired_at = ? WHERE id = ?")
+      .run(new Date().toISOString(), ctx.taskSpaceId)
+    assert.equal(counts().projects.get(projectId), 0)
+    ctx.db.prepare('UPDATE sync_task_space SET retired_at = NULL WHERE id = ?').run(ctx.taskSpaceId)
+    assert.equal(counts().projects.get(projectId), 103)
+    ctx.db.prepare('DELETE FROM sync_project_team_access WHERE project_id = ?').run(projectId)
+    assert.equal(counts().projects.has(projectId), false)
+    assert.equal(counts().taskSpaces.size, 0)
   } finally {
     await ctx.index.close()
     ctx.db.close()

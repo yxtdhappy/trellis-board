@@ -5,6 +5,7 @@
  * 行内不允许出现换行。协议层不暴露任何运行环境概念（信号、shell、路径分隔符），
  * 这些差异由宿主封装点吸收。
  */
+import { StringDecoder } from 'node:string_decoder'
 
 export const HOST_API_VERSION = 1
 export const MAX_FRAME_BYTES = 1024 * 1024
@@ -21,6 +22,10 @@ export const ERROR_CODES = Object.freeze({
   VERSION_MISMATCH: 1008,
   CAPABILITY_UNAVAILABLE: 1009,
   CAPABILITY_METHOD_DENIED: 1010,
+  STORE_QUOTA_EXCEEDED: 1011,
+  EXTERNAL_UNAVAILABLE: 1012,
+  EXTERNAL_NAMESPACE_DENIED: 1013,
+  EXTERNAL_REF_CONFLICT: 1014,
 })
 
 export const RPC = Object.freeze({
@@ -46,6 +51,7 @@ export const HOST_TO_PLUGIN_TIMEOUTS = Object.freeze({
 export const PLUGIN_TO_HOST_TIMEOUTS = Object.freeze({
   'task/get': 10_000,
   'task/list': 10_000,
+  'task/search': 10_000,
   'task/create': 120_000,
   'task/setPlan': 10_000,
   'task/assign': 30_000,
@@ -65,6 +71,12 @@ export const PLUGIN_TO_HOST_TIMEOUTS = Object.freeze({
   'schedule/register': 5_000,
   'schedule/unregister': 5_000,
   'capability/call': 30_000,
+  'external/find': 10_000,
+  'external/list': 10_000,
+  'external/claim': 10_000,
+  'external/release': 10_000,
+  'external/unbind': 10_000,
+  'external/repoint': 10_000,
 })
 
 export const HOST_REQUEST_METHODS = Object.freeze(Object.keys(HOST_TO_PLUGIN_TIMEOUTS))
@@ -73,6 +85,7 @@ export const PLUGIN_REQUEST_METHODS = Object.freeze(Object.keys(PLUGIN_TO_HOST_T
 export const PERMISSION_BY_METHOD = Object.freeze({
   'task/get': 'tasks:read',
   'task/list': 'tasks:read',
+  'task/search': 'tasks:read',
   'task/create': 'tasks:write',
   'task/setPlan': 'tasks:write',
   'task/assign': 'tasks:write',
@@ -95,6 +108,12 @@ export const PERMISSION_BY_METHOD = Object.freeze({
   'run/finish': 'runs:write',
   'run/list': 'runs:read',
   'capability/call': 'capabilities:call',
+  'external/find': 'external:read',
+  'external/list': 'external:read',
+  'external/claim': 'external:write',
+  'external/release': 'external:write',
+  'external/unbind': 'external:write',
+  'external/repoint': 'external:write',
 })
 
 export const ALWAYS_ALLOWED_METHODS = Object.freeze(['log/write'])
@@ -148,6 +167,10 @@ export function encodeFrame(message) {
 
 /**
  * 增量帧解码器。缓冲区只保留未完成的一行；超限帧整体丢弃并上报。
+ *
+ * 子进程 stdout 的 `data` 事件按任意字节边界切片：多字节 UTF-8 字符可能被切成两半，
+ * 逐块 `Buffer#toString('utf8')` 会把半个字符解码成 U+FFFD（例如 `清` 变成 3 个替换符）。
+ * 因此 Buffer 块统一交给 `StringDecoder`，由它把残留字节留到下一块再拼完。
  */
 export function createFrameDecoder({
   maxBytes = MAX_FRAME_BYTES,
@@ -156,9 +179,10 @@ export function createFrameDecoder({
 } = {}) {
   let buffer = ''
   let dropped = 0
+  let utf8 = new StringDecoder('utf8')
 
   function push(chunk) {
-    buffer += typeof chunk === 'string' ? chunk : chunk.toString('utf8')
+    buffer += typeof chunk === 'string' ? chunk : utf8.write(chunk)
     let index = buffer.indexOf('\n')
     while (index >= 0) {
       const line = buffer.slice(0, index)
@@ -203,6 +227,7 @@ export function createFrameDecoder({
     push,
     reset() {
       buffer = ''
+      utf8 = new StringDecoder('utf8')
     },
     get pending() {
       return buffer

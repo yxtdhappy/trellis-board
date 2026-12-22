@@ -5,7 +5,7 @@
 ## 1. 运行边界
 
 - 主线定位：Team 模式（中心 Team Server + Windows 桌面 EXE 客户端）是唯一运行模式；`standalone` 可执行代码已移除。
-- 服务端插件边界：生产 Team 服务器固定屏蔽所有服务端插件；插件只在桌面客户端本机运行，并由个人账号隔离，不依赖服务端集中托管。
+- 服务端插件边界：Team 服务端不承载插件；插件只在桌面客户端本机运行，按本机账号隔离，不依赖服务端集中托管。
 - 服务端：Node.js 24、单实例 Node 进程、SQLite WAL。
 - 客户端：Windows 10/11 x64；安装包包含固定 Node runtime 和 Trellis CLI，本机执行任务命令时仍需
   Git 和 Python。
@@ -35,8 +35,6 @@
 | `TRELLIS_BOARD_ADMIN_USERNAME` | 否 | `admin` | 首次启动且无有效管理员时自动创建的初始管理员登录名 |
 | `TRELLIS_BOARD_ADMIN_PASSWORD` | 否 | `123456!@#$%^` | 初始管理员密码（写入 `.env` 时含 `#` 须加引号；仅首次建号生效，不覆盖已有管理员） |
 | `TRELLIS_BOARD_ALLOW_LOCAL_GIT_REMOTES` | 否 | `false` | 是否接受本地 `file://` Git 远端 |
-| `TRELLIS_TEAM_PLUGINS_ALLOWLIST` | 否 | 空 | 保留字段；服务端插件已固定关闭，配置也不会启用 |
-| `TRELLIS_PLUGINS_DISABLED` | 否 | `true` | 保留字段；服务端插件已固定关闭 |
 
 Team 模式没有 `TRELLIS_TEAM_GIT_POLL_MS`。活动任务远端不由服务端轮询；归档同步调度器只按配置周期
 读取远端归档路径。
@@ -46,12 +44,10 @@ Team 模式没有 `TRELLIS_TEAM_GIT_POLL_MS`。活动任务远端不由服务端
 团队版需要本地 Git 远端时显式设置 `TRELLIS_BOARD_ALLOW_LOCAL_GIT_REMOTES=true`；团队版默认关闭，
 单机版默认开启。修改后需要重启服务并重新登录客户端，客户端才会刷新该能力。
 
-**Team 插件默认全部屏蔽**：未设置 `TRELLIS_TEAM_PLUGINS_ALLOWLIST` 时，服务端不扫描插件目录、
-不启动任何插件子进程；`GET /api/panels` 返回空数组，`GET /api/plugins` 返回 `disabled: true`，
-所有 `/api/plugins/:id/*`（含匿名面板静态资源）与插件 SSE 返回 404，`GET /api/runtime` 下发
-`features.pluginsEnabled=false`，网页端与管理页均不显示插件入口。确需在服务端临时放行时设置
-`TRELLIS_TEAM_PLUGINS_ALLOWLIST=witops-core` 并重启；紧急止血直接设 `TRELLIS_PLUGINS_DISABLED=1`。
-个人类插件推荐改用桌面 EXE 本机插件宿主，按账号隔离运行。
+**Team 服务端不承载插件**：插件宿主已删除，服务端不扫描插件目录、不启动插件子进程，也没有白名单
+或关闭开关。`GET /api/panels` 返回空数组，`GET /api/plugins` 返回 `disabled: true`，所有
+`/api/plugins/:id/*` 与插件 SSE 返回 404，`GET /api/runtime` 下发 `features.pluginsEnabled=false`，
+网页端与管理页均不显示插件入口。插件只在桌面 EXE 本机插件宿主运行，按本机账号隔离。
 
 Windows PowerShell 前台启动：
 

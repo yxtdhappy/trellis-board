@@ -22,8 +22,10 @@ pub enum GitOperation {
     LsRemote,
     LsTree,
     LsFiles,
+    IgnoredTracked,
     DiffTree,
     DiffCachedNames,
+    DiffCachedDeleted,
     Fetch,
     RevList,
     Merge,
@@ -38,7 +40,7 @@ pub enum GitOperation {
 
 #[allow(dead_code)]
 impl GitOperation {
-    pub const ALL: [GitOperation; 24] = [
+    pub const ALL: [GitOperation; 26] = [
         GitOperation::CheckRef,
         GitOperation::ConfigSparse,
         GitOperation::ShowToplevel,
@@ -51,8 +53,10 @@ impl GitOperation {
         GitOperation::LsRemote,
         GitOperation::LsTree,
         GitOperation::LsFiles,
+        GitOperation::IgnoredTracked,
         GitOperation::DiffTree,
         GitOperation::DiffCachedNames,
+        GitOperation::DiffCachedDeleted,
         GitOperation::Fetch,
         GitOperation::RevList,
         GitOperation::Merge,
@@ -80,8 +84,10 @@ impl GitOperation {
             GitOperation::LsRemote => "ls-remote",
             GitOperation::LsTree => "ls-tree",
             GitOperation::LsFiles => "ls-files",
+            GitOperation::IgnoredTracked => "ignored-tracked",
             GitOperation::DiffTree => "diff-tree",
             GitOperation::DiffCachedNames => "diff-cached-names",
+            GitOperation::DiffCachedDeleted => "diff-cached-deleted",
             GitOperation::Fetch => "fetch",
             GitOperation::RevList => "rev-list",
             GitOperation::Merge => "merge",
@@ -236,6 +242,24 @@ pub fn git_args(
                 ".trellis".to_string(),
             ]);
         }
+        GitOperation::IgnoredTracked => {
+            require_paths(params)?;
+            args.extend(
+                [
+                    "ls-files",
+                    "--cached",
+                    "--ignored",
+                    "--exclude-standard",
+                    "-z",
+                ]
+                .map(str::to_string),
+            );
+            if params.revision.is_some() {
+                args.push("--with-tree=HEAD".into());
+            }
+            args.push("--".into());
+            args.extend(params.paths.iter().cloned());
+        }
         GitOperation::LsFiles => {
             require_paths(params)?;
             args.extend([
@@ -266,7 +290,22 @@ pub fn git_args(
                 ":(exclude).trellis/tasks/archive".to_string(),
             ]);
         }
-        GitOperation::DiffCachedNames => {
+        GitOperation::DiffCachedNames | GitOperation::DiffCachedDeleted => {
+            if operation == GitOperation::DiffCachedDeleted {
+                args.extend(
+                    [
+                        "diff",
+                        "--cached",
+                        "--no-renames",
+                        "--diff-filter=D",
+                        "--name-only",
+                        "-z",
+                        "--",
+                    ]
+                    .map(str::to_string),
+                );
+                return Ok(args);
+            }
             args.extend([
                 "diff".to_string(),
                 "--cached".to_string(),

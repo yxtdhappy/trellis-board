@@ -1,0 +1,2 @@
+{"file": ".trellis/spec/backend/plugin-runtime.md", "reason": "核对能力/权限是否按契约收窄"}
+{"file": ".trellis/spec/backend/plugin-testing.md", "reason": "核对测试覆盖层级"}

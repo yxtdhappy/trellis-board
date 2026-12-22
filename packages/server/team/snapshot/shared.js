@@ -96,6 +96,12 @@ export function taskIdFromJson(content) {
   return typeof value?.id === 'string' && value.id.trim() ? value.id.trim() : null
 }
 
+export function taskUidFromJson(content) {
+  const value = parseJson(content, null)
+  const uid = typeof value?.uid === 'string' ? value.uid.trim() : ''
+  return uid || taskIdFromJson(content)
+}
+
 export function taskBranchFromJson(content) {
   const value = parseJson(content, null)
   return typeof value?.branch === 'string' && value.branch.trim() ? value.branch.trim() : null

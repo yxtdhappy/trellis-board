@@ -23,7 +23,7 @@ export function createTeamRoutes(ctx) {
       const opened = boardEvents.open({
         response,
         authorize: () => {
-          const session = readSession(db, token)
+          const session = readSession(db, token, { slidingTtlMs: config.sessionTtlMs })
           return Boolean(session && session.sessionId === actor.sessionId)
         },
       })

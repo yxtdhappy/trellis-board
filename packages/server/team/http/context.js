@@ -10,7 +10,7 @@ export function createRequestContext(ctx) {
   function readActor(request) {
     const cookies = parseCookieHeader(request.headers.cookie)
     const token = cookies.get(SESSION_COOKIE)
-    const session = readSession(db, token)
+    const session = readSession(db, token, { slidingTtlMs: config.sessionTtlMs })
     if (!session) return null
     return {
       userId: session.user.id,

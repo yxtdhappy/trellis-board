@@ -50,14 +50,19 @@ export function configSignature(value) {
     .join(',')}}`
 }
 
-export function normalizePluginConfigDocument(raw, { env = process.env, secretsFile = null } = {}) {
+export function normalizePluginConfigDocument(
+  raw,
+  { env = process.env, secretsFile = null, secretRefs = null } = {},
+) {
   if (!raw || typeof raw !== 'object' || !Array.isArray(raw.plugins)) {
     throw new Error('plugins.json 必须包含 plugins 数组')
   }
   const resolvedSecretsFile = secretsFile || env.TRELLIS_BOARD_SECRETS_FILE || null
-  const secrets = resolvedSecretsFile
-    ? loadSecretsFile(resolvedSecretsFile)
-    : { file: null, refs: new Map(), warnings: [] }
+  const secrets = secretRefs
+    ? { file: null, refs: secretRefs, warnings: [] }
+    : resolvedSecretsFile
+      ? loadSecretsFile(resolvedSecretsFile)
+      : { file: null, refs: new Map(), warnings: [] }
   const warnings = secrets.warnings.map((warning) => ({ ...warning }))
   const missing = []
   const plugins = raw.plugins.map((entry, index) => {
@@ -105,7 +110,10 @@ export function normalizePluginConfigDocument(raw, { env = process.env, secretsF
   return { plugins, missing, warnings, secretsFile: secrets.file }
 }
 
-export function loadPluginConfigFile(file, { env = process.env, secretsFile } = {}) {
+export function loadPluginConfigFile(
+  file,
+  { env = process.env, secretsFile, secretRefs = null } = {},
+) {
   if (!fs.existsSync(file)) return { plugins: [], missing: [], warnings: [] }
   let raw
   try {
@@ -115,6 +123,7 @@ export function loadPluginConfigFile(file, { env = process.env, secretsFile } = 
   }
   return normalizePluginConfigDocument(raw, {
     env,
+    secretRefs,
     secretsFile: secretsFile || env.TRELLIS_BOARD_SECRETS_FILE || defaultSecretsFile(file),
   })
 }

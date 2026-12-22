@@ -51,8 +51,16 @@ export const CORE_CAPABILITIES = Object.freeze([
       remove: { access: 'write', permission: 'repositories:write', timeoutMs: 120_000 },
     },
   },
+  {
+    name: 'sessions',
+    version: '1.0.0',
+    description: '插件第三方会话状态（只读状态面，不含 token）',
+    methods: {
+      status: { access: 'read', permission: 'capabilities:call', timeoutMs: 10_000 },
+      invalidate: { access: 'write', permission: 'capabilities:call', timeoutMs: 10_000 },
+    },
+  },
 ])
-
 function publicRepository({ id, name, path: repositoryPath }) {
   return { id, name, path: repositoryPath }
 }
@@ -238,6 +246,7 @@ export function createCoreCapabilities({
   repositoriesProvider = null,
   repositoryService,
   userProvider = () => null,
+  sessionStore = null,
   listCapabilities = () => [],
   invokeCapability = async () => {
     throw appError(ERROR_CODES.CAPABILITY_UNAVAILABLE, '宿主未配置能力调用代理')
@@ -283,6 +292,40 @@ export function createCoreCapabilities({
         timeoutMs,
       })
       return result?.value ?? null
+    },
+  })
+
+  /**
+   * 会话状态面：只暴露「在线/失效原因/过期时间」，永不返回 token。
+   * userId 缺省时取当前调用者；invalidate 用于宿主或插件上报失效。
+   */
+  handlers.set('sessions', {
+    async status(params, state) {
+      if (!sessionStore) return { supported: false, session: null }
+      const userId = String(params?.userId ?? userProvider(state)?.userId ?? '')
+      const system = String(params?.system ?? params?.systemId ?? params?.pluginId ?? '')
+      if (!userId || !system) throw invalidParams('sessions/status 缺少 userId 或 system')
+      const session = sessionStore.statusOf(userId, system)
+      return {
+        supported: true,
+        session: session
+          ? {
+              online: session.online !== false && !session.loggedOutAt && !session.invalidAt,
+              account: session.account ? `${String(session.account).slice(0, 2)}***` : null,
+              expiresAt: session.expiresAt,
+              invalidReason: session.invalidReason ?? null,
+            }
+          : null,
+      }
+    },
+    async invalidate(params, state) {
+      if (!sessionStore) return { supported: false, ok: false }
+      const userId = String(params?.userId ?? userProvider(state)?.userId ?? '')
+      const system = String(params?.system ?? params?.systemId ?? params?.pluginId ?? '')
+      if (!userId || !system) throw invalidParams('sessions/invalidate 缺少 userId 或 system')
+      const reason = String(params?.reason ?? 'connection-lost')
+      const session = sessionStore.invalidate(userId, system, reason)
+      return { supported: true, ok: Boolean(session), reason }
     },
   })
 

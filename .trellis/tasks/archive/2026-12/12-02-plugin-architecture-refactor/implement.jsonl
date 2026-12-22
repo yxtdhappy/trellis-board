@@ -1,0 +1,8 @@
+{"file": ".trellis/spec/backend/plugin-runtime.md", "reason": "插件入口、panelAssets、面板资源与 sandbox 运行时约束"}
+{"file": ".trellis/spec/backend/plugin-testing.md", "reason": "L3 createHarness、插件测试目录、执行命令与覆盖要求"}
+{"file": ".trellis/spec/guides/module-size-guide.md", "reason": "拆分顺序、模块边界、文件行数上限与保持导出面不变的原则"}
+{"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "重复代码与共享抽象的复用判断"}
+{"file": "plugins/README.md", "reason": "插件标准目录、职责边界、文件命名与 panelAssets 规则"}
+{"file": ".trellis/tasks/12-02-plugin-architecture-refactor/research/plugin-debt-scan.md", "reason": "当前重复、超大函数/文件与测试基线数据"}
+{"file": ".trellis/tasks/12-02-plugin-architecture-refactor/research/plugin-inventory.md", "reason": "各插件目标目录映射与当前规模"}
+{"file": ".trellis/tasks/12-02-plugin-architecture-refactor/research/dsh-plugin-structure.md", "reason": "外部插件目录分层参考与不可照搬的构建链"}

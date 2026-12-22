@@ -6,6 +6,7 @@
   "engines": { "board": ">=0.1.0" },
   "permissions": [
     "tasks:read",
+    "tasks:read:all",
     "store",
     "events",
     "events:emit",

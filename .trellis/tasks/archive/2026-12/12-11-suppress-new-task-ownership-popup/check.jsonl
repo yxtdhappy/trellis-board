@@ -1,0 +1,2 @@
+{"file": ".trellis/spec/backend/task-ownership-and-conflict-idempotency.md", "reason": "核对门禁语义未被放宽：仅抑制实时事件，pending 与收件箱保持"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "desktop 改动与测试的既有质量约束"}

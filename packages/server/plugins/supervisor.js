@@ -37,6 +37,18 @@ import {
 import { createLogRing, rotateLogFile } from './log-ring.js'
 import { PluginProcess } from './plugin-process.js'
 import { createAgentSkillService } from './agent-skill-service.js'
+import {
+  claimExternalRef,
+  findExternalRef,
+  listExternalRefs,
+  releaseExternalRef,
+  repointExternalRef,
+  unbindExternalRef,
+} from '../team/external-refs/service.js'
+import {
+  listExternalRefConflicts,
+  resolveExternalRefConflict,
+} from '../team/external-refs/reservations.js'
 
 export { loadPluginConfigFile }
 
@@ -92,13 +104,14 @@ export class PluginSupervisor {
     autoDisableLimit = AUTO_DISABLE_LIMIT,
     timeoutOverrides = {},
     now = nowIso,
-    mode = 'standalone',
     actorContext = null,
-    userConfigProvider = null,
+    localActor = null,
     sessionResolver = null,
+    sessionStore = null,
     entriesProvider = null,
     orderWriter = null,
     userProvider = null,
+    secretsStore = null,
   }) {
     this.db = db
     this.appDir = appDir
@@ -120,9 +133,11 @@ export class PluginSupervisor {
       repositoriesProvider: () => this.repositories,
       repositoryService,
       userProvider: (state) => this.userProvider(state),
+      sessionStore,
       listCapabilities: () => this.capabilityCatalog(),
       invokeCapability: (request) => this.invokeBrokeredCapability(request),
     })
+    this.secretsStore = secretsStore
     this.store = store
     this.configFile = configFile
     this.secretsFile = env.TRELLIS_BOARD_SECRETS_FILE || defaultSecretsFile(configFile)
@@ -137,9 +152,8 @@ export class PluginSupervisor {
     this.autoDisableLimit = autoDisableLimit
     this.timeoutOverrides = timeoutOverrides
     this.now = now
-    this.mode = mode === 'team' ? 'team' : 'standalone'
     this.actorContext = actorContext
-    this.userConfigProvider = userConfigProvider
+    this.localActor = localActor
     this.sessionResolver = sessionResolver
     this.plugins = new Map()
     this.capabilities = new Map()
@@ -155,14 +169,15 @@ export class PluginSupervisor {
   }
 
   async readPluginConfig() {
+    const secretRefs = this.secretsStore ? await this.secretsStore.snapshot() : null
     if (typeof this.entriesProvider === 'function') {
       const entries = await this.entriesProvider()
       return normalizePluginConfigDocument(
         { version: 1, plugins: Array.isArray(entries) ? entries : [] },
-        { env: this.env, secretsFile: this.secretsFile },
+        { env: this.env, secretsFile: this.secretsFile, secretRefs },
       )
     }
-    return loadPluginConfigFile(this.configFile, { env: this.env })
+    return loadPluginConfigFile(this.configFile, { env: this.env, secretRefs })
   }
 
   async load() {
@@ -183,23 +198,6 @@ export class PluginSupervisor {
   }
 
   /**
-   * team 模式的装载入口：条目来自 `plugin_registry`，不读 plugins.json。
-   * 与 load() 共用后面的 manifest 检查与 capability 解析，保证两套模式的插件视图一致。
-   */
-  async loadFromEntries(entries) {
-    this.plugins.clear()
-    for (const entry of entries) {
-      this.plugins.set(entry.id, this.createEntry(entry, []))
-    }
-    for (const state of this.plugins.values()) {
-      this.inspectManifest(state)
-    }
-    this.resolveCapabilities()
-    this.resolveRootPaths()
-    return this.list()
-  }
-
-  /**
    * 重新读取 plugins.json 与 secrets 文件，按 id 增量应用变化。
    *
    * - 运行中的插件配置变化：先 plugin/configure 热更新，入口/启动参数变化或热更新失败时重启子进程；
@@ -210,14 +208,6 @@ export class PluginSupervisor {
    * 手动 POST /api/plugins/reload 与调用方都走这里；并发调用复用同一个 promise。
    */
   async reloadConfig({ reason = 'manual' } = {}) {
-    if (this.mode === 'team') {
-      const error = appError(
-        ERROR_CODES.RELOAD_REQUIRES_RESTART,
-        '团队版不支持热重载插件，请重启服务',
-      )
-      error.httpStatus = 409
-      throw error
-    }
     if (this.stopping) {
       return { ok: false, reason, error: '插件运行时正在停止', changed: [] }
     }
@@ -800,7 +790,6 @@ export class PluginSupervisor {
           apiVersion: HOST_API_VERSION,
           hostVersion: this.hostVersion,
           pluginId: state.id,
-          mode: this.mode,
           config: state.config,
           permissions: state.manifest.permissions,
           dataDir: this.dataDir,
@@ -1161,6 +1150,110 @@ export class PluginSupervisor {
     state.restartTimer.unref?.()
   }
 
+  externalNamespaces(state) {
+    return Array.isArray(state.manifest?.externalNamespaces)
+      ? state.manifest.externalNamespaces
+      : []
+  }
+
+  assertNamespace(state, namespace) {
+    const value = String(namespace ?? '').trim()
+    const allowed = this.externalNamespaces(state)
+    if (!value || !allowed.includes(value)) {
+      this.audit(state, 'permission_denied', {
+        method: 'external',
+        namespace: value || null,
+        reason: 'namespace_not_declared',
+      })
+      throw appError(
+        ERROR_CODES.PERMISSION_DENIED,
+        `插件未声明外部命名空间 ${value || '(空)'}，请在 plugin.json 的 externalNamespaces 中声明`,
+      )
+    }
+    return value
+  }
+
+  async handleExternalRef(state, method, params = {}) {
+    const db = this.db
+    if (!db) throw appError(ERROR_CODES.EXTERNAL_UNAVAILABLE, '当前模式不支持外部关联能力')
+    const actorUserId = this.requireActor(state, params)?.userId ?? null
+    try {
+      if (method === 'external/find') {
+        const namespace = this.assertNamespace(state, params.namespace)
+        return { link: findExternalRef(db, { namespace, ref: params.ref }) }
+      }
+      if (method === 'external/list') {
+        const namespace = params.namespace ? this.assertNamespace(state, params.namespace) : null
+        if (!namespace) return { items: [], total: 0, conflicts: 0 }
+        const items = listExternalRefs(db, {
+          projectId: params.projectId,
+          namespace,
+          taskUid: params.taskUid,
+          state: params.state,
+        })
+        const conflicts = listExternalRefConflicts(db, { projectId: params.projectId }).filter(
+          (item) => item.namespace === namespace,
+        ).length
+        return { items, total: items.length, conflicts }
+      }
+      if (method === 'external/claim') {
+        const namespace = this.assertNamespace(state, params.namespace)
+        return claimExternalRef(db, {
+          namespace,
+          ref: params.ref,
+          projectId: params.projectId,
+          taskSpaceId: params.taskSpaceId ?? '',
+          taskUid: params.taskUid,
+          taskKey: params.taskKey ?? null,
+          payload: params.payload ?? null,
+          ownerPluginId: state.id,
+          ttlSeconds: params.ttlSeconds ?? null,
+          archived: params.archived === true,
+          actorUserId,
+          allowedNamespaces: this.externalNamespaces(state),
+        })
+      }
+      if (method === 'external/release') {
+        return releaseExternalRef(db, { reservationId: params.reservationId, actorUserId })
+      }
+      const row = db
+        .prepare('SELECT * FROM task_external_ref WHERE id = ?')
+        .get(String(params.id || ''))
+      if (!row) throw appError(ERROR_CODES.NOT_FOUND, '外部关联不存在')
+      this.assertNamespace(state, row.namespace)
+      if (method === 'external/unbind') {
+        return unbindExternalRef(db, { id: row.id, actorUserId })
+      }
+      if (method === 'external/resolve') {
+        return resolveExternalRefConflict(db, {
+          id: row.id,
+          action: params.action === 'repoint' ? 'repoint' : 'keep',
+          taskUid: params.taskUid ?? null,
+          taskKey: params.taskKey ?? null,
+          actorUserId,
+        })
+      }
+      return repointExternalRef(db, {
+        id: row.id,
+        taskUid: params.taskUid,
+        taskKey: params.taskKey ?? null,
+        projectId: params.projectId ?? null,
+        taskSpaceId: params.taskSpaceId ?? null,
+        actorUserId,
+      })
+    } catch (error) {
+      if (error?.name === 'TeamError') {
+        throw appError(
+          error.code === 'EXTERNAL_REF_CONFLICT'
+            ? ERROR_CODES.EXTERNAL_REF_CONFLICT
+            : ERROR_CODES.EXTERNAL_UNAVAILABLE,
+          error.message,
+        )
+      }
+      throw error
+    }
+  }
+
   async handlePluginRequest(state, message) {
     const method = message.method
     if (!Object.hasOwn(PERMISSION_BY_METHOD, method) && !ALWAYS_ALLOWED_METHODS.includes(method)) {
@@ -1175,8 +1268,26 @@ export class PluginSupervisor {
     switch (method) {
       case 'task/get':
         return this.tasks.get(params)
-      case 'task/list':
+      case 'task/list': {
+        if (params?.scope === 'all') {
+          if (!state.manifest.permissions.includes('tasks:read:all')) {
+            this.audit(state, 'permission_denied', { method, permission: 'tasks:read:all' })
+            throw appError(ERROR_CODES.PERMISSION_DENIED, '插件未声明权限 tasks:read:all')
+          }
+          this.audit(state, 'task_list_all', { scope: 'all' })
+        }
         return this.tasks.list(params)
+      }
+      case 'task/search': {
+        if (params?.scope === 'all') {
+          if (!state.manifest.permissions.includes('tasks:read:all')) {
+            this.audit(state, 'permission_denied', { method, permission: 'tasks:read:all' })
+            throw appError(ERROR_CODES.PERMISSION_DENIED, '插件未声明权限 tasks:read:all')
+          }
+          this.audit(state, 'task_list_all', { scope: 'all' })
+        }
+        return this.tasks.search(params)
+      }
       case 'task/create': {
         const task = await this.tasks.create(params)
         this.publish('task.created', {
@@ -1234,16 +1345,13 @@ export class PluginSupervisor {
         return plan
       }
       case 'agent-skills/reconcile':
-        if (this.mode === 'team') {
-          throw appError(ERROR_CODES.PERMISSION_DENIED, '团队模式不支持本机 Agent skill 安装')
-        }
         return this.agentSkills.reconcile(params, state, {
           shouldStop: () => state.manualStopped || state.enabled === false,
         })
       case 'run/start': {
         const taskKey = String(params.taskKey ?? '').trim()
         if (!taskKey) throw invalidParams('run/start 缺少 taskKey')
-        const actor = this.mode === 'team' ? this.requireActor(state, params) : null
+        const actor = this.requireActor(state, params)
         const started = this.store.startRun({
           pluginId: state.id,
           pluginVersion: state.manifest?.version ?? null,
@@ -1281,61 +1389,50 @@ export class PluginSupervisor {
         return this.emitPluginEvent(state, params)
       case 'event/publish':
         return this.emitPluginEvent(state, params)
+      case 'external/find':
+      case 'external/list':
+      case 'external/claim':
+      case 'external/release':
+      case 'external/unbind':
+      case 'external/repoint':
+      case 'external/resolve':
+        return this.handleExternalRef(state, method, params)
       case 'store/get': {
-        const scope = this.storeScope(state, params)
-        return { value: this.store.getState(state.id, scope.key(String(params.key ?? ''))) }
+        return { value: this.store.getState(state.id, String(params.key ?? '')) }
       }
       case 'store/set': {
-        const scope = this.storeScope(state, params)
-        const value = this.store.setState(
-          state.id,
-          scope.key(String(params.key ?? '')),
-          params.value ?? null,
-        )
+        const value = this.store.setState(state.id, String(params.key ?? ''), params.value ?? null)
         return { value }
       }
       case 'store/delete': {
-        const scope = this.storeScope(state, params)
-        return { deleted: this.store.deleteState(state.id, scope.key(String(params.key ?? ''))) }
+        return { deleted: this.store.deleteState(state.id, String(params.key ?? '')) }
       }
       case 'store/list': {
-        const scope = this.storeScope(state, params)
-        return { entries: this.store.listState(state.id, scope.key(String(params.prefix ?? ''))) }
-      }
-      case 'userConfig/get': {
-        if (this.mode !== 'team') {
-          throw appError(ERROR_CODES.NOT_FOUND, 'standalone 模式不支持用户级插件配置')
-        }
-        const actor = this.requireActor(state, params)
-        return { config: this.userConfigProvider?.(actor.userId, state.id) ?? {} }
+        return { entries: this.store.listState(state.id, String(params.prefix ?? '')) }
       }
       case 'secrets/get': {
-        if (this.mode === 'team') {
-          throw appError(ERROR_CODES.NOT_FOUND, '团队版不向插件下发密钥')
-        }
         const key = this.requirePluginSecretKey(state, params)
-        const { refs } = loadSecretsFile(this.secretsFile, { keyFile: this.secretsKeyFile })
+        const refs = this.secretsStore
+          ? await this.secretsStore.snapshot()
+          : loadSecretsFile(this.secretsFile, { keyFile: this.secretsKeyFile }).refs
         return { key, value: refs.has(key) ? refs.get(key) : null }
       }
       case 'secrets/set': {
-        if (this.mode === 'team') {
-          throw appError(ERROR_CODES.NOT_FOUND, '团队版不向插件下发密钥')
-        }
         const key = this.requirePluginSecretKey(state, params)
         const value = params.value
         if (typeof value !== 'string' || value === '') {
           throw invalidParams('secrets/set 需要非空字符串 value')
         }
-        writeSecretRef(this.secretsFile, key, value, { keyFile: this.secretsKeyFile })
+        if (this.secretsStore) await this.secretsStore.set(key, value)
+        else writeSecretRef(this.secretsFile, key, value, { keyFile: this.secretsKeyFile })
         this.audit(state, 'secrets', { ok: true, action: 'set', key })
         return { key, stored: true, encrypted: true }
       }
       case 'secrets/delete': {
-        if (this.mode === 'team') {
-          throw appError(ERROR_CODES.NOT_FOUND, '团队版不向插件下发密钥')
-        }
         const key = this.requirePluginSecretKey(state, params)
-        const result = deleteSecretRef(this.secretsFile, key)
+        const result = this.secretsStore
+          ? await this.secretsStore.delete(key)
+          : deleteSecretRef(this.secretsFile, key)
         this.audit(state, 'secrets', { ok: true, action: 'delete', key, deleted: result.deleted })
         return { key, deleted: result.deleted }
       }
@@ -1796,26 +1893,17 @@ export class PluginSupervisor {
   }
 
   /**
-   * team 模式下插件端回调必须带 actorRef；standalone 返回 null。
-   * 抛错即拒绝，绝不"退回默认身份"，否则多用户隔离会静默失效。
+   * 插件端回调优先用 actorRef 解析；没有 actorRef 时退回本机单用户身份。
+   * 本机宿主只服务一个用户，store 不做用户分区。
    */
   requireActor(state, params) {
-    if (this.mode !== 'team') return null
-    if (!this.actorContext) {
-      throw appError(ERROR_CODES.PERMISSION_DENIED, 'team 插件运行时缺少 actor 上下文')
+    if (params?.actorRef) {
+      if (!this.actorContext) {
+        throw appError(ERROR_CODES.PERMISSION_DENIED, '插件运行时缺少 actor 上下文')
+      }
+      return this.actorContext.resolve({ ref: params.actorRef, pluginId: state.id })
     }
-    return this.actorContext.resolve({ ref: params.actorRef, pluginId: state.id })
-  }
-
-  /**
-   * team 下 store 按用户分区：`user:<userId>:<key>`。
-   * standalone 保持原样，避免破坏既有插件数据。
-   */
-  storeScope(state, params) {
-    if (this.mode !== 'team') return { key: (key) => key }
-    const actor = this.requireActor(state, params)
-    const prefix = `user:${actor.userId}:`
-    return { key: (key) => `${prefix}${key}` }
+    return this.localActor ?? null
   }
 
   async forwardHttp(
@@ -1827,9 +1915,6 @@ export class PluginSupervisor {
       body = '',
       public: isPublic = false,
       actorRef = null,
-      // 面板静态资源（HTML/JS/CSS）本身不含用户数据，但要能被没有 Cookie 的 iframe 取到：
-      // sandbox 没有 allow-same-origin，子资源请求是跨源无凭据的。
-      anonymous = false,
     },
   ) {
     if (state.status !== 'running' || !state.process) {
@@ -1858,28 +1943,23 @@ export class PluginSupervisor {
       headers,
       body,
     }
-    if (this.mode === 'team') {
-      if (!actorRef && !anonymous) {
-        const error = appError(ERROR_CODES.PERMISSION_DENIED, 'team 模式请求缺少 actor 上下文')
-        error.httpStatus = 401
-        throw error
-      }
-      if (!actorRef) {
-        return state.process.request('http/request', payload, this.timeoutFor('http/request'))
-      }
+    if (actorRef) {
       payload.actorRef = actorRef
-      const actor = this.actorContext?.resolve({ ref: actorRef, pluginId: state.id })
-      if (actor) {
-        payload.actor = actor
-        const credential = this.sessionResolver?.(actor.userId, state.id) ?? null
-        payload.credential = credential
-          ? {
-              token: credential.token,
-              account: credential.account ?? null,
-              expiresAt: new Date(credential.expiresAt).toISOString(),
-            }
-          : null
-      }
+    }
+    const actor = actorRef
+      ? this.actorContext?.resolve({ ref: actorRef, pluginId: state.id })
+      : this.localActor
+    if (actor) {
+      payload.actor = actor
+      const credential = this.sessionResolver?.(actor.userId, state.id) ?? null
+      payload.credential = credential
+        ? {
+            token: credential.token,
+            account: credential.account ?? null,
+            witopsUserId: credential.witopsUserId ?? null,
+            expiresAt: new Date(credential.expiresAt).toISOString(),
+          }
+        : null
     }
     return state.process.request('http/request', payload, this.timeoutFor('http/request'))
   }

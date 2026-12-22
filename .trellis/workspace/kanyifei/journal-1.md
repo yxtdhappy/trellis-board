@@ -216,3 +216,218 @@ Added trellis.user.current and trellis.projects.developers core capabilities, re
 ### Status
 
 [OK] **Completed**
+
+
+## Session 7: 平台级外部引用原语：8 个子任务全部归档
+<!-- trellis-session: v=2 fp=ac0504106cb1c23e -->
+
+**Date**: 2026-12-02
+**Task**: 平台级外部引用原语：8 个子任务全部归档
+**Package**: server
+**Branch**: `main`
+
+### Summary
+
+task_external_ref(v21) + /api/external-refs + ctx.external + witops provider；服务端 610 pass、插件 185 pass
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `f20df255` | feat(server): 收窄插件能力边界（store 配额 / tasks.list scope / meta 白名单） |
+| `df5b1963` | feat(task): 任务稳定身份 uid 与 meta.external 迁移命令 |
+| `89c047fc` | feat(server): 外部引用表与 task.json.meta.external 派生（schema v21） |
+| `c3603c61` | chore(task): start 12-01-extref-server-api |
+| `b85517cd` | feat(server): 外部关联预占 TTL 与冲突裁决 |
+| `7e0cd1b1` | feat(plugins): 宿主 ctx.external 能力与命名空间白名单 |
+| `b6a0e7ff` | feat(witops-core): provider 适配与面板关联状态徽标 |
+| `235c3842` | test(server): 外部关联端到端与对账脚本 |
+
+### Status
+
+[OK] **Completed**
+
+
+## Session 8: rebase 到 origin/main 后的外部关联提交 SHA 补记
+<!-- trellis-session: v=2 fp=f9f4bbff52df484d -->
+
+**Date**: 2026-12-02
+**Task**: rebase 到 origin/main 后的外部关联提交 SHA 补记
+**Package**: server
+**Branch**: `main`
+
+### Summary
+
+远程 main 前进了 12 个提交（markdown-task-artifacts 合并），把 32 个本地提交 rebase 到 origin/main 后重新推送；以下为外部关联 8 个功能提交的新 SHA，旧 SHA 已失效。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `70f55d389` | feat(server): 收窄插件能力边界（store 配额 / tasks.list scope / meta 白名单） |
+| `ce0d56edf` | feat(task): 任务稳定身份 uid 与 meta.external 迁移命令 |
+| `1e8015556` | feat(server): 外部引用表与 task.json.meta.external 派生（schema v21） |
+| `25323c4d1` | feat(server): 新增任务外部关联 API（claim/find/list/unbind/repoint） |
+| `8876a6ec5` | feat(server): 外部关联预占 TTL 与冲突裁决 |
+| `abb05979f` | feat(plugins): 宿主 ctx.external 能力与命名空间白名单 |
+| `c69d2aec6` | feat(witops-core): provider 适配与面板关联状态徽标 |
+| `fe6a39019` | test(server): 外部关联端到端与对账脚本 |
+
+### Testing
+
+- [OK] node --test packages/server/test/*.test.js → 613 pass / 0 fail
+- [OK] node scripts/test.mjs --scope=plugins → 186 tests / 185 pass / 0 fail / 1 skipped
+
+### Status
+
+[OK] **Completed**
+
+
+## Session 9: 插件架构重构：目录分层与验证收尾
+<!-- trellis-session: v=2 fp=863ce95086bef12d -->
+
+**Date**: 2026-12-02
+**Task**: 插件架构重构：目录分层与验证收尾
+**Package**: server
+**Branch**: `main`
+
+### Summary
+
+按标准目录拆分 6 个内置插件，新增共享插件测试脚手架，完成插件测试、面板冒烟与 Trellis 归档。
+
+### Main Changes
+
+- 插件入口收敛为薄 index.js/app.js，业务与路由移入 server/，面板拆为 core/views/dialogs
+- 新增 packages/test-support/plugin-manifest.js，迁移 manifest/握手测试
+- 补充 panelAssets 200 冒烟、workbench 首批测试与 witops-core 路由/面板测试
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `1c702bf78` | refactor(plugins): 按标准目录拆分内置插件 |
+| `375d1c599` | docs(spec): 补充插件目录分层与测试约定 |
+| `cd7f15c44` | chore(task): archive 12-02-plugin-architecture-refactor |
+
+### Testing
+
+- [OK] yarn test --scope=plugins：196 tests / 195 pass / 1 skip
+- [OK] oxlint plugins：0 error / 127 warning
+- [OK] ego localhost:4403：6 个已加载插件面板正常，无白屏或可见报错
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 按需继续拆分 create-workitems、scenario、workbench 等超大聚合层
+
+
+## Session 10: 修复 jenkins-ops 面板初始化与凭据组件
+<!-- trellis-session: v=2 fp=da6fc50d20ad5039 -->
+
+**Date**: 2026-12-04
+**Task**: 修复 jenkins-ops 面板初始化与凭据组件
+**Package**: server
+**Branch**: `main`
+
+### Summary
+
+修复 jenkins-ops 面板 init 时序竞态、app.js 残留 rpc 引用、凭据组件 CSS 绝对路径三个缺陷，并在 4403 真实页面完成验收。
+
+### Main Changes
+
+- core/state.js 将首次 load() 延后到 DOMContentLoaded，避免 jobs.js 未执行时抛 load is not defined
+- app.js 用 bridge.request(method, path, body) 替换已不存在的 rpc，恢复凭据卡片挂载
+- credentials-widget.js 基于 document.currentScript.src 推导同目录 CSS，兼容直连与 /s/<secret>/ 代理
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `ec6d014c` | fix(plugins): 修复 jenkins-ops 面板初始化与凭据组件 |
+| `4cb4d2f6` | chore(task): archive 12-04-jenkins-ops-panel-init |
+
+### Testing
+
+- [OK] node --test plugins/jenkins-ops/test/*.test.js：29 pass / 0 fail
+- [OK] node --test plugins/accounts-core/test/*.test.js：11 pass / 0 fail
+- [OK] ego 4403：conn=Jenkins 2.361.4、2 个 job、凭据卡片 Z0328、CSS 200、无 console 错误
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 如需在 4401 dev 页面验收，先登录 4402 后再检查 Jenkins 面板
+
+
+## Session 11: 插件 client-only：去 standalone/team、删除 Team 宿主
+<!-- trellis-session: v=2 fp=2c95336f3caf816a -->
+
+**Date**: 2026-12-07
+**Task**: 插件 client-only：去 standalone/team、删除 Team 宿主
+**Package**: server
+**Branch**: `main`
+
+### Summary
+
+插件核心收窄为 client-only，删除 Team 插件宿主并迁出通用 actor/session；本机 host 提供全能力会话与 token 持久化；witops-core 只保留个人工作台，Agent API 保留并要求面板登录。
+
+### Main Changes
+
+- 删除插件核心 mode/standalone/team 分支、ctx.mode 与 Team 插件宿主；actor/session 迁入 packages/server/plugins。
+- 本机 host 增加 actorRef、local-sessions.json 0600 持久化、可选记住密码与 token 过期自动重登。
+- witops-core 删除 team 面板/路由/standalone auth，保留个人工作台、关联 Trellis 任务与 Agent API；修复操作列居中与项目切换。
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `ead251eb` | refactor(plugins): 收窄为 client-only 并删除 Team 插件宿主 |
+
+### Testing
+
+- [OK] yarn test --scope=server 579 pass；desktop 62 pass/1 skip；plugins 193 pass/1 skip；web 164 pass。
+- [OK] cargo check、oxfmt --check、git diff --check 通过；task.py verify --strict 无 findings。
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- Windows release 构建仍受亿赛通 DLP 拦截，安装包验证待解决。
+
+
+## Session 12: 插件会话总线：跨 plugin-host 共享 WitOps 登录态
+<!-- trellis-session: v=2 fp=01ca006301ef131f -->
+
+**Date**: 2026-12-08
+**Task**: 插件会话总线：跨 plugin-host 共享 WitOps 登录态
+**Package**: server
+**Branch**: `main`
+
+### Summary
+
+Session summary was not supplied.
+
+### Main Changes
+
+- 会话键改为 userId+systemId+account 并落共享目录；宿主持久失效标记与 session/invalidated|renewed 事件；面板一键重连+冷却；新增 sessions 核心能力
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `12a47e9a` | feat(plugins): share third-party session across plugin hosts |
+
+### Testing
+
+- [OK] plugin-*.test 163 pass；desktop/local-session 9 pass；witops-core index+detail 61 pass；ego 实测失效→重连→恢复
+
+### Status
+
+[OK] **Completed**

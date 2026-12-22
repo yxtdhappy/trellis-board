@@ -26,10 +26,13 @@ pub use diagnose::{
 pub use query::{
     assert_repository_branch, branch_list, check_ref, config_sparse, current_branch, diff_tree,
     ensure_hooks_dir, fetch, head_commit, is_tracked, ls_remote, ls_tree, merge_ff_only,
-    remote_url, rev_list, show_toplevel, staged_paths, status, status_paths, worktree_list,
-    GitWorktree,
+    remote_url, rev_list, show_toplevel, staged_deleted_paths, staged_paths, status, status_paths,
+    worktree_list, GitWorktree,
 };
-pub use write::{add_paths, commit_index, has_staged_changes, push_branch, untrack_path};
+pub use write::{
+    add_paths, commit_index, has_staged_changes, ignored_managed_paths, push_branch,
+    untrack_ignored, untrack_path,
+};
 
 /// 与 JS 一致：按 PATH 解析 git（Rust 的 Command 会用父进程 PATH 查找裸命令名）。
 pub const GIT_BINARY: &str = "git";

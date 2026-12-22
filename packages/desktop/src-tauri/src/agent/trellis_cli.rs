@@ -446,7 +446,8 @@ async fn initialize_with_repair(
         snapshot_missing_paths(runtime, repo_path, &selected_platforms).await
     };
 
-    let output = run_init_process(runtime, repo_path, agent_tools, &mode, true, company_spec).await?;
+    let output =
+        run_init_process(runtime, repo_path, agent_tools, &mode, true, company_spec).await?;
     if output.success() {
         return finish_init(repo_path, Ok(())).await;
     }
@@ -473,7 +474,8 @@ async fn initialize_with_repair(
     }
 
     // 只重试一次；补齐或重试失败都必须返回可定位错误，不伪造成功。
-    let retry = run_init_process(runtime, repo_path, agent_tools, &mode, false, company_spec).await?;
+    let retry =
+        run_init_process(runtime, repo_path, agent_tools, &mode, false, company_spec).await?;
     if !retry.success() {
         return Err(retry_failure(
             agent_tools,
@@ -809,3 +811,16 @@ fn error_tail(output: &ProcessOutput) -> String {
 
 #[cfg(test)]
 mod tests;
+
+/// Registry rules that are explicitly present in the project's ignore file.
+pub fn configured_agent_ignore_rules(content: &str) -> Vec<&'static str> {
+    AGENT_TOOLS
+        .iter()
+        .flat_map(|tool| tool.gitignore_paths.iter().copied())
+        .filter(|rule| {
+            content
+                .lines()
+                .any(|line| line.trim().trim_matches('/') == rule.trim_matches('/'))
+        })
+        .collect()
+}

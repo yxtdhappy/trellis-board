@@ -96,6 +96,8 @@
 - **断言顺序与原子性**：先断言失败路径没有副作用，再断言成功路径；批量操作要证明失败时没有部分写入。
 - **隔离与清理**：临时目录用 `fs.mkdtempSync`，HTTP 用端口 `0`，任务键和消息 id 唯一；`finally` 中关闭服务、停止 runtime、关闭 DB、删除目录。
 - **有界等待**：用 `waitFor(predicate, { timeoutMs })`，不要用固定 `setTimeout` 猜测完成时间；只有测试退避/间隔时才显式等待。
+- **复用清单/握手脚手架**：清单与握手统一用 `packages/test-support/plugin-manifest.js` 的 `readPluginManifest()`、`assertPluginManifest()`、`assertManifestCapability()`；需要启动真实插件时用 `startPluginTestContext()`，不要在单个插件里复制同一套断言。
+- **面板资源要有 200 冒烟**：至少覆盖 `/panel`、`app.js`、`app.css` 以及 `panelAssets` 中的每个脚本，断言 200 且响应非空；拆目录后新增的脚本必须同步进白名单和测试。
 - **失败信息可定位**：断言消息带上实际状态、响应体或 run 记录，避免只报 `expected true`。
 - **回归守卫要能变红**：修复缺陷前先写失败用例，确认去掉修复会失败；不要只补一个永远为真的断言。
 - **安全**：测试不读取真实凭据，fixture 使用占位符；真实平台/agent 测试用 env 开关，默认跳过；快照和日志不包含 token。

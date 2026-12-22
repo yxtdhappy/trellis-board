@@ -1,6 +1,9 @@
 import { withTransaction } from '../database.js'
+import { appError, ERROR_CODES } from './protocol.js'
 
 const ACTIVE_RUN_STATUSES = ['queued', 'starting', 'running']
+export const STORE_QUOTA_BYTES = 5 * 1024 * 1024
+export const STORE_QUOTA_KEYS = 1000
 
 function encode(value) {
   return JSON.stringify(value ?? null)
@@ -19,7 +22,12 @@ function decode(value) {
  * plugin_state / plugin_run / plugin_audit 的唯一访问层。
  * 所有 key 在存储时加 `<pluginId>:` 前缀，避免插件之间互相覆盖。
  */
-export function createPluginStore({ db, now = () => new Date().toISOString() }) {
+export function createPluginStore({
+  db,
+  now = () => new Date().toISOString(),
+  quotaBytes = STORE_QUOTA_BYTES,
+  quotaKeys = STORE_QUOTA_KEYS,
+}) {
   const stateKey = (pluginId, key) => `${pluginId}:${key}`
 
   function getState(pluginId, key) {
@@ -33,14 +41,53 @@ export function createPluginStore({ db, now = () => new Date().toISOString() }) 
     return row ? decode(row.value) : null
   }
 
+  function usage(pluginId) {
+    const row = db
+      .prepare(`
+      SELECT COUNT(*) AS keys, COALESCE(SUM(LENGTH(CAST(value AS BLOB))), 0) AS bytes
+      FROM plugin_state
+      WHERE plugin_id = ?
+    `)
+      .get(pluginId)
+    return { keys: Number(row?.keys ?? 0), bytes: Number(row?.bytes ?? 0) }
+  }
+
+  function assertQuota(pluginId, storedKey, encoded) {
+    const existing = db
+      .prepare(
+        'SELECT LENGTH(CAST(value AS BLOB)) AS bytes FROM plugin_state WHERE plugin_id = ? AND key = ?',
+      )
+      .get(pluginId, storedKey)
+    const delta = Buffer.byteLength(encoded, 'utf8') - Number(existing?.bytes ?? 0)
+    if (delta <= 0) return
+    const current = usage(pluginId)
+    if (!existing && current.keys + 1 > quotaKeys) {
+      throw appError(
+        ERROR_CODES.STORE_QUOTA_EXCEEDED,
+        `插件 ${pluginId} 的 store 键数超过配额 ${quotaKeys}`,
+        { pluginId, keys: current.keys, quotaKeys },
+      )
+    }
+    if (current.bytes + delta > quotaBytes) {
+      throw appError(
+        ERROR_CODES.STORE_QUOTA_EXCEEDED,
+        `插件 ${pluginId} 的 store 容量超过配额 ${quotaBytes} 字节`,
+        { pluginId, bytes: current.bytes, delta, quotaBytes },
+      )
+    }
+  }
+
   function setState(pluginId, key, value) {
+    const storedKey = stateKey(pluginId, key)
+    const encoded = encode(value)
+    assertQuota(pluginId, storedKey, encoded)
     db.prepare(`
       INSERT INTO plugin_state(plugin_id, key, value, updated_at)
       VALUES (?, ?, ?, ?)
       ON CONFLICT(plugin_id, key) DO UPDATE SET
         value = excluded.value,
         updated_at = excluded.updated_at
-    `).run(pluginId, stateKey(pluginId, key), encode(value), now())
+    `).run(pluginId, storedKey, encoded, now())
     return value
   }
 

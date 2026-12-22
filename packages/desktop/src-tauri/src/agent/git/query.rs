@@ -379,16 +379,21 @@ pub async fn is_tracked(repo_path: &Path, hooks_dir: &Path, path: &str) -> Agent
 
 /// `git diff --cached --no-renames --name-only -z`：当前索引相对 HEAD 的全部暂存路径。
 pub async fn staged_paths(repo_path: &Path, hooks_dir: &Path) -> AgentResult<Vec<String>> {
+    staged_paths_with_operation(repo_path, hooks_dir, GitOperation::DiffCachedNames).await
+}
+
+pub async fn staged_deleted_paths(repo_path: &Path, hooks_dir: &Path) -> AgentResult<Vec<String>> {
+    staged_paths_with_operation(repo_path, hooks_dir, GitOperation::DiffCachedDeleted).await
+}
+
+async fn staged_paths_with_operation(
+    repo_path: &Path,
+    hooks_dir: &Path,
+    operation: GitOperation,
+) -> AgentResult<Vec<String>> {
     ensure_hooks_dir(hooks_dir).await?;
     let params = GitParams::default();
-    let output = run_git(
-        GitOperation::DiffCachedNames,
-        repo_path,
-        hooks_dir,
-        &params,
-        LOCAL_TIMEOUT,
-    )
-    .await?;
+    let output = run_git(operation, repo_path, hooks_dir, &params, LOCAL_TIMEOUT).await?;
     if output.exit_code != 0 {
         return Err(git_failure("无法读取暂存区文件列表", &output));
     }

@@ -2,7 +2,11 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { createHarness, startHttpServer } from '@trellis-board/test-support/plugin-runtime.js'
+import {
+  createHarness,
+  createHostTestContext,
+  startHttpServer,
+} from '@trellis-board/test-support/plugin-runtime.js'
 import {
   createTaskRepository,
   createWitopsFixture,
@@ -15,6 +19,10 @@ const PLUGIN_MODULE = fileURLToPath(new URL('../index.js', import.meta.url))
 async function setup({ fixtureOptions, config: configOverrides } = {}) {
   const fixture = await createWitopsFixture(fixtureOptions)
   const repo = createTaskRepository()
+  const configured = configOverrides?.credentials
+  const host = createHostTestContext({
+    token: configured?.mode === 'token' ? configured.token : 'fixture-token',
+  })
   const harness = await createHarness({
     plugins: [
       {
@@ -25,6 +33,9 @@ async function setup({ fixtureOptions, config: configOverrides } = {}) {
       },
     ],
     repositories: repo.repositories,
+    actorContext: host.actorContext,
+    localActor: host.localActor,
+    sessionResolver: host.sessionResolver,
     hostVersion: '0.2.0',
   })
   const http = await startHttpServer(harness.runtime)
@@ -145,7 +156,7 @@ test('平台会话失效时回 401，面板据此提示重新登录', async () =
   try {
     const response = await detail(context.http, { type: '4', id: '10001' })
     assert.equal(response.status, 401)
-    assert.match(response.json.error, /token/)
+    assert.match(response.json.error, /断开|重新输入密码|统一账号重连/)
   } finally {
     await context.cleanup()
   }
@@ -166,7 +177,21 @@ test('平台异常时不崩，返回可读错误而不是 200', async () => {
 test('面板资源白名单包含内联详情脚本与样式', async () => {
   const context = await setup()
   try {
-    for (const name of ['app.js', 'app.css', 'detail.js', 'detail.css', 'sanitize-html.js']) {
+    for (const name of [
+      'app.js',
+      'app.css',
+      'views/detail.js',
+      'detail.css',
+      'sanitize-html.js',
+      'link-badge.js',
+      'core/state.js',
+      'core/helpers.js',
+      'core/events.js',
+      'views/board.js',
+      'views/projects.js',
+      'views/dispatch.js',
+      'dialogs/preview.js',
+    ]) {
       const response = await fetch(`${context.http.baseUrl}/api/plugins/${PLUGIN_ID}/panel/${name}`)
       assert.equal(response.status, 200, `${name} 未注册路由`)
       assert.ok((await response.text()).length > 0)
@@ -176,7 +201,7 @@ test('面板资源白名单包含内联详情脚本与样式', async () => {
     )
     assert.match(page, /id="detail-dialog"/)
     assert.match(page, /panel\/sanitize-html\.js/)
-    assert.match(page, /panel\/detail\.js/)
+    assert.match(page, /panel\/views\/detail\.js/)
     assert.match(page, /panel\/detail\.css/)
   } finally {
     await context.cleanup()

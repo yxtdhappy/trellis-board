@@ -396,3 +396,26 @@ test('jenkins.ops capability 可被其他插件调用，未声明的方法被拒
     await context.cleanup()
   }
 })
+
+test('面板资源返回 200 且非空', async () => {
+  const context = await setup()
+  try {
+    for (const [route, type] of [
+      ['/panel', 'text/html'],
+      ['/panel/app.js', 'javascript'],
+      ['/panel/core/state.js', 'javascript'],
+      ['/panel/core/polling.js', 'javascript'],
+      ['/panel/views/jobs.js', 'javascript'],
+      ['/panel/views/build.js', 'javascript'],
+      ['/panel/dialogs/settings.js', 'javascript'],
+      ['/panel/app.css', 'text/css'],
+    ]) {
+      const response = await fetch(`${context.http.baseUrl}/api/plugins/jenkins-ops${route}`)
+      assert.equal(response.status, 200, `${route} 未返回 200`)
+      assert.match(response.headers.get('content-type') || '', new RegExp(type))
+      assert.ok((await response.text()).length > 0, `${route} 内容为空`)
+    }
+  } finally {
+    await context.cleanup()
+  }
+})

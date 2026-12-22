@@ -413,7 +413,7 @@ const tasks = (teamPage?.tasks || []).map(teamRowToBoardTask)
 - React 默认转义所有插值，禁止 `dangerouslySetInnerHTML` 拼接未转义文本。
 - Markdown 预览必须使用 `renderMarkdown()`（内部已 `escapeHtml`）。
 - 一次性凭证（当前仅 Agent 配对码）只在响应中显示一次，不写入 localStorage、不进入日志。
-- 主题偏好是唯一允许持久化的前端状态（`localStorage['trellis-theme']`）。
+- 外观与通知偏好由 `appearance.js`/`AppearanceProvider` 管理，包括主题、字号、通知模式和任务统计徽标；浏览器按 origin 保存在 localStorage，桌面/本机桥采用设备偏好文件。徽标字段与兼容规则见 [项目与分支任务计数](./project-task-counts.md)。
 
 ## 主题
 

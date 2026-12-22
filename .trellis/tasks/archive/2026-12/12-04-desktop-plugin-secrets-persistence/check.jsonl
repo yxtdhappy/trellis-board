@@ -1,0 +1,6 @@
+{"file": ".trellis/spec/desktop/tauri-commands/index.md", "reason": "桌面宿主生命周期、账号隔离、DPAPI 和 IPC 安全边界"}
+{"file": ".trellis/spec/backend/plugin-runtime.md", "reason": "共享 secrets RPC、插件权限与桌面宿主复用"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "针对性测试及真实服务验证"}
+{"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "共享根因修复与复用边界"}
+{"file": ".trellis/tasks/12-04-desktop-plugin-secrets-persistence/research/root-cause.md", "reason": "复现证据、历史设计和当前工作区边界"}
+{"file": ".trellis/spec/desktop/tauri-commands/plugin-secrets-persistence.md", "reason": "持久化、安全及回归断言"}

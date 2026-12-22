@@ -246,6 +246,9 @@ export function CreateTaskDialog({
     try {
       await onCreate({
         taskSpaceId,
+        // 服务端会拿 projectId 校验 taskSpace 归属，选错项目空间当场 400，
+        // 避免在看板上留下一条无法删除的「规划中」占位卡片。
+        projectId,
         workType,
         title: title.trim(),
         description,

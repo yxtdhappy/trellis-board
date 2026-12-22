@@ -28,6 +28,7 @@ export function createTaskControlService({
     commitUpload: uploads.commitUpload,
     completeCommand: tasks.completeCommand,
     rollbackCommandClaim: tasks.rollbackCommandClaim,
+    discardPendingTask: tasks.discardPendingTask,
     visibleTaskIds: views.visibleTaskIds,
     assertReadable: views.assertReadable,
     controlsForAgent: views.controlsForAgent,

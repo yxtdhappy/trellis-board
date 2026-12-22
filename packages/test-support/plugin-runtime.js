@@ -7,6 +7,7 @@ import { openDatabase } from '@trellis-board/server/database.js'
 import { createPluginStore } from '@trellis-board/server/plugins/store.js'
 import { createTaskService } from '@trellis-board/server/plugins/task-service.js'
 import { createPluginRuntime } from '@trellis-board/server/plugins/runtime.js'
+import { createActorContext } from '@trellis-board/server/plugins/actor-context.js'
 
 export const appDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 
@@ -66,6 +67,35 @@ export function fixtureModule(name) {
   return `./packages/test-support/fixtures/plugins/${name}/index.js`
 }
 
+/** 测试用本机宿主上下文：默认注入一个有效 WitOps token，可显式置空。 */
+export function createHostTestContext({ token = 'fixture-token', account = 'alice' } = {}) {
+  let credential = token
+    ? {
+        token,
+        account,
+        witopsUserId: 900,
+        expiresAt: Date.now() + 60 * 60 * 1000,
+      }
+    : null
+  const actorContext = createActorContext({ db: null })
+  const localActor = {
+    userId: null,
+    user: { displayName: '测试用户' },
+    systemAdmin: true,
+    teams: [],
+    projects: [],
+    activeTeamId: null,
+  }
+  return {
+    actorContext,
+    localActor,
+    sessionResolver: () => credential,
+    setCredential(value) {
+      credential = value
+    },
+  }
+}
+
 export async function createHarness({
   plugins = [],
   hostVersion = '0.1.0',
@@ -78,6 +108,9 @@ export async function createHarness({
   repositories = null,
   secrets = null,
   userProvider = null,
+  actorContext = null,
+  localActor = null,
+  sessionResolver = null,
   start = true,
 } = {}) {
   const workspace = makeWorkspace({ withRepository: repositories ? false : withRepository })
@@ -114,6 +147,9 @@ export async function createHarness({
     healthIntervalMs,
     timeoutOverrides,
     userProvider,
+    actorContext,
+    localActor,
+    sessionResolver,
   })
   await runtime.load()
   if (start) await runtime.start()
@@ -126,6 +162,7 @@ export async function createHarness({
     supervisor: runtime.supervisor,
     async cleanup() {
       await runtime.stop().catch(() => {})
+      actorContext?.stop?.()
       try {
         db.close()
       } catch {

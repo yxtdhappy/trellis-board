@@ -7,6 +7,21 @@ import { appError, invalidParams, ERROR_CODES } from './protocol.js'
 
 const MAX_TASKS_PER_LIST = 500
 const ACTIVE_STATUSES = new Set(['planning', 'in_progress', 'blocked'])
+// 插件可写入的 meta 键：平台命名空间（witops / external）与协作标记（agent）。
+const ALLOWED_META_KEYS = new Set(['external', 'agent'])
+
+/** `meta.external` 是「任务 ↔ 外部内容」关联的通用形状，键与取值均不透明。 */
+function assertExternalMeta(value) {
+  if (!Array.isArray(value)) throw invalidParams('meta.external 必须是数组')
+  for (const entry of value) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      throw invalidParams('meta.external 的每一项必须是对象')
+    }
+    const namespace = String(entry.namespace ?? '').trim()
+    const ref = String(entry.ref ?? '').trim()
+    if (!namespace || !ref) throw invalidParams('meta.external 需要 namespace 与 ref')
+  }
+}
 
 function datePrefix(now = new Date()) {
   const month = String(now.getMonth() + 1).padStart(2, '0')
@@ -84,6 +99,19 @@ function splitTaskKey(taskKey) {
   return { projectId: taskKey.slice(0, index), relativeDir: taskKey.slice(index + 2) }
 }
 
+function taskUidFromContent(content) {
+  if (!content) return null
+  try {
+    const value = JSON.parse(content)
+    const uid = typeof value?.uid === 'string' ? value.uid.trim() : ''
+    if (uid) return uid
+    const id = typeof value?.id === 'string' ? value.id.trim() : ''
+    return id || null
+  } catch {
+    return null
+  }
+}
+
 function toTaskDto(project, relativeDir, task, extra = {}) {
   return {
     taskKey: normalizeTaskKey(project.id, relativeDir),
@@ -91,6 +119,8 @@ function toTaskDto(project, relativeDir, task, extra = {}) {
     projectName: project.name,
     projectPath: project.path,
     relativeDir,
+    taskId: task?.id ?? null,
+    uid: task?.uid ?? null,
     title: task?.title ?? relativeDir,
     status: task?.status ?? 'unknown',
     assignee: task?.assignee ?? null,
@@ -116,7 +146,9 @@ export function createTaskService({
   now = () => new Date(),
 } = {}) {
   function findRepository(repositoryId) {
-    const project = repositories.find((candidate) => candidate.id === repositoryId)
+    const project = repositories.find(
+      (candidate) => candidate.id === repositoryId || candidate.name === repositoryId,
+    )
     if (!project) {
       throw appError(ERROR_CODES.NOT_FOUND, `仓库不在白名单中: ${repositoryId}`)
     }
@@ -248,11 +280,20 @@ export function createTaskService({
     const nextMeta = { ...previousMeta }
     for (const [key, value] of Object.entries(patch)) {
       if (key === 'witops') continue
+      if (!ALLOWED_META_KEYS.has(key)) {
+        throw appError(
+          ERROR_CODES.TASK_REJECTED,
+          `meta.${key} 不允许插件写入（允许：${[...ALLOWED_META_KEYS, 'witops'].join('、')}）`,
+        )
+      }
+      if (key === 'external') assertExternalMeta(value)
       nextMeta[key] = value
     }
-    if (patch.witops !== undefined) {
+    if (patch.witops === null) {
+      delete nextMeta.witops
+    } else if (patch.witops !== undefined) {
       if (!patch.witops || typeof patch.witops !== 'object' || Array.isArray(patch.witops)) {
-        throw invalidParams('meta.witops 必须是对象')
+        throw invalidParams('meta.witops 必须是对象或 null')
       }
       const previousWitops =
         previousMeta.witops &&
@@ -392,6 +433,10 @@ export function createTaskService({
   }
 
   function list(params = {}) {
+    const scopeAll = params.scope === 'all'
+    if (!params.repositoryId && !scopeAll) {
+      throw invalidParams('task/list 缺少 repositoryId；跨仓库必须显式传 scope: "all"')
+    }
     const projects = params.repositoryId ? [findRepository(params.repositoryId)] : repositories
     const stageMap = boardStageMap()
     const results = []
@@ -427,6 +472,98 @@ export function createTaskService({
     return get({ repositoryId: projectId, relativeDir })
   }
 
+  function search(params = {}) {
+    const project = findRepository(params.repositoryId)
+    const includeArchived = params.includeArchived === true
+    const query = String(params.query ?? '').trim()
+    const limit = Math.min(Math.max(Number(params.limit) || 200, 1), MAX_TASKS_PER_LIST)
+    const empty = { items: [], total: 0, truncated: false }
+    if (!db) return empty
+
+    const like = `%${query.replace(/[\\%_]/g, '\\$&')}%`
+    let rows = []
+    try {
+      rows = db
+        .prepare(
+          `SELECT task_space_id, project_id, task_key, execution_task_key, relative_dir,
+                  title, archived, derived_stage, assignee_dev_id, last_activity_at
+           FROM sync_task_index
+           WHERE project_id = ?
+             AND (? = 1 OR archived = 0)
+             AND (title LIKE ? ESCAPE '\\' OR task_key LIKE ? ESCAPE '\\' OR search_text LIKE ? ESCAPE '\\')
+           ORDER BY last_activity_at DESC
+           LIMIT ?`,
+        )
+        .all(project.id, includeArchived ? 1 : 0, like, like, like, limit * 4)
+    } catch {
+      rows = []
+    }
+
+    if (!rows.length) {
+      const fallback = list({ repositoryId: project.id, includeArchived }).filter((task) => {
+        if (!query) return true
+        const needle = query.toLowerCase()
+        return [task.title, task.relativeDir, task.taskKey].some((value) =>
+          String(value ?? '')
+            .toLowerCase()
+            .includes(needle),
+        )
+      })
+      const items = fallback.slice(0, limit).map((task) => ({
+        taskUid: task.uid || task.taskId || task.relativeDir,
+        taskKey: task.taskKey,
+        projectId: task.projectId,
+        relativeDir: task.relativeDir,
+        title: task.title,
+        status: task.status,
+        assignee: task.assignee,
+        archived: Boolean(task.archived),
+      }))
+      return { items, total: fallback.length, truncated: fallback.length > items.length }
+    }
+
+    const seen = new Set()
+    const items = []
+    for (const row of rows) {
+      if (seen.has(row.task_key)) continue
+      seen.add(row.task_key)
+      const relativePath = `${row.relative_dir}/task.json`
+      let content = null
+      try {
+        content = row.archived
+          ? (db
+              .prepare(
+                `SELECT content_text FROM sync_archive_file
+                 WHERE task_space_id = ? AND relative_path = ? LIMIT 1`,
+              )
+              .get(row.task_space_id, relativePath)?.content_text ?? null)
+          : (db
+              .prepare(
+                `SELECT content_text FROM sync_task_space_file
+                 WHERE task_space_id = ? AND relative_path = ? AND deleted = 0 LIMIT 1`,
+              )
+              .get(row.task_space_id, relativePath)?.content_text ?? null)
+      } catch {
+        content = null
+      }
+      const executionKey = String(row.execution_task_key || '')
+      const separator = executionKey.lastIndexOf('::')
+      const fallbackUid = separator >= 0 ? executionKey.slice(separator + 2) : row.task_key
+      items.push({
+        taskUid: taskUidFromContent(content) || fallbackUid,
+        taskKey: row.task_key,
+        projectId: row.project_id,
+        relativeDir: row.relative_dir,
+        title: row.title,
+        status: row.derived_stage || 'unknown',
+        assignee: row.assignee_dev_id || null,
+        archived: Boolean(row.archived),
+      })
+      if (items.length >= limit) break
+    }
+    return { items, total: items.length, truncated: rows.length > items.length }
+  }
+
   function activeOnly(task) {
     return ACTIVE_STATUSES.has(task.status)
   }
@@ -439,6 +576,7 @@ export function createTaskService({
     updateMeta,
     get,
     list,
+    search,
     getByTaskKey,
     activeOnly,
     splitTaskKey,

@@ -16,6 +16,8 @@ Usage:
     python task.py set-base-branch <dir> <branch>  # Set PR target branch
     python task.py set-scope <dir> <scope>     # Set scope for PR title
     python task.py set-meta <dir> <key> <value>  # Set a task metadata key
+    python task.py migrate-uid [--dry-run] [--all]  # Assign uid to legacy tasks
+    python task.py migrate-external [--dry-run] [--all] [--namespace NS]  # Backfill meta.external
     python task.py set-task-type <dir> simple|complex|research
     python task.py set-work-type <dir> backend|frontend|fullstack|research|docs [--check-report-required]
     python task.py set-commit <dir> <hash|HEAD> [--allow-missing-object] [--persist]
@@ -81,6 +83,8 @@ from common.task_store import (
     cmd_set_base_branch,
     cmd_set_scope,
     cmd_set_meta,
+    cmd_migrate_uid,
+    cmd_migrate_external,
     cmd_set_task_type,
     cmd_set_work_type,
     cmd_set_commit,
@@ -1070,6 +1074,25 @@ def main() -> int:
     p_setmeta.add_argument("key", help="Metadata key")
     p_setmeta.add_argument("value", help="Metadata value")
 
+    # migrate-uid
+    p_migrate_uid = subparsers.add_parser(
+        "migrate-uid", help="Assign a stable uid to task files that lack it"
+    )
+    p_migrate_uid.add_argument("--dry-run", action="store_true", help="Only report what would change")
+    p_migrate_uid.add_argument("--all", action="store_true", help="Include archived tasks")
+    p_migrate_uid.add_argument("--owner", help="Only touch tasks assigned to this developer")
+
+    # migrate-external
+    p_migrate_ext = subparsers.add_parser(
+        "migrate-external", help="Backfill meta.external from legacy meta.witops"
+    )
+    p_migrate_ext.add_argument("--dry-run", action="store_true", help="Only report what would change")
+    p_migrate_ext.add_argument("--all", action="store_true", help="Include archived tasks")
+    p_migrate_ext.add_argument("--owner", help="Only touch tasks assigned to this developer")
+    p_migrate_ext.add_argument(
+        "--namespace", default="witops@prod", help="External namespace to write (default witops@prod)"
+    )
+
     # set-task-type
     p_task_type = subparsers.add_parser("set-task-type", help="Set the explicit task complexity")
     p_task_type.add_argument("dir", help="Task directory")
@@ -1218,6 +1241,8 @@ def main() -> int:
         "set-base-branch": cmd_set_base_branch,
         "set-scope": cmd_set_scope,
         "set-meta": cmd_set_meta,
+        "migrate-uid": cmd_migrate_uid,
+        "migrate-external": cmd_migrate_external,
         "set-task-type": cmd_set_task_type,
         "set-work-type": cmd_set_work_type,
         "set-commit": cmd_set_commit,

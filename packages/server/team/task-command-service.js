@@ -202,6 +202,19 @@ export function createTaskCommandService({
       throw teamError(400, ERROR_CODES.INVALID_INPUT, '幂等键格式无效')
     }
     const targetContext = commandTarget(actor, taskSpaceId, assigneeUserId)
+    // 建任务必须声明目标项目：只靠 taskSpaceId 无法发现「拿错项目的空间」这类调用方失误，
+    // 一旦建错就会在看板上留下一条永远不会被物化、也没有删除入口的占位卡片。
+    const requestedProjectId = optionalText(input.projectId, 128)
+    if (commandType === 'create_task' && !requestedProjectId) {
+      throw teamError(400, ERROR_CODES.INVALID_INPUT, '创建任务必须声明 projectId')
+    }
+    if (requestedProjectId && requestedProjectId !== targetContext.space.project_id) {
+      throw teamError(
+        400,
+        ERROR_CODES.INVALID_INPUT,
+        `任务空间不属于该项目：space=${taskSpaceId}（${targetContext.space.project_name} / ${targetContext.space.branch_name}），project=${requestedProjectId}`,
+      )
+    }
     let payload
     let plannedTask = null
     if (commandType === 'create_task') {
@@ -432,6 +445,13 @@ export function createTaskCommandService({
       claimable &&
       executionTaskKey &&
       !hasOtherActiveCommand(row.task_space_id, executionTaskKey, row.id)
+    // 从未被领取的建任务命令：连占位任务一起撤回，否则看板会永久留一张「规划中」卡片。
+    const discard =
+      row.command_type === 'create_task' &&
+      !claimable &&
+      executionTaskKey &&
+      !hasOtherActiveCommand(row.task_space_id, executionTaskKey, row.id)
+    let discarded = false
     withTransaction(db, () => {
       db.prepare(`
         UPDATE sync_task_command
@@ -445,7 +465,19 @@ export function createTaskCommandService({
           timestamp,
         })
       }
+      if (discard) {
+        discarded = Boolean(taskControl?.discardPendingTask?.(row.task_space_id, executionTaskKey))
+      }
     })
+    if (discarded) {
+      // 占位行已删，立刻重算索引，让卡片从看板消失（参考 completeCommand 的刷新方式）。
+      onTaskControlChanged?.({
+        taskSpaceId: row.task_space_id,
+        executionTaskKey,
+        reason: 'create_task_cancelled',
+      })
+      events?.notifyTaskControlChanged?.(row.task_space_id)
+    }
     return {
       operation: operationPublic(
         db.prepare('SELECT * FROM sync_task_command WHERE id = ?').get(row.id),

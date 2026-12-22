@@ -541,7 +541,16 @@ impl TaskSync {
         task_space_id: &str,
         dirty_paths: &[String],
     ) -> AgentResult<Value> {
-        let binding = self.binding(task_space_id).await?;
+        let binding = match self.binding(task_space_id).await {
+            Ok(binding) => binding,
+            Err(error) if error.code == code::BINDING_UNKNOWN => {
+                return Ok(json!({
+                    "skipped": true,
+                    "reason": "BINDING_INACTIVE",
+                }));
+            }
+            Err(error) => return Err(error),
+        };
         let mut task_dirs: HashSet<String> = HashSet::new();
         for dirty_path in dirty_paths {
             let Some(task_dir) = active_task_directory_from_relative(dirty_path) else {

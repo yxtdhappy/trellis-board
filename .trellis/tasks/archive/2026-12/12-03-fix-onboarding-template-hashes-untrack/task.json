@@ -1,0 +1,45 @@
+{
+  "id": "fix-onboarding-template-hashes-untrack",
+  "uid": "01a23b23-55f1-7741-8271-f9a8caa27c6c",
+  "name": "fix-onboarding-template-hashes-untrack",
+  "title": "修复旧项目接入时本机忽略文件未脱管",
+  "description": "接入时统一取消跟踪 Board 管理的本机忽略路径，保留本地文件并保护无关暂存改动",
+  "status": "completed",
+  "dev_type": null,
+  "task_type": "simple",
+  "work_type": "backend",
+  "scope": null,
+  "package": "desktop",
+  "priority": "P2",
+  "creator": "flyfly6",
+  "assignee": "flyfly6",
+  "createdAt": "2026-12-03",
+  "completedAt": "2026-12-03",
+  "branch": "main",
+  "base_branch": "team-board",
+  "worktree_path": null,
+  "commit": "0241257d1402b8ed35b3abe2a0bfceadb4ea70dc",
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "label_source": "user-explicit",
+    "check_binding": {
+      "commit": "0241257d1402b8ed35b3abe2a0bfceadb4ea70dc",
+      "base": "74f5af6d4e9e8446f389b48f727902de5c9e5496",
+      "scope": [
+        "packages/desktop/src-tauri/src/agent",
+        ".trellis/spec/desktop/tauri-commands/index.md"
+      ],
+      "diff": "sha256:29a22579bbad37930087c918f3568a1ff6550a5bcaf95f47cf2e28aef39d823c",
+      "report_sha256": "3e7bd177a9a898d1842e79ca5edc8d87c487dc1bced5e7c2a17495ce74a84b49"
+    },
+    "commits": [
+      "0241257d1402b8ed35b3abe2a0bfceadb4ea70dc"
+    ],
+    "commit_set_at": "2026-12-03T17:25:23"
+  }
+}

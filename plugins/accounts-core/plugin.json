@@ -2,6 +2,7 @@
   "id": "accounts-core",
   "name": "统一账号",
   "description": "集中维护内网 AD 统一账号与各系统绑定，通过 accounts.credentials capability 供其他插件解析凭据。",
+  "systemId": "accounts",
   "version": "1.0.0",
   "apiVersion": 1,
   "targets": [

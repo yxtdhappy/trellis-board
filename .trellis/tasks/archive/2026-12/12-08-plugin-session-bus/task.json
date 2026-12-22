@@ -1,0 +1,50 @@
+{
+  "id": "plugin-session-bus",
+  "uid": "01a253db-f3dd-7e28-a24b-10e3152e1d04",
+  "name": "plugin-session-bus",
+  "title": "插件会话总线：单一持有者、失效广播与一键重连",
+  "description": "WitOps 是单会话平台，但会话 token 现在按『插件 × 宿主实例』私有保存在 local-sessions.json：4401(4517) 与 4403(4516) 各持一份，任何一次登录都会吊销对方；平台 401 只变成面板文案『登录状态已失效，请重新输入密码』，/session 仍报 online:true，且 R4 禁止自动重试，导致横幅卡死、只能手输密码并继续互踢。改为：会话按 userId+system+account 单一持有（跨宿主实例共享存储），宿主侧检测 connection-lost 后标记 invalid 并广播 session/invalidated，/session 如实返回 offline+invalidReason，面板给『用统一账号重连』一键续期（accounts 凭据，不输密码，单次+冷却），并新增 accounts.session capability 供其他插件查询/失效，token 不出宿主。",
+  "status": "completed",
+  "dev_type": null,
+  "task_type": "complex",
+  "work_type": "fullstack",
+  "scope": null,
+  "package": "desktop",
+  "priority": "P1",
+  "creator": "kanyifei",
+  "assignee": "kanyifei",
+  "createdAt": "2026-12-08",
+  "completedAt": "2026-12-08",
+  "branch": "main",
+  "base_branch": "team-board",
+  "worktree_path": null,
+  "commit": "12a47e9aa1110b23e937eb922c704b9e7e818a4b",
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "label_source": "user-explicit",
+    "commits": [
+      "12a47e9aa1110b23e937eb922c704b9e7e818a4b"
+    ],
+    "commit_set_at": "2026-12-08T13:40:21",
+    "frontend_evidence": [
+      {
+        "type": "e2e",
+        "artifact": "http://127.0.0.1:4401/local-plugin/s/dev-local-plugin-secret/witops-core/panel (ego harness: reconnect flow)",
+        "at": "2026-12-08T13:40:21",
+        "commit": "12a47e9aa1110b23e937eb922c704b9e7e818a4b"
+      }
+    ],
+    "frontend_evidence_at": "2026-12-08T13:40:21",
+    "check_override": {
+      "by": "kanyifei",
+      "reason": "用户已确认 PRD 并授权归档；内联自查 + ego E2E 证据见 check-report.md",
+      "commit": "12a47e9aa1110b23e937eb922c704b9e7e818a4b",
+      "at": "2026-12-08T13:41:09"
+    }
+  }
+}

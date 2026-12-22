@@ -1,4 +1,4 @@
-export const DATABASE_SCHEMA_VERSION = 20
+export const DATABASE_SCHEMA_VERSION = 21
 
 export { BASE_SCHEMA_V1_SQL } from './v01-base.js'
 export { SCHEMA_V2_SQL } from './v02.js'
@@ -16,6 +16,7 @@ export { SCHEMA_V17_SQL } from './v17.js'
 export { SCHEMA_V18_SQL, SCHEMA_V18_TASK_OWNERSHIP_INBOX_COLUMNS } from './v18.js'
 export { SCHEMA_V19_SQL, SCHEMA_V19_TASK_SPACE_COLUMNS } from './v19.js'
 export { SCHEMA_V20_SQL } from './v20.js'
+export { SCHEMA_V21_SQL } from './v21.js'
 
 export function hasColumn(db, table, column) {
   return db

@@ -139,6 +139,24 @@ async fn inbox_fixture_with_ownership(
     Arc<Mutex<Vec<Value>>>,
     tokio::task::JoinHandle<()>,
 ) {
+    let (root, store, sync, binding, bodies, server, _events) =
+        inbox_fixture_capturing_events(prefix, statuses, ownership_response).await;
+    (root, store, sync, binding, bodies, server)
+}
+
+async fn inbox_fixture_capturing_events(
+    prefix: &str,
+    statuses: Vec<u16>,
+    ownership_response: Option<Value>,
+) -> (
+    PathBuf,
+    Arc<ConfigStore>,
+    Arc<TaskSync>,
+    AgentBinding,
+    Arc<Mutex<Vec<Value>>>,
+    tokio::task::JoinHandle<()>,
+    Arc<std::sync::Mutex<Vec<Value>>>,
+) {
     let (root, store, _sync, binding) = test_task_sync_fixture(prefix).await;
     let repo = Path::new(&binding.repo_path);
     init_git_repo(repo);
@@ -154,9 +172,15 @@ async fn inbox_fixture_with_ownership(
     let (server_url, bodies, server) =
         mock_inbox_server_with_ownership(statuses, ownership_response).await;
     let api = Arc::new(ApiClient::new(&server_url, None, None).expect("api"));
-    let sync = Arc::new(TaskSync::new(store.clone(), api, Arc::new(|_| {})));
+    let events = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let captured_events = events.clone();
+    let sync = Arc::new(TaskSync::new(
+        store.clone(),
+        api,
+        Arc::new(move |event| captured_events.lock().expect("events").push(event)),
+    ));
     sync.set_bindings(vec![binding.clone()]).await;
-    (root, store, sync, binding, bodies, server)
+    (root, store, sync, binding, bodies, server, events)
 }
 
 async fn write_raw_task_json(repo: &Path, task_dir: &str, content: &str) {
@@ -275,7 +299,7 @@ async fn in_progress_empty_branch_uses_checked_out_binding_branch() {
 
 #[tokio::test]
 async fn planning_empty_branch_remains_pending_ownership() {
-    let (root, _store, sync, binding, _bodies, server) = inbox_fixture_with_ownership(
+    let (root, _store, sync, binding, _bodies, server, events) = inbox_fixture_capturing_events(
         "ownership-planning-no-fallback",
         vec![200],
         Some(json!({
@@ -314,6 +338,67 @@ async fn planning_empty_branch_remains_pending_ownership() {
     )
     .expect("valid task json");
     assert!(task["branch"].is_null());
+    let cursor = sync.read_cursor(&binding.task_space_id).await;
+    assert!(cursor.ownership_pending.contains_key(task_dir));
+    let events = events.lock().expect("events");
+    assert!(
+        !events
+            .iter()
+            .any(|event| event["type"] == json!("task_ownership_review")),
+        "服务端无 claim 的 planning 任务不得弹实时归属确认窗: {events:?}"
+    );
+
+    server.abort();
+    let _ = tokio::fs::remove_dir_all(root).await;
+}
+
+#[tokio::test]
+async fn conflicting_claims_still_emit_ownership_review() {
+    let (root, _store, sync, binding, _bodies, server, events) = inbox_fixture_capturing_events(
+        "ownership-conflicting-claims",
+        vec![200],
+        Some(json!({
+            "projectTaskSpaces": [
+                { "taskSpaceId": "space-1", "branchName": "main" },
+                { "taskSpaceId": "space-2", "branchName": "dev" }
+            ],
+            "tasks": [{
+                "taskId": "conflicted",
+                "claims": [
+                    { "taskSpaceId": "space-1", "branchName": "main", "taskBranch": "main" },
+                    { "taskSpaceId": "space-2", "branchName": "dev", "taskBranch": "dev" }
+                ]
+            }]
+        })),
+    )
+    .await;
+    let repo = Path::new(&binding.repo_path);
+    let task_dir = ".trellis/tasks/conflicted";
+    write_raw_task_json(
+        repo,
+        task_dir,
+        "{\"id\":\"conflicted\",\"branch\":null,\"status\":\"planning\"}\n",
+    )
+    .await;
+
+    let groups = sync
+        .local_groups(&binding, None)
+        .await
+        .expect("local groups");
+    let resolution = sync
+        .resolve_task_ownership(&binding, &groups)
+        .await
+        .expect("ownership resolution");
+
+    assert_eq!(resolution.reviews.len(), 1);
+    assert!(!resolution.reviews[0].silent);
+    let events = events.lock().expect("events");
+    let review_events: Vec<&Value> = events
+        .iter()
+        .filter(|event| event["type"] == json!("task_ownership_review"))
+        .collect();
+    assert_eq!(review_events.len(), 1, "冲突 claim 必须弹窗: {events:?}");
+    assert_eq!(review_events[0]["items"][0]["taskDir"], json!(task_dir));
 
     server.abort();
     let _ = tokio::fs::remove_dir_all(root).await;

@@ -975,3 +975,160 @@ async fn refuses_staged_rename_from_unrelated_path_into_initialization_scope() {
     assert_eq!(git(&repo.root, &["rev-parse", "HEAD"]), head_before);
     assert!(!repo.root.join(".gitignore").exists());
 }
+
+#[tokio::test]
+async fn untracks_selected_ignored_files_preserving_local_and_unrelated_index() {
+    let repo = init_repo("managed-untrack", None);
+    for path in [
+        ".codex/config.toml",
+        ".agents/a",
+        ".trellis/.template-hashes.json",
+        ".claude/a",
+        "keep.txt",
+    ] {
+        let file = repo.root.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, "original").unwrap();
+    }
+    commit_all(&repo.root);
+    std::fs::write(repo.root.join("keep.txt"), "staged").unwrap();
+    git(&repo.root, &["add", "keep.txt"]);
+    ensure_agent_gitignore(&repo.root, &["codex".into()])
+        .await
+        .unwrap();
+    let rules = ["/.codex/", AGENTS_DIR_RULE, TEMPLATE_HASHES_RULE];
+    git::untrack_ignored(&repo.root, &repo.hooks, &rules)
+        .await
+        .unwrap();
+    git::untrack_ignored(&repo.root, &repo.hooks, &rules)
+        .await
+        .unwrap();
+    for path in [".codex/config.toml", ".agents/a", TEMPLATE_HASHES_PATH] {
+        assert!(!git::is_tracked(&repo.root, &repo.hooks, path)
+            .await
+            .unwrap());
+        assert_eq!(
+            std::fs::read_to_string(repo.root.join(path)).unwrap(),
+            "original"
+        );
+    }
+    assert!(git::is_tracked(&repo.root, &repo.hooks, ".claude/a")
+        .await
+        .unwrap());
+    assert_eq!(git(&repo.root, &["show", ":keep.txt"]), "staged");
+}
+
+#[tokio::test]
+async fn untrack_managed_rejects_index_only_content_before_removing_anything() {
+    let repo = init_repo("managed-index-only", None);
+    std::fs::create_dir_all(repo.root.join(".codex")).unwrap();
+    std::fs::write(repo.root.join(".codex/a"), "head").unwrap();
+    std::fs::write(repo.root.join(".codex/b"), "head").unwrap();
+    commit_all(&repo.root);
+    std::fs::write(repo.root.join(".codex/b"), "index-only").unwrap();
+    git(&repo.root, &["add", ".codex/b"]);
+    std::fs::write(repo.root.join(".codex/b"), "working").unwrap();
+    ensure_agent_gitignore(&repo.root, &["codex".into()])
+        .await
+        .unwrap();
+    assert!(git::untrack_ignored(&repo.root, &repo.hooks, &["/.codex/"])
+        .await
+        .is_err());
+    assert!(git::is_tracked(&repo.root, &repo.hooks, ".codex/a")
+        .await
+        .unwrap());
+    assert_eq!(git(&repo.root, &["show", ":.codex/b"]), "index-only");
+}
+
+#[tokio::test]
+async fn managed_globs_respect_exceptions_and_copilot_siblings() {
+    let repo = init_repo("managed-globs", None);
+    for path in [
+        ".github/skills/trellis-start/SKILL.md",
+        ".github/skills/custom/SKILL.md",
+        ".github/copilot-instructions.md",
+        ".github/workflows/ci.yml",
+        ".codex/shared.md",
+        ".codex/local.md",
+    ] {
+        let file = repo.root.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, "keep local").unwrap();
+    }
+    commit_all(&repo.root);
+    std::fs::write(
+        repo.root.join(".gitignore"),
+        "/.codex/*\n!/.codex/shared.md\n",
+    )
+    .unwrap();
+    ensure_agent_gitignore(&repo.root, &["copilot".into()])
+        .await
+        .unwrap();
+    let mut rules = trellis_cli::agent_gitignore_paths(&["copilot".into()]);
+    rules.push("/.codex/");
+    git::untrack_ignored(&repo.root, &repo.hooks, &rules)
+        .await
+        .unwrap();
+    for path in [
+        ".github/skills/trellis-start/SKILL.md",
+        ".github/copilot-instructions.md",
+        ".codex/local.md",
+    ] {
+        assert!(
+            !git::is_tracked(&repo.root, &repo.hooks, path)
+                .await
+                .unwrap(),
+            "{path}"
+        );
+    }
+    for path in [
+        ".github/skills/custom/SKILL.md",
+        ".github/workflows/ci.yml",
+        ".codex/shared.md",
+    ] {
+        assert!(
+            git::is_tracked(&repo.root, &repo.hooks, path)
+                .await
+                .unwrap(),
+            "{path}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn initial_push_accepts_managed_agent_deletions() {
+    let bare = TempRepo::new("managed-push-bare");
+    std::fs::create_dir_all(&bare.root).unwrap();
+    git(&bare.root, &["init", "--bare"]);
+    let origin = bare.root.to_string_lossy().replace('\\', "/");
+    let repo = init_repo("managed-push", Some(&origin));
+    git(&repo.root, &["config", "user.name", "Test"]);
+    git(&repo.root, &["config", "user.email", "test@example.com"]);
+    for path in [
+        ".trellis/workflow.md",
+        ".codex/config.toml",
+        ".codex/中文 with space.toml",
+        ".agents/skill.md",
+    ] {
+        let file = repo.root.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, "local").unwrap();
+    }
+    commit_all(&repo.root);
+    ensure_agent_gitignore(&repo.root, &["codex".into()])
+        .await
+        .unwrap();
+    git::untrack_ignored(&repo.root, &repo.hooks, &["/.codex/", AGENTS_DIR_RULE])
+        .await
+        .unwrap();
+    let result = commit_and_push_initial(&repo.root, &repo.hooks, true)
+        .await
+        .unwrap();
+    assert!(result.is_ready(), "{}", result.message);
+    assert!(
+        !git::is_tracked(&repo.root, &repo.hooks, ".codex/config.toml")
+            .await
+            .unwrap()
+    );
+    assert!(repo.root.join(".codex/config.toml").is_file());
+}

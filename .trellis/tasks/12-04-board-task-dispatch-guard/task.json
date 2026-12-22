@@ -1,0 +1,35 @@
+{
+  "id": "board-task-dispatch-guard",
+  "uid": "01a23ed0-15c5-7d11-a1be-e6906fbfdb31",
+  "name": "board-task-dispatch-guard",
+  "title": "看板任务下发防呆：强制声明目标项目 + 取消即撤回未物化卡片",
+  "description": "POST /api/tasks 建任务时必须声明 projectId 并与 taskSpace 的项目一致，选错空间当场 400；cancel 未物化的建任务命令时连带删除 sync_task pending 行，避免看板留下无法删除的幽灵卡片。含 web 端 CreateTaskDialog 传参、server 端校验与事务删除、单测与回归。",
+  "status": "in_progress",
+  "dev_type": null,
+  "task_type": "simple",
+  "work_type": "fullstack",
+  "scope": null,
+  "package": "server",
+  "priority": "P1",
+  "creator": "kanyifei",
+  "assignee": "kanyifei",
+  "createdAt": "2026-12-04",
+  "completedAt": null,
+  "branch": "fix/board-task-dispatch-guard",
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": "bfcedb071ec608d7f071e0da51540f5c88c7c494",
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "label_source": "user-explicit",
+    "commits": [
+      "bfcedb071ec608d7f071e0da51540f5c88c7c494"
+    ],
+    "commit_set_at": "2026-12-04T10:46:24"
+  }
+}

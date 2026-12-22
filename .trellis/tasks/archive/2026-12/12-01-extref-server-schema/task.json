@@ -1,0 +1,61 @@
+{
+  "id": "extref-server-schema",
+  "name": "extref-server-schema",
+  "title": "服务端外部引用表与派生索引（v15）",
+  "description": "新增 task_external_ref 表（namespace/ref 不透明）与部分唯一索引；从 sync_task_space_file 的 task.json 派生 meta.external；冲突/撤销/归档规则；全量重建 job。",
+  "status": "completed",
+  "dev_type": null,
+  "task_type": "complex",
+  "work_type": "backend",
+  "scope": null,
+  "package": "server",
+  "priority": "P1",
+  "creator": "kanyifei",
+  "assignee": "kanyifei",
+  "createdAt": "2026-12-01",
+  "completedAt": "2026-12-01",
+  "branch": "main",
+  "base_branch": "team-board",
+  "worktree_path": null,
+  "commit": "89c047fc8898e3bc52ace26accebcb15473c501c",
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": "12-01-external-ref-primitive",
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "label_source": "user-explicit",
+    "check_binding": {
+      "commit": "89c047fc8898e3bc52ace26accebcb15473c501c",
+      "base": "215f263e01622f87924b9a16d98fbee09ddf61e3",
+      "scope": [
+        "packages/server/database-sql/v21.js",
+        "packages/server/database-sql/index.js",
+        "packages/server/database-migrations.js",
+        "packages/server/database.js",
+        "packages/server/team/external-refs/derive.js",
+        "packages/server/team/snapshot/apply.js",
+        "packages/server/test/external-refs-derive.test.js",
+        "packages/server/test/database.test.js",
+        "packages/server/test/database-v10.test.js",
+        "packages/server/test/plugin-store.test.js",
+        "packages/server/test/fixtures/database-v9-upgrade.js",
+        ".trellis/spec/backend/desktop-realtime-sync.md"
+      ],
+      "diff": "sha256:9ab3dca8b9c4887f5e0cd7374cac92e9b5cc1772ea54330d39210ba55c348744",
+      "report_sha256": "4c3e63939e142bb2bd831bdab976e62316a8c8bc5a5815544e8df325a97c28e2"
+    },
+    "commits": [
+      "89c047fc8898e3bc52ace26accebcb15473c501c"
+    ],
+    "commit_set_at": "2026-12-01T17:58:47",
+    "check_override": {
+      "by": "kanyifei",
+      "reason": "整批授权 inline override",
+      "commit": "89c047fc8898e3bc52ace26accebcb15473c501c",
+      "at": "2026-12-01T17:58:47"
+    }
+  },
+  "uid": "01a23102-1001-7409-8986-2b50821820e3"
+}

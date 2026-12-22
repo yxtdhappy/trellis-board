@@ -20,8 +20,6 @@ import { diagnosticError } from './error-diagnostics.js'
 import { createUser, hasActiveAdmin } from './auth.js'
 import { ERROR_CODES, errorPayload, teamError } from './errors.js'
 import { createGitlessBoardService } from './gitless-board-service.js'
-import { createTeamPluginHost } from './plugins/host.js'
-import { createDisabledTeamPluginRoutes, createTeamPluginRoutes } from './plugins/http.js'
 import { createSyncAgentService } from './sync-agent-service.js'
 import { createTaskCommandService } from './task-command-service.js'
 import { createTaskControlService } from './task-control-service.js'
@@ -40,10 +38,8 @@ import {
   requireAdmin,
   servePluginUi,
   serveStatic,
-  appRoot,
   defaultPublicDir,
   EXECUTION_WIP_LIMIT,
-  teamPluginsEnabled,
 } from './http/common.js'
 import { createRequestContext } from './http/context.js'
 import { createClientUpdatesConfigService } from './client-updates-config.js'
@@ -56,6 +52,8 @@ import { createDesktopRoutes } from './http/routes/desktop.js'
 import { createProjectRoutes } from './http/routes/projects.js'
 import { createTeamRoutes } from './http/routes/team.js'
 import { createTaskRoutes } from './http/routes/tasks.js'
+import { createExternalRefRoutes } from './http/routes/links.js'
+import { createExternalRefResolveRoutes } from './http/routes/links-resolve.js'
 
 const DEFAULT_REFRESH_CONCURRENCY = 4
 const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
@@ -76,7 +74,6 @@ function createRequestHandler({
   agentEvents,
   boardEvents,
   desktopAuth,
-  pluginRoutes,
   serveClientUpdates,
   publicDir,
   basePath: providedBasePath = '',
@@ -101,7 +98,6 @@ function createRequestHandler({
     agentEvents,
     boardEvents,
     desktopAuth,
-    pluginRoutes,
     publicDir,
     basePath,
     logger,
@@ -118,6 +114,8 @@ function createRequestHandler({
   const { handleProjects } = createProjectRoutes(ctx)
   const { handleTeam } = createTeamRoutes(ctx)
   const { handleTasks } = createTaskRoutes(ctx)
+  const { handleExternalRefs } = createExternalRefRoutes(ctx)
+  const { handleExternalRefResolve } = createExternalRefResolveRoutes(ctx)
 
   async function dispatch(request, response) {
     response.setHeader('x-request-id', crypto.randomUUID())
@@ -182,15 +180,7 @@ function createRequestHandler({
     if (url.pathname === '/api/auth/register') {
       throw teamError(404, ERROR_CODES.NOT_FOUND, '接口不存在')
     }
-    // 面板静态资源必须先于登录校验：sandbox iframe 没有 same-origin，
-    // 它自己去取 HTML/JS/CSS 时不带 Cookie，带鉴权就永远是 401。
-    if (
-      request.method === 'GET' &&
-      url.pathname.startsWith('/api/plugins/') &&
-      url.pathname.includes('/app/panel')
-    ) {
-      if (await pluginRoutes(request, response, url, null)) return
-    }
+    // 服务端不承载插件，插件面板静态资源不再挂载。
     if (WRITE_METHODS.has(request.method)) assertJsonWrite(request)
     if (await handleAuth(request, response, url)) return
     if (await handleWorkspaceTemplate(request, response, url)) return
@@ -206,20 +196,28 @@ function createRequestHandler({
         '首次登录或密码重置后必须先修改密码',
       )
     }
+    // 服务端不承载插件；保留空响应，避免旧前端读取时崩溃。
     if (
-      url.pathname === '/api/plugins' ||
-      url.pathname.startsWith('/api/plugins/') ||
-      url.pathname === '/api/panels' ||
-      url.pathname === '/api/events'
+      request.method === 'GET' &&
+      (url.pathname === '/api/plugins' || url.pathname === '/api/panels')
     ) {
-      if (await pluginRoutes(request, response, url, actor)) return
-      throw teamError(404, ERROR_CODES.NOT_FOUND, '接口不存在')
+      if (url.pathname === '/api/plugins') {
+        sendJson(response, 200, { disabled: true, plugins: [] })
+      } else {
+        sendJson(response, 200, { panels: [] })
+      }
+      return
+    }
+    if (url.pathname.startsWith('/api/plugins/') || url.pathname === '/api/events') {
+      throw teamError(404, ERROR_CODES.PLUGIN_DISABLED, '插件机制已关闭')
     }
     if (await handleAdmin(request, response, url)) return
     if (await handleDesktop(request, response, url, actor)) return
     if (await handleProjects(request, response, url)) return
     if (await handleTeam(request, response, url)) return
     if (await handleTasks(request, response, url)) return
+    if (await handleExternalRefs(request, response, url)) return
+    if (await handleExternalRefResolve(request, response, url)) return
     throw teamError(404, ERROR_CODES.NOT_FOUND, '接口不存在')
   }
 
@@ -513,26 +511,6 @@ export async function createTeamRuntime({
       ownershipInbox,
       executionWipLimit: EXECUTION_WIP_LIMIT,
     })
-    const pluginsEnabled = teamPluginsEnabled(config)
-    const pluginHost = pluginsEnabled
-      ? createTeamPluginHost({
-          db,
-          appDir: appRoot,
-          dataDir,
-          pluginsDir: path.join(dataDir, 'plugins'),
-          bundledPluginsDir: path.join(appRoot, 'plugins'),
-          // 只有运维显式配置 TRELLIS_TEAM_PLUGINS_ALLOWLIST 时才装载插件；
-          // 默认空集合，生产 Team 服务器开箱不启动任何插件子进程。
-          pluginAllowlist: config.pluginAllowlist,
-          hostVersion: readHostVersion(),
-          repositoriesProvider: () =>
-            db.prepare('SELECT id, name, path FROM repositories ORDER BY position, name').all(),
-          logger,
-        })
-      : null
-    const pluginRoutes = pluginsEnabled
-      ? createTeamPluginRoutes({ host: pluginHost, logger })
-      : createDisabledTeamPluginRoutes()
     const resolvedClientUpdatesDir =
       clientUpdatesDir ??
       (dataDir === defaultDataDir
@@ -562,7 +540,6 @@ export async function createTeamRuntime({
       agentEvents,
       boardEvents,
       desktopAuth: desktopAuthService,
-      pluginRoutes,
       serveClientUpdates,
       publicDir,
       basePath,
@@ -605,18 +582,6 @@ export async function createTeamRuntime({
         archiveGitSync.start()
         witopsAgentAuditRetention.start()
         requestHandler.setStartedAt(new Date().toISOString())
-        if (pluginHost) {
-          try {
-            const pluginState = await pluginHost.start()
-            logger.info('team 插件已装载', {
-              plugins: pluginState.plugins.map((plugin) => `${plugin.id}:${plugin.status}`),
-            })
-          } catch (error) {
-            logger.error('team 插件装载失败', { error: error.message })
-          }
-        } else {
-          logger.info('team 插件未启用（默认屏蔽；设置 TRELLIS_TEAM_PLUGINS_ALLOWLIST 显式放行）')
-        }
         logger.info('Trellis Team Board 已启动', {
           url: `http://${config.bindHost || '0.0.0.0'}:${port}${basePath}`,
           bindHost: config.bindHost || '0.0.0.0',
@@ -635,7 +600,6 @@ export async function createTeamRuntime({
         await archiveGitSync.stop()
         await closeServer(server)
         await drainRequests()
-        await pluginHost?.stop().catch(() => {})
         await taskSpaceIndex.close().catch(() => {})
         db.close()
         throw error
@@ -653,7 +617,6 @@ export async function createTeamRuntime({
       await archiveGitSync.stop()
       await closeServer(server)
       await drainRequests()
-      await pluginHost?.stop().catch(() => {})
       await taskSpaceIndex.close()
       db.close()
     }

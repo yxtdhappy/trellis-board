@@ -12,7 +12,9 @@ function ScrollArea({ className, children, ...props }: ScrollAreaPrimitive.Root.
         data-slot="scroll-area-viewport"
         className="min-h-0 flex-1 rounded-[inherit] transition-[color,box-shadow] outline-none focus-visible:ring-2 focus-visible:ring-ring/30"
       >
-        {children}
+        <ScrollAreaPrimitive.Content data-slot="scroll-area-content" style={{ minWidth: 0 }}>
+          {children}
+        </ScrollAreaPrimitive.Content>
       </ScrollAreaPrimitive.Viewport>
       <ScrollBar />
       <ScrollAreaPrimitive.Corner />

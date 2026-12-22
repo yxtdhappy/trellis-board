@@ -217,3 +217,18 @@ export function searchText(task) {
     .join('\n')
     .toLowerCase()
 }
+
+export function withoutBaselineDuplicateSql() {
+  return `NOT EXISTS (
+      SELECT 1
+      FROM sync_project owner
+      JOIN sync_task_space baseline
+        ON baseline.project_id = owner.id
+       AND baseline.branch_name = owner.baseline_branch
+      JOIN sync_task_index baseline_task
+        ON baseline_task.task_space_id = baseline.id
+       AND baseline_task.execution_task_key = baseline.id || '::' || ${stableTaskIdSql('t')}
+      WHERE owner.id = t.project_id
+        AND baseline.id <> t.task_space_id
+    )`
+}

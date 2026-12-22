@@ -62,20 +62,17 @@ yarn start --data-dir=/var/lib/trellis-board --client-updates-dir=/var/lib/trell
    - `yarn test`（验证服务端与公共脚本）
    - 构建容器镜像或更新服务端部署目录并重启 Team 服务（确保 `TRELLIS_BOARD_DATA_DIR` 或 `TRELLIS_CLIENT_UPDATES_DIR` 挂载持久化）。
 2. **阶段 2 — 构建 Windows 客户端便携包（Windows Jenkins Agent）**：
-   - 环境要求：Node.js 24+、Yarn 3.5（`corepack enable`）、Rust stable（MSVC toolchain）、VS Build Tools C++、Tauri CLI v2。
+   - 环境要求：Node.js 24+、Rust stable（MSVC toolchain）、VS Build Tools C++、Tauri CLI v2（仓库已签入 `.yarn/releases/yarn-3.5.0.cjs` 并在 `.yarnrc.yml` 声明 `yarnPath`，通过 `Makefile` 或 `node` 直接调用即可，无需预先执行 `corepack enable`；未预装全局 Tauri CLI 时构建脚本会自动回退至 `npx @tauri-apps/cli@2`，离线或提速场景仍建议预装 `tauri-cli` / `@tauri-apps/cli@2`）。
    - 若服务端版本与客户端版本需要保持同步，可在构建前确认 `package.json` / `packages/desktop/src-tauri/tauri.conf.json` / `Cargo.toml` 版本已通过 `yarn release:desktop` 递增或由流水线统一对齐。
-   - 执行构建与打包（客户端固定跟随当前登录 Team 服务端 `/client-updates`）：
+   - 推荐在项目根目录直接执行 `make`（默认依次运行 `install` → `desktop-ui` → `desktop --skip-ui` → `portable` → 校验导出至 `outputs/`，默认不跑测试；如需执行 Rust 单元测试可单独运行 `make test-rust`，清理导出目录可运行 `make clean`）：
      ```powershell
-     yarn install --immutable
-     yarn build --target=desktop-ui
-     yarn test --scope=rust
-     yarn build --target=desktop --skip-ui
-     yarn build --target=portable
+     make
      ```
-   - 产物位于 `packages\desktop\src-tauri\target\release\bundle\portable\`：
-     - `TrellisBoard_<version>_x64-portable.zip`
-     - `TrellisBoard_<version>_x64-portable.zip.sha256`
-     - `latest.json`
+   - `make` 会先在 `packages\desktop\src-tauri\target\release\bundle\portable\` 生成便携包，再通过 `scripts/export-client-outputs.mjs` 校验版本号、文件名、字节大小与 SHA-256 一致性（同时清理旧产物并去除 `latest.json` 可能携带的 UTF-8 BOM），最终将自动更新三件套干净导出至项目根目录 `outputs/`：
+     - `outputs/latest.json`
+     - `outputs/TrellisBoard_<version>_x64-portable.zip`
+     - `outputs/TrellisBoard_<version>_x64-portable.zip.sha256`
+   - 如需分步调试，也可使用 `make install`、`make build`（跳过依赖安装）、`make desktop-ui`、`make desktop`、`make portable`、`make outputs` 等独立目标。
 3. **阶段 3 — 原子投放到 Team 服务端托管目录**：
    - **发布顺序铁律**：**先上传 `.zip`（与 `.sha256`），校验完整后再原子替换 `latest.json`**，避免客户端读到新版清单时下载 `.zip` 返回 `404`。
 
@@ -106,15 +103,11 @@ pipeline {
       steps {
         powershell '''
           $ErrorActionPreference = 'Stop'
-          corepack enable
-          yarn install --immutable
-          yarn build --target=desktop-ui
-          yarn test --scope=rust
-          yarn build --target=desktop --skip-ui
-          yarn build --target=portable
+          make
+          make test-rust
         '''
         stash name: 'portable-bundle',
-              includes: 'packages/desktop/src-tauri/target/release/bundle/portable/*.zip,packages/desktop/src-tauri/target/release/bundle/portable/*.zip.sha256,packages/desktop/src-tauri/target/release/bundle/portable/latest.json'
+              includes: 'outputs/latest.json,outputs/*.zip,outputs/*.zip.sha256'
       }
     }
     stage('Publish Client Updates to Team Server') {
@@ -122,7 +115,7 @@ pipeline {
       steps {
         unstash 'portable-bundle'
         sh '''
-          DIR="packages/desktop/src-tauri/target/release/bundle/portable"
+          DIR="outputs"
           ZIP=$(ls "$DIR"/*.zip | head -n 1)
           SHA=$(ls "$DIR"/*.zip.sha256 | head -n 1)
           LATEST="$DIR/latest.json"

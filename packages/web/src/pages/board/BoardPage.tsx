@@ -690,6 +690,8 @@ export function BoardPage() {
           if (!target) throw new Error('目标负责人没有可写项目身份，请刷新后重试')
           await actions.assign({
             taskSpaceId: task.taskSpaceId,
+            // 带上 projectId，服务端会在填了的时候校验空间归属。
+            projectId: task.projectId,
             executionTaskKey: task.executionTaskKey,
             assigneeUserId: target.userId,
             expectedTaskVersion: version,

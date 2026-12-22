@@ -1,0 +1,54 @@
+{
+  "id": "extref-server-api",
+  "name": "extref-server-api",
+  "title": "服务端外部引用 API：claim/find/list/release/unbind/repoint",
+  "description": "新增 /api/external-refs 路由与权限（项目读/写）、审计事件、错误码 EXTERNAL_REF_CONFLICT，并与 task_uid 归属打通。",
+  "status": "completed",
+  "dev_type": null,
+  "task_type": "complex",
+  "work_type": "backend",
+  "scope": null,
+  "package": "server",
+  "priority": "P1",
+  "creator": "kanyifei",
+  "assignee": "kanyifei",
+  "createdAt": "2026-12-01",
+  "completedAt": "2026-12-02",
+  "branch": "main",
+  "base_branch": "team-board",
+  "worktree_path": null,
+  "commit": "c3603c618c3afd2e6c466c7cde228afe2b904f9d",
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": "12-01-external-ref-primitive",
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "label_source": "user-explicit",
+    "check_binding": {
+      "commit": "c3603c618c3afd2e6c466c7cde228afe2b904f9d",
+      "base": "9ae73fee145c94e8146007ed04801cb09a4f5895",
+      "scope": [
+        "packages/server/team/external-refs/service.js",
+        "packages/server/team/http/routes/links.js",
+        "packages/server/team/http.js",
+        "packages/server/team/errors.js",
+        "packages/server/test/external-refs-routes.test.js"
+      ],
+      "diff": "sha256:d17d738615cc946f632375e23434893d90616920245df47feabf98c7506ca336",
+      "report_sha256": "52caebb336426fb6ac1b26921293c24d566609be9301752067a2f5c58cef7ba2"
+    },
+    "commits": [
+      "c3603c618c3afd2e6c466c7cde228afe2b904f9d"
+    ],
+    "commit_set_at": "2026-12-02T09:07:52",
+    "check_override": {
+      "by": "kanyifei",
+      "reason": "用户在 /goal 中明确要求完成并归档全部 5 个子任务；主会话 inline 自检：服务端 610 项用例全绿，新增 4 个用例文件 14 pass",
+      "commit": "c3603c618c3afd2e6c466c7cde228afe2b904f9d",
+      "at": "2026-12-02T09:07:58"
+    }
+  },
+  "uid": "01a23102-1000-7ccc-a84f-06667f54a28a"
+}

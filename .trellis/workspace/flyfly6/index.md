@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-2.md`
-- **Total Sessions**: 68
-- **Last Active**: 2026-11-30
+- **Total Sessions**: 78
+- **Last Active**: 2026-12-18
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-2.md` | ~122 | Active |
+| `journal-2.md` | ~393 | Active |
 | `journal-1.md` | ~1990 | Archived |
 <!-- @@@/auto:active-documents -->
 
@@ -30,6 +30,16 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 78 | 2026-12-18 | 添加 Jenkins Windows 客户端构建 Makefile | `1163a86187d9e239ee0fd033d3dbb1c86b0e9347` | `main` |
+| 77 | 2026-12-11 | 抑制新建任务的归属确认弹窗 | `a917ddc50922b65035e3f4117a8d5e8d26290230` | `main` |
+| 76 | 2026-12-04 | 项目与分支任务统计徽标及显示偏好 | `bbc5869` | `main` |
+| 75 | 2026-12-04 | 修复桌面插件凭据重启丢失 | `111fef24` | `main` |
+| 74 | 2026-12-03 | 修复接入时本机配置未脱管 | `0241257` | `main` |
+| 73 | 2026-12-03 | 修复受控任务改派负责人后搜索被过滤 | `76342025` | `main` |
+| 72 | 2026-12-03 | 修复 Windows CI workflow 测试失败 | `ced1ed0` | `main` |
+| 71 | 2026-12-03 | 修复分支守卫暂停或解绑竞态下 BINDING_UNKNOWN 误报弹窗 | `f78a5da` | `main` |
+| 70 | 2026-12-02 | 允许 worktree 规划阶段空分支任务触发自动接入与展示 | `f0dd558b` | `main` |
+| 69 | 2026-12-02 | 延长服务端会话过期时间至 7 天并支持滑动续期 | `f711d63` | `main` |
 | 68 | 2026-11-30 | 修复 pull 同步期间 ownership 校验失效竞态报错 | `132f0a1` | `feature/rusalka` |
 | 67 | 2026-11-30 | 修复 Windows 绿色便携版系统通知并统一客户端通知实现 | `400fb86b` | `main` |
 | 66 | 2026-11-30 | 服务端统一托管客户端更新源并移除构建期更新地址 | `8c24c76d` | `main` |

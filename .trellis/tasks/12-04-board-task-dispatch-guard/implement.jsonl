@@ -1,0 +1,2 @@
+{"file": ".trellis/spec/guides/index.md", "reason": "跨包改动（server + web）的通用检查清单"}
+{"file": ".trellis/tasks/12-04-board-task-dispatch-guard/research/board-task-lifecycle.md", "reason": "建任务/取消/索引投影的现状机制与可复用刷新钩子"}

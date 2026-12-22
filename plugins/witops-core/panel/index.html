@@ -40,8 +40,11 @@
       /></label>
       <label class="toggle"><input id="remember" type="checkbox" /> 记住密码</label>
       <button id="login-submit" class="tb-btn" type="submit">登录</button>
+      <button id="reconnect" class="tb-btn tb-btn-ghost" type="button" hidden>
+        用统一账号重连
+      </button>
       <span id="login-hint" class="tb-muted tb-small">
-        密码默认不落盘；勾选记住密码后用宿主密钥加密保存。
+        不勾选时密码不保存；勾选后由本机宿主加密保存，token 过期后自动重登。
       </span>
     </form>
 
@@ -131,10 +134,13 @@
         <p id="detail-error" class="detail-error" hidden></p>
         <div id="detail-desc" class="detail-desc"></div>
         <div id="detail-attachments" class="detail-section"></div>
+        <div id="detail-trellis" class="detail-section"></div>
         <div id="detail-children" class="detail-section"></div>
       </div>
       <div class="detail-actions">
-        <button id="detail-refresh" class="tb-btn tb-btn-ghost tb-btn-sm" type="button">刷新</button>
+        <button id="detail-refresh" class="tb-btn tb-btn-ghost tb-btn-sm" type="button">
+          刷新
+        </button>
         <button id="detail-close" class="tb-btn tb-btn-sm" type="button">关闭</button>
       </div>
     </dialog>
@@ -206,11 +212,44 @@
       </div>
     </tb-dialog>
 
+    <tb-dialog id="link-dialog" title="关联 Trellis 任务" ok-text="关联">
+      <div class="link-form">
+        <label class="field">
+          <span>项目</span>
+          <select id="link-project" class="tb-input"></select>
+        </label>
+        <label class="field">
+          <span>搜索任务</span>
+          <input
+            id="link-search"
+            class="tb-input"
+            type="text"
+            placeholder="标题 / 任务目录 / taskKey"
+            autocomplete="off"
+          />
+        </label>
+      </div>
+      <label class="toggle"
+        ><input id="link-archived" type="checkbox" checked /> 包含已归档任务</label
+      >
+      <p id="link-hint" class="link-hint"></p>
+      <div id="link-list" class="link-list"></div>
+    </tb-dialog>
+
     <script src="/api/plugins/accounts-core/panel/widget/credentials-widget.js"></script>
     <script src="/plugin-ui/v1/bridge.js"></script>
     <script src="/plugin-ui/v1/ui.js"></script>
+    <script src="/api/plugins/witops-core/panel/link-badge.js"></script>
     <script src="/api/plugins/witops-core/panel/sanitize-html.js"></script>
-    <script src="/api/plugins/witops-core/panel/detail.js"></script>
+    <script src="/api/plugins/witops-core/panel/views/detail.js"></script>
+    <script src="/api/plugins/witops-core/panel/dialogs/link.js"></script>
+    <script src="/api/plugins/witops-core/panel/core/state.js"></script>
+    <script src="/api/plugins/witops-core/panel/core/helpers.js"></script>
+    <script src="/api/plugins/witops-core/panel/views/board.js"></script>
+    <script src="/api/plugins/witops-core/panel/views/projects.js"></script>
+    <script src="/api/plugins/witops-core/panel/dialogs/preview.js"></script>
+    <script src="/api/plugins/witops-core/panel/views/dispatch.js"></script>
+    <script src="/api/plugins/witops-core/panel/core/events.js"></script>
     <script src="/api/plugins/witops-core/panel/app.js"></script>
   </body>
 </html>

@@ -1,0 +1,53 @@
+{
+  "id": "extref-task-uid",
+  "name": "extref-task-uid",
+  "title": "task.py uid 与存量迁移（meta.external 回填）",
+  "description": "task.json 引入 uid（uuidv7）+ migrate-uid 命令；把存量 meta.witops 转写为通用 meta.external；冲突清单报表与人工裁决流程。",
+  "status": "completed",
+  "dev_type": null,
+  "task_type": "complex",
+  "work_type": "backend",
+  "scope": null,
+  "package": "server",
+  "priority": "P1",
+  "creator": "kanyifei",
+  "assignee": "kanyifei",
+  "createdAt": "2026-12-01",
+  "completedAt": "2026-12-01",
+  "branch": "main",
+  "base_branch": "team-board",
+  "worktree_path": null,
+  "commit": "df5b1963543069fbeb5b493fb424936d417c3bb4",
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": "12-01-external-ref-primitive",
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "label_source": "user-explicit",
+    "check_binding": {
+      "commit": "df5b1963543069fbeb5b493fb424936d417c3bb4",
+      "base": "4f2621fc5d0496d065f9fec1731c7f0463986c41",
+      "scope": [
+        ".trellis/scripts/common/task_store.py",
+        ".trellis/scripts/task.py",
+        "scripts/test/task-uid.test.js",
+        ".trellis/spec/backend/task-ownership-and-conflict-idempotency.md"
+      ],
+      "diff": "sha256:bad0d65d07dbcb814e09201bd80dbeaab94c86947371f9a75b5abe809f3632cb",
+      "report_sha256": "96ee72d926f5bd98b67093992b846caa865db5efb6b78b292dfa87ec99a56c6f"
+    },
+    "commits": [
+      "df5b1963543069fbeb5b493fb424936d417c3bb4"
+    ],
+    "commit_set_at": "2026-12-01T17:49:44",
+    "check_override": {
+      "by": "kanyifei",
+      "reason": "用户整批授权 inline override（8 个子任务统一处理）",
+      "commit": "df5b1963543069fbeb5b493fb424936d417c3bb4",
+      "at": "2026-12-01T17:49:44"
+    }
+  },
+  "uid": "01a23102-1003-7b45-88bc-cf6bb67f8cb4"
+}

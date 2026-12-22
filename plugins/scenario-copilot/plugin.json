@@ -4,9 +4,7 @@
   "description": "按任务测试大纲或需求级测试对象生成并执行 Playwright 场景，结果在「自动化测试」面板查看。",
   "version": "0.5.0",
   "apiVersion": 1,
-  "targets": [
-    "desktop"
-  ],
+  "targets": ["desktop"],
   "engines": {
     "board": ">=0.2.0"
   },
@@ -19,13 +17,16 @@
     "http:route",
     "panels",
     "capabilities:call",
-    "projects:read"
+    "projects:read",
+    "tasks:read:all",
+    "secrets:read",
+    "secrets:write"
   ],
   "provides": [
     {
       "name": "scenario.copilot",
-      "version": "1.3.0",
-      "description": "场景测试大纲生成、运行与回归任务能力，支持 Trellis 任务或需求级测试对象",
+      "version": "1.5.0",
+      "description": "场景测试大纲生成、运行、回归与质量门禁能力，支持 Trellis 任务或需求级测试对象",
       "methods": {
         "defaults.get": {
           "access": "read",
@@ -90,6 +91,30 @@
         "runs.resume": {
           "access": "write",
           "timeoutMs": 300000
+        },
+        "gates.list": {
+          "access": "read",
+          "timeoutMs": 10000
+        },
+        "gates.get": {
+          "access": "read",
+          "timeoutMs": 10000
+        },
+        "gates.review": {
+          "access": "write",
+          "timeoutMs": 10000
+        },
+        "gates.promote": {
+          "access": "write",
+          "timeoutMs": 10000
+        },
+        "gates.rollback": {
+          "access": "write",
+          "timeoutMs": 10000
+        },
+        "gates.evaluate": {
+          "access": "write",
+          "timeoutMs": 10000
         }
       }
     }
@@ -108,9 +133,7 @@
     {
       "name": "trellis.projects",
       "version": "^1.0.0",
-      "methods": [
-        "list"
-      ]
+      "methods": ["list"]
     }
   ]
 }

@@ -231,6 +231,16 @@ export function createStatements(db) {
     clearTaskLease: db.prepare(
       'UPDATE sync_task SET lease_id = NULL, updated_at = ? WHERE execution_task_key = ?',
     ),
+    /**
+     * 取消一个从未被 Agent 领取的建任务命令时，把占位的 sync_task 行一起删掉。
+     * 只删 materialization_state='pending' 的行：claimed/materialized 说明任务已经落地，
+     * 必须保留给 rollback / 归档语义处理，误删会让权威任务凭空消失。
+     */
+    deletePendingTask: db.prepare(`
+      DELETE FROM sync_task
+      WHERE task_space_id = ? AND execution_task_key = ?
+        AND archived = 0 AND materialization_state = 'pending'
+    `),
     releaseLease: db.prepare(`
       UPDATE sync_task_lease SET status = 'released', updated_at = ? WHERE id = ?
     `),

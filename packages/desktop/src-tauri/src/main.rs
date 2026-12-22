@@ -394,14 +394,18 @@ fn appearance_save(
     theme: String,
     font_size: String,
     notify_mode: Option<String>,
+    show_task_count_badges: Option<bool>,
 ) -> Result<(), String> {
     ensure_board_caller(&app, &window)?;
     // 旧 Web 包不带 notifyMode：保留设备上已有的档位，避免顺手把它重置。
-    let notify_mode = notify_mode.unwrap_or_else(|| appearance::load().notify_mode);
+    let saved = appearance::load();
+    let notify_mode = notify_mode.unwrap_or(saved.notify_mode);
+    let show_task_count_badges = show_task_count_badges.unwrap_or(saved.show_task_count_badges);
     appearance::save(&appearance::Appearance {
         theme,
         font_size,
         notify_mode,
+        show_task_count_badges,
     })
 }
 

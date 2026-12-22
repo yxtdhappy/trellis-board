@@ -1,0 +1,68 @@
+{
+  "id": "desktop-plugin-secrets-persistence",
+  "uid": "01a23f2d-5524-7524-adcc-d98f209ba070",
+  "name": "desktop-plugin-secrets-persistence",
+  "title": "修复桌面客户端重启后插件账号密码丢失",
+  "description": "补齐桌面插件共享 secrets 的加密持久化与恢复，修复统一账号保存密码后重启导致 WitOps 凭据未配置的问题。",
+  "status": "completed",
+  "dev_type": null,
+  "task_type": "complex",
+  "work_type": "backend",
+  "scope": null,
+  "package": "desktop",
+  "priority": "P1",
+  "creator": "flyfly6",
+  "assignee": "flyfly6",
+  "createdAt": "2026-12-04",
+  "completedAt": "2026-12-04",
+  "branch": "main",
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": "111fef244970b757be7078bab58f5e60146e5b8f",
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "label_source": "user-explicit",
+    "task_type_updated_at": "2026-12-04T11:51:06",
+    "check_binding": {
+      "commit": "111fef244970b757be7078bab58f5e60146e5b8f",
+      "base": "73b3476a8d0a2319055a8b0319e1fde1384821f0",
+      "scope": [
+        ".trellis/spec/backend/plugin-runtime.md",
+        ".trellis/spec/desktop/tauri-commands/index.md",
+        ".trellis/spec/desktop/tauri-commands/plugin-secrets-persistence.md",
+        "packages/desktop/plugin-host/host.mjs",
+        "packages/desktop/plugin-host/secrets.js",
+        "packages/desktop/src-tauri/build.rs",
+        "packages/desktop/src-tauri/src/plugin_host.rs",
+        "packages/desktop/src-tauri/src/plugin_host/tests.rs",
+        "packages/desktop/src-tauri/src/plugin_host/secrets.rs",
+        "packages/desktop/src-tauri/src/plugin_host/secrets_e2e.rs",
+        "packages/desktop/test/secrets.test.js",
+        "packages/server/plugins/config.js",
+        "packages/server/plugins/runtime.js",
+        "packages/server/plugins/supervisor.js",
+        "plugins/accounts-core/server/services/accounts.js"
+      ],
+      "diff": "sha256:b79b86275cae707960de6d0501a64ff65ab1846114173031f00b3ad865beec1d",
+      "report_sha256": "3b5499b76b95d0c1a8184fa4af1d67dc8072ec86e7fa83b5e81f3b4ac18fbb8d"
+    },
+    "commits": [
+      "111fef244970b757be7078bab58f5e60146e5b8f"
+    ],
+    "commit_set_at": "2026-12-04T13:47:29",
+    "frontend_evidence": [
+      {
+        "type": "e2e",
+        "artifact": ".trellis/tasks/12-04-desktop-plugin-secrets-persistence/api-e2e-report.md",
+        "at": "2026-12-04T13:47:30",
+        "commit": "111fef244970b757be7078bab58f5e60146e5b8f"
+      }
+    ],
+    "frontend_evidence_at": "2026-12-04T13:47:30"
+  }
+}

@@ -54,7 +54,7 @@ async function bridgeInvoke<T>(command: string, args?: Record<string, unknown>):
  * 返回 `null` 表示用户取消，与桌面端 `pick_local_project_folder` 语义一致。
  */
 async function promptLocalPath(): Promise<string | null> {
-  const hint = '浏览器模式无法弹出系统目录选择框。\n请输入本机仓库根目录的绝对路径，例如 /opt/app/work/github/trellis-board：'
+  const hint = '浏览器模式无法弹出系统目录选择框。\n请输入本机仓库根目录的绝对路径，例如 /home/you/repos/my-project：'
   const value = window.prompt(hint, '')
   if (!value) return null
   return bridgeInvoke<string | null>('pick_local_project_folder', { path: value.trim() })

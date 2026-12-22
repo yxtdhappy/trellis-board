@@ -3,7 +3,7 @@
 适用：所有插件宿主代码与 `plugins/<id>/` 下的插件实现。设计依据见
 [.trellis/tasks/11-04-plugin-architecture/prd.md](../../../.trellis/tasks/11-04-plugin-architecture/prd.md)。
 
-> **演进边界（2026-11-23）**：`standalone` 可执行代码已移除；Team 服务端固定关闭插件（`teamPluginsEnabled()` 恒 `false`，白名单与 `TRELLIS_PLUGINS_DISABLED` 仅保留兼容）。插件只随桌面 EXE 或独立 `plugin-host/host.mjs` 运行。新插件与插件改造应优先遵循「`plugin.json` 极简化、除账号凭据外启用即用」原则。
+> **演进边界（2026-12-07）**：插件是 client 角色下的全能力能力单元，只随桌面 EXE 或独立 `plugin-host/host.mjs` 运行；Team 服务端插件宿主已删除，`ctx.mode`、`teamMode`、Team 白名单不再存在；本机 `plugin-host` 仍保留 `TRELLIS_PLUGINS_DISABLED=1` 作为故障开关。插件 store 为单用户全局 store，secrets 始终可用；新插件与插件改造遵循「`plugin.json` 极简化、除账号凭据外启用即用」原则。
 
 ## 1. 进程与协议
 
@@ -12,6 +12,36 @@
 - 握手：宿主 `initialize {apiVersion, hostVersion, config}` → 插件返回 `{apiVersion, id, name, version, capabilities}`；回包与 `plugin.json` 不一致时按 `1008` 处理。
 - 宿主→插件默认超时：`initialize` 10s、`http/request` 30s、`event/dispatch` 10s、`plugin/status` 5s、`shutdown` 5s；可用配置 `timeoutOverrides` 覆盖。
 - 应用错误码 `1001`~`1008` 放在 `error.data.code`；标准 JSON-RPC 码保持负数。未知方法必须返回 `-32601`。
+
+### 1.1 目录分层与入口
+
+`plugins/<id>/` 按职责分层，入口保持薄；完整命名与目录约定见 `plugins/README.md`。
+
+```text
+plugins/<id>/
+  plugin.json
+  index.js                 # 只创建 runtime、注册路由/能力、转发事件
+  server/
+    config.js              # 默认值与配置归一化
+    http.js                # 可选的响应/错误封装
+    services/<domain>.js   # 业务逻辑与状态
+    routes/index.js        # HTTP 映射，不放业务逻辑
+    routes/panel.js        # 面板 HTML 与 panelAssets 白名单
+    capabilities.js        # 能力方法映射（复杂插件）
+  panel/
+    index.html, app.css, app.js
+    core/                  # state / bridge / dom / format 等无视图逻辑
+    views/                 # 每个页面/区域一个文件
+    dialogs/               # 每个弹窗一个文件
+  test/                    # 与 server/ 结构镜像，另有 panel-assets.test.js
+```
+
+- 路由文件只做参数校验与响应；跨路由复用的业务状态放 `server/services/`，不得在路由之间互相 import。
+- 面板仍是 classic script，不使用 ES module、构建步骤或第三方框架；脚本之间通过显式全局命名空间共享，加载顺序由 `panel/index.html` 固定。
+- 面板新增资源必须登记到 `server/routes/panel.js` 的 `panelAssets` 白名单；资源只从 `panel/` 目录读取，漏登记会得到 404。
+- 文件规模上限：`index.js`/`panel/app.js` ≤150 行，路由 ≤250 行，service ≤400 行，view ≤300 行；超过时继续按领域拆分，而不是把逻辑塞回入口。
+- 小型插件（<300 行、<5 条路由、<3 个 view）可以保持扁平；达到任一阈值再迁移到标准目录。
+- 移动文件后同步修正相对 import（从插件根模块引用时通常需要 `../../`）和 `test/` 路径；不要留下兼容 re-export 双入口。
 
 ## 2. 清单与版本
 
@@ -49,19 +79,14 @@
 - 根路径冲突或占用核心前缀（`/`、`/api`）的插件直接 `blocked`，不 spawn。
 - 停插件顺序：`shutdown` → 3s 等待 → `terminateTree`（`packages/server/team/process.js`）。
 
-### 3.1 Team 服务端插件门禁
+### 3.1 服务端插件边界
 
-- `parseTeamConfig()` 解析 `TRELLIS_PLUGINS_DISABLED`（`1` / `true`）与 `TRELLIS_TEAM_PLUGINS_ALLOWLIST`
-  （逗号分隔插件 ID；未设置、空串、`none`、`false`、`0` 均解析为空数组 `[]`）。
-- **生产 Team 服务器默认屏蔽全部插件**：`pluginsDisabled === true` 或白名单为空时，不扫描插件目录、
-  不创建 `createTeamPluginHost()`、不启动任何插件子进程，`plugin_registry` 也不会新增登记。
-- 关闭态契约：`GET /api/panels` → `{ panels: [] }`；`GET /api/plugins` →
-  `{ disabled: true, mode: 'team', plugins: [] }`；其余 `/api/plugins/:id/*`（含 `/app/panel*` 匿名静态资源）
-  与 `/api/events` → `404 PLUGIN_DISABLED`。
-- `/api/runtime` 未登录与已登录响应都带 `features.pluginsEnabled`；前端据此隐藏顶栏插件入口、
-  跳过 `/api/panels` 拉取，管理页隐藏「插件」Tab。
-- 显式放行时 `witops-core` 的读缓存、需求索引与分组需求缓存必须按 `ctx.currentActor().userId` 分区；
-  用户触发的刷新（`POST /refresh`）只清本人缓存。
+- Team 服务端不创建插件宿主、不扫描插件目录、不启动插件子进程，也没有白名单/关闭开关。
+- `GET /api/panels` 返回 `{ panels: [] }`；`GET /api/plugins` 返回 `{ disabled: true, plugins: [] }`；
+  其余 `/api/plugins/:id/*` 与 `/api/events` 返回 `404 PLUGIN_DISABLED`。
+- `/api/runtime` 的 `features.pluginsEnabled` 恒为 `false`；网页端据此隐藏顶栏插件入口、跳过
+  `/api/panels` 拉取，管理页隐藏「插件」Tab。
+- 插件只在本机 `plugin-host` 运行；`witops-core` 的读缓存按本机 actor 的 `userId` 分区。
 
 ### 3.2 桌面本机插件宿主
 
@@ -71,7 +96,8 @@
   `enabled` 插件时直接返回，不解析 Node、不创建子进程。停用最后一个插件或退出托盘时回收进程树。
 - 隔离目录：`%LOCALAPPDATA%/TrellisBoard/data/desktop-plugins/<serverHash>/<userId>/`；`plugins.json`
   保存 enabled/sort/config，`secrets.dpapi` 使用 Windows DPAPI（CurrentUser）绑定当前账号，
-  启动前解密为 `secrets.json` 并在宿主 ready 后删除。
+  由私有父子进程管道读写，保存操作在加密原子落盘后才成功；不依赖临时 `secrets.json`。
+  详见 [桌面插件凭据持久化](../desktop/tauri-commands/plugin-secrets-persistence.md)。
 - 内置资源由 `src-tauri/build.rs` 在编译期嵌入 EXE，`plugin_host::assets::ensure_runtime` 按
   `版本 + 内容戳` 释放到 `%LOCALAPPDATA%/TrellisBoard/runtime/plugins/`，保持绿色包单 EXE。
 - 用户覆盖目录 `%LOCALAPPDATA%/TrellisBoard/plugins/<id>/` 需同时存在 `index.js` 与 `plugin.json`，
@@ -120,8 +146,13 @@
 ## 5. 任务写入
 
 - 插件写任务只能走 `ctx.tasks.create/assign/setStage/updateMeta`；宿主复用 `packages/server/actions.js` 与 `packages/server/metadata.js`。
-- `ctx.tasks.updateMeta` 只合并 `task.json.meta`，其中 `meta.witops` 按对象合并；已存在的平台身份字段冲突时拒绝覆盖，并由宿主原子替换 `task.json`。
-- `taskKey` 固定为 `<repositoryId>::<relativeDir>`；`relativeDir` 形如 `11-04-<slug>`。
+- `ctx.tasks.updateMeta` 只合并 `task.json.meta`，键白名单为 `witops` / `external` / `agent`，其它键抛 `TASK_REJECTED`；`meta.witops` 按对象合并，已存在的平台身份字段冲突时拒绝覆盖；`meta.witops: null` 表示删除该键（手动解除关联用）；`meta.external` 必须是 `[{ namespace, ref }]`（平台只校验形状，不解释语义），由宿主原子替换 `task.json`。
+- `ctx.tasks.search({ repositoryId, query, includeArchived, limit })` 查 `sync_task_index`，可覆盖已归档任务；返回 `taskUid` / `taskKey` / `title` / `status` / `archived`，`taskUid` 从 `sync_archive_file` 或 `sync_task_space_file` 的 `task.json` 解析（`uid || id`）。
+- `ctx.external.claim` 支持 `archived`，写入 `task_external_ref.archived`；同一 `task_key` 的旧 slug 行会被改写为新 `taskUid`。
+- `taskKey` 形如 `<repositoryId>::<relativeDir>`；`relativeDir` 形如 `11-04-<slug>`。
+  `ctx.tasks.list` 的前缀是仓库 id，`ctx.tasks.search` 的前缀是索引里的项目名，两者可能不同；
+  跨来源合并时用 `taskUid` 去重，不要假设 `taskKey` 前缀一致。`ctx.tasks.get({ taskKey })`
+  同时接受仓库 id 与仓库名称。
 - 文件写入必须走原子替换；`task/create` 的 `extraFiles` 只允许任务目录内的相对路径。
 - 事件：宿主发布 `scan.completed`、`task.assigned`、`task.stage.changed`、`task.meta.changed`；`event/emit` 会回送到所有订阅者。
 
@@ -183,6 +214,10 @@
 
 - 宿主侧测试用 `packages/test-support/plugin-runtime.js` 建临时 workspace + 真实 SQLite，不 mock store。
 - 插件协议用 `packages/test-support/fixtures/plugins/*` 的假插件；ACP 用 `plugins/acp-dispatch/test/fixtures/fake-agent.js`。
+- 插件清单/握手与面板资源测试统一使用 `packages/test-support/plugin-manifest.js`：
+  `readPluginManifest()` / `assertPluginManifest()` / `assertManifestCapability()` 校验清单，
+  `startPluginTestContext()` 启动真实插件并返回 `{harness,http,state,manifest,plugin,panels,getJson,getText,cleanup}`；
+  不要在单个插件里复制同一套 manifest/handshake 断言。
 - 跨插件 capability 的消费方用插件目录内的 `test/fixtures/<name>-caller/` 假插件（如
   `plugins/accounts-core/test/fixtures/accounts-caller/`、`plugins/jenkins-ops/test/fixtures/jenkins-caller/`）。
 - `packages/server/test/plugin-real-task.test.js` 跑真实 `.trellis/scripts/task.py`，验证宿主任务 façade 与脚本参数兼容。
@@ -278,8 +313,10 @@ rows.render(await bridge.get('/accounts').then((p) => p.accounts))
 - `sandbox` 不允许放宽到 `allow-same-origin`，也不要为了渲染富文本引入 `dangerouslySetInnerHTML` 或第三方
   sanitizer 依赖——白名单解析器是纯字符串处理，可直接用 `node:test` 覆盖（见
   `plugins/witops-core/test/sanitize-html.test.js`）。
-- 面板新增静态资源必须登记到插件的 `panelAssets` 白名单表（`plugins/witops-core/index.js`），
-  `asset()` 只读 `panel/` 目录内的固定文件名；漏登记会得到 404 而不是静默加载失败。
+- 面板新增静态资源必须登记到插件的 `panelAssets` 白名单表（例如
+  `plugins/witops-core/server/routes/panel.js`），`asset()` 只读 `panel/` 目录内的固定文件名；
+  漏登记会得到 404 而不是静默加载失败。面板冒烟测试应逐个请求 `/panel`、`app.js`、`app.css`
+  及 `panelAssets` 中的每个脚本，断言 200 且响应非空。
 
 ### 5.1 命名边界
 
@@ -293,16 +330,25 @@ rows.render(await bridge.get('/accounts').then((p) => p.accounts))
 | 能力 | 入口 | 权限 | 边界 |
 | --- | --- | --- | --- |
 | 生命周期 | `onStart` / `onStop` | 无 | 宿主启动/停止子进程；`onStop` 必须释放资源 |
-| 任务读取 | `ctx.tasks.get` / `ctx.tasks.list` | `tasks:read` | 只返回任务 DTO，不暴露仓库文件句柄 |
+| 任务读取 | `ctx.tasks.get` / `ctx.tasks.list` | `tasks:read`（跨仓库另需 `tasks:read:all`） | `list` 必须带 `repositoryId`；跨仓库要显式 `scope: 'all'`，宿主写 `task_list_all` 审计 |
 | 任务写入 | `ctx.tasks.create` / `assign` / `setStage` / `updateMeta` | `tasks:write` | `create` 接受 slug 候选，最终命名由宿主决定；`updateMeta` 冲突不覆盖 |
 | Agent skill | `ctx.agentSkills.reconcile` | `agent-skills:write` | 只写已存在 Agent 根下的受管 skill；用户修改冲突不覆盖 |
+| 外部关联 | `ctx.external.find` / `list` / `claim` / `release` / `unbind` / `repoint` | `external:read` / `external:write`，且命名空间必须在 manifest 的 `externalNamespaces` 中声明 | 平台只存不透明 `(namespace, ref)`；越界命名空间抛 `PERMISSION_DENIED(1001)`；冲突抛 `EXTERNAL_REF_CONFLICT(1014)` 且带 `details.holder`；能力不可用抛 `EXTERNAL_UNAVAILABLE(1012)` |
 | 运行记录 | `ctx.runs.start` / `progress` / `finish` / `list` | `runs:write` / `runs:read` | 同一任务同一插件最多一条活动 run |
 | 事件 | `ctx.events.on` / `emit` | `events` / `events:emit` | at-least-once；插件必须幂等 |
-| 键值存储 | `ctx.store.get` / `set` / `delete` / `list` | `store` | 按插件隔离；值必须是 JSON |
+| 键值存储 | `ctx.store.get` / `set` / `delete` / `list` | `store` | 按插件隔离；值必须是 JSON；单插件配额 5MB / 1000 键，超限 `STORE_QUOTA_EXCEEDED(1011)` |
 | HTTP | `ctx.http.route` / `public` | `http:route` | 命名空间 `/api/plugins/<id>`；根路径需声明 |
 | 定时器 | `ctx.schedule.every` / `cancel` | `schedule` | 宿主重启后不自动恢复，插件在 `onStart` 重新注册 |
 | 日志 | `ctx.log.*` | 无 | 写宿主日志；不得输出 token/密码 |
 | 配置 | `ctx.config` | 无 | 只读；敏感值由宿主解析为 `secret:` / `env:` |
+
+### 8.1 外部关联的能力契约
+
+- `plugin.json` 必须声明 `externalNamespaces`（小写、可用 `.` `_` `@` `-`，最多 120 字符），并同时声明 `external:read`；写操作另需 `external:write`。
+- 平台不解释 `ref` 语义，插件自己保证「同一业务对象映射到同一 ref」；`payload` 是展示快照（≤8KB），不是真源。
+- 关联的唯一真源仍是 `task.json.meta.external = [{ namespace, ref, payload? }]`；服务端从同步内容派生 `task_external_ref`，派生只读通用字段，不解析 `meta.witops`。
+- 认领失败（`EXTERNAL_REF_CONFLICT`、能力不可用）不得阻断插件主流程：应降级为「待同步/冲突」状态并在面板提示。
+- 预占（`ttlSeconds`）用于「先占位再落盘」：`reserved` 超过 TTL 会被回收，`claim` 与 `release` 都要幂等。
 | 清理 | `ctx.effect(dispose)` | 无 | 插件停止或崩溃时逆序执行 |
 | 敏感信息 | `ctx.secrets` | 无 | 只读环境变量；不提供写入 API |
 
@@ -314,6 +360,22 @@ rows.render(await bridge.get('/accounts').then((p) => p.accounts))
 （应只授予受信任的桥接插件）。
 插件不应把可选或私有插件名写进自己的 manifest 或代码；需要跨插件调用时，通过 `trellis.capabilities.call`
 由运行时参数决定目标。
+
+### 8.2 会话契约（第三方登录态）
+
+- 会话按 **`userId + system + account`** 存储，`system` 来自 `plugin.json` 的 `systemId`（缺省退化为插件 id）。
+  资源粒度必须与平台一致（WitOps 单账号单系统只有一个 token），不要按插件各存一份。
+- 本机 `plugin-host` 默认把会话写入共享目录 `~/.config/trellis-board/plugin-sessions/`
+  （每条一个 0600 文件，tmp+rename）；`TRELLIS_SHARED_SESSIONS_DIR` 覆盖，`TRELLIS_SHARED_SESSIONS=0`
+  回退旧 `local-sessions.json`。多个实例（dev / client-web）共享后不再互相吊销。
+- 宿主在转发插件响应时检测 `401/403 + detail.reason = 'connection-lost'`，标记 `invalidAt` 并广播公开事件
+  `session/invalidated`；重连成功后广播 `session/renewed`。
+- `GET /session` 是权威状态（`online`、`invalidReason`、`renewCooldownMs`），不得因存在旧 token 就报 `online:true`。
+- `POST /session {auto:true}` 用统一账号重连：只做**单次**尝试，写 `renewAttemptAt` 后 5 分钟内再点返回 `429`；
+  显式退出后 `loggedOutAt` 非空，重连返回 `409 logged-out`，必须手输密码。
+- 会话 token 永不进入事件载荷、日志与能力返回值；核心能力 `sessions.status` / `sessions.invalidate`
+  只暴露状态面（权限 `capabilities:call`），供插件上报失效或查询在线情况。
+- 自动重连会结束该账号在 WitOps 网页的会话——这是平台单会话的必然代价，必须由用户在面板显式点击确认。
 
 ## 9. 常见陷阱
 

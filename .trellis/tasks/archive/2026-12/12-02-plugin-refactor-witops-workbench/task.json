@@ -1,0 +1,41 @@
+{
+  "id": "plugin-refactor-witops-workbench",
+  "uid": "01a234da-f0bf-78f2-80f5-c1cc84b13894",
+  "name": "plugin-refactor-witops-workbench",
+  "title": "插件重构：witops-workbench",
+  "description": "先补测试基线，再拆 witops-workbench 后端与面板，保持 watchlist/summary/CI/tests/regressions 行为不变。",
+  "status": "completed",
+  "dev_type": null,
+  "task_type": "complex",
+  "work_type": "fullstack",
+  "scope": null,
+  "package": "server",
+  "priority": "P1",
+  "creator": "kanyifei",
+  "assignee": "kanyifei",
+  "createdAt": "2026-12-02",
+  "completedAt": "2026-12-02",
+  "branch": "main",
+  "base_branch": "team-board",
+  "worktree_path": null,
+  "commit": "1c702bf78ce359cf1abece1639e3a54ba84479e3",
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": "12-02-plugin-architecture-refactor",
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "label_source": "user-explicit",
+    "commits": [
+      "1c702bf78ce359cf1abece1639e3a54ba84479e3"
+    ],
+    "commit_set_at": "2026-12-02T13:56:27",
+    "check_override": {
+      "by": "kanyifei",
+      "reason": "父任务统一验收；用户确认继续 Trellis 收尾，接受主会话自检与 ego 冒烟作为 check evidence",
+      "commit": "1c702bf78ce359cf1abece1639e3a54ba84479e3",
+      "at": "2026-12-02T13:56:29"
+    }
+  }
+}

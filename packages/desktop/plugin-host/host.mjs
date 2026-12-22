@@ -10,6 +10,7 @@
 import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
+import { createDesktopSecrets } from './secrets.js'
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import {
@@ -18,6 +19,7 @@ import {
   extractAuditResponse,
   readAuditUploadConfig,
 } from './agent-audit.js'
+import { createLocalSessionHandler } from './local-session.mjs'
 
 const HOST_DIR = path.dirname(fileURLToPath(import.meta.url))
 const MIME_TYPES = new Map([
@@ -353,6 +355,8 @@ fs.mkdirSync(path.join(dataDir, 'logs'), { recursive: true })
 const { getDefaultDatabase } = await import('@trellis-board/server/database.js')
 const { createPluginStore } = await import('@trellis-board/server/plugins/store.js')
 const { createPluginRuntime } = await import('@trellis-board/server/plugins/runtime.js')
+const { createActorContext } = await import('@trellis-board/server/plugins/actor-context.js')
+const { createSessionStore, maskAccount } = await import('@trellis-board/server/plugins/session-store.js')
 
 const logger = {
   info: (...args) => process.stderr.write(`[info] ${args.map(formatLog).join(' ')}\n`),
@@ -404,7 +408,81 @@ if (
   }
 }
 
+const secretsStore =
+  process.env.TRELLIS_DESKTOP_SECRETS_PIPE === '1' ? createDesktopSecrets({ dataDir }) : null
+
+// 本机宿主只有一个用户；actor 仍走同一套签名/解析，插件不需要知道宿主角色。
+const localUserId = String(parsedUserInfo?.userId ?? parsedUserInfo?.id ?? 'local')
+const localActor = {
+  userId: localUserId,
+  user: {
+    id: localUserId,
+    userId: localUserId,
+    username: parsedUserInfo?.username ?? null,
+    displayName: parsedUserInfo?.displayName ?? parsedUserInfo?.username ?? '本机用户',
+    serverUrl: parsedUserInfo?.serverUrl ?? null,
+  },
+  systemAdmin: true,
+  teams: [],
+  projects: [],
+  activeTeamId: null,
+}
+const actors = createActorContext({ db: null })
+
+/**
+ * 跨实例共享会话目录：默认 `~/.config/trellis-board/plugin-sessions/`，
+ * `TRELLIS_SHARED_SESSIONS_DIR` 覆盖，`TRELLIS_SHARED_SESSIONS=0` 回退每实例一份。
+ */
+function sharedSessionsDir() {
+  if (process.env.TRELLIS_SHARED_SESSIONS === '0') return null
+  const configured = String(process.env.TRELLIS_SHARED_SESSIONS_DIR || '').trim()
+  if (configured) return configured
+  const home = process.env.HOME || process.env.USERPROFILE || ''
+  return home ? path.join(home, '.config', 'trellis-board', 'plugin-sessions') : null
+}
+
+const systemIdCache = new Map()
+function systemIdOf(pluginId) {
+  if (systemIdCache.has(pluginId)) return systemIdCache.get(pluginId)
+  const candidates = [
+    // 状态目录里可能只有 module 覆盖；真正带 plugin.json 的通常是 user-plugins（web 实例取主工作树）。
+    path.join(userPluginsDir, pluginId, 'plugin.json'),
+    path.join(pluginsDir, pluginId, 'plugin.json'),
+    path.join(appDir, 'plugins', pluginId, 'plugin.json'),
+  ]
+  let system = pluginId
+  for (const file of candidates) {
+    try {
+      const doc = JSON.parse(fs.readFileSync(file, 'utf8'))
+      if (doc && typeof doc.systemId === 'string' && doc.systemId.trim()) {
+        system = doc.systemId.trim()
+        break
+      }
+    } catch {
+      // 换下一个候选目录。
+    }
+  }
+  systemIdCache.set(pluginId, system)
+  return system
+}
+
+const sharedSessions = sharedSessionsDir()
+const legacySessionsFile = path.join(dataDir, 'local-sessions.json')
+const sessions = createSessionStore({
+  db: null,
+  persistFile: legacySessionsFile,
+  sharedDir: sharedSessions,
+})
+if (sharedSessions) {
+  try {
+    const imported = sessions.importLegacy(legacySessionsFile, { systemOf: systemIdOf })
+    if (imported) logger.info('共享会话迁移完成', { imported, dir: sharedSessions })
+  } catch (error) {
+    logger.info('共享会话迁移失败', { error: error?.message })
+  }
+}
 const runtime = createPluginRuntime({
+  secretsStore,
   db,
   appDir,
   dataDir,
@@ -414,10 +492,80 @@ const runtime = createPluginRuntime({
   store: pluginStore,
   entriesProvider: () => buildRuntimeEntries(),
   orderWriter: (ordered, sorts) => updateOrderInStateFile(ordered, sorts),
-  userProvider: () => parsedUserInfo,
+  userProvider: () => ({
+    userId: localActor.userId,
+    ...localActor.user,
+  }),
+  actorContext: actors,
+  localActor,
+  sessionStore: sessions,
+  sessionResolver: (userId, pluginId) => sessions.entryOf(userId, systemIdOf(pluginId)),
   logger,
   env: process.env,
 })
+const localSession = createLocalSessionHandler({
+  sessions,
+  actors,
+  actor: localActor,
+  userId: localUserId,
+  secretsStore,
+  forwardPanel,
+  systemIdOf,
+})
+
+function sessionClaimOf(pluginId, result) {
+  const status = Number(result?.status)
+  if (status !== 401 && status !== 403) return null
+  let body = result?.body
+  if (typeof body === 'string') {
+    try {
+      body = JSON.parse(body)
+    } catch {
+      body = null
+    }
+  }
+  const reason = body?.detail?.reason || body?.reason || null
+  if (reason !== 'connection-lost') return null
+  const claim = localSession.invalidate({ pluginId, reason })
+  if (!claim) return null
+  runtime.supervisor.publish(
+    'session/invalidated',
+    {
+      pluginId,
+      system: systemIdOf(pluginId),
+      account: maskAccount(claim.account ?? ''),
+      reason,
+    },
+    { source: 'core' },
+  )
+  return claim
+}
+
+/** 面板点「重连」成功后广播，其他实例/面板可立即刷新。 */
+function noteSessionRenewed(pluginId, method, body, result) {
+  if (method !== 'POST' || Number(result?.status) >= 400) return null
+  let payload = body
+  if (typeof payload === 'string') {
+    try {
+      payload = JSON.parse(payload || '{}')
+    } catch {
+      payload = null
+    }
+  }
+  if (payload?.auto !== true) return null
+  const state = localSession.snapshot(pluginId)
+  runtime.supervisor.publish(
+    'session/renewed',
+    {
+      pluginId,
+      system: systemIdOf(pluginId),
+      account: maskAccount(state.record?.account ?? ''),
+      expiresAt: state.record ? new Date(state.record.expiresAt).toISOString() : null,
+    },
+    { source: 'core' },
+  )
+  return state
+}
 
 let stopping = false
 let server = null
@@ -641,6 +789,8 @@ async function handleAgentApi(request, response, pluginId, subPath, url) {
   }
   try {
     const base = `http://${request.headers.host || '127.0.0.1'}/s/${options.secret}/${pluginId}`
+    const sessionEntry = sessions.statusOf(localUserId, pluginId)
+    const actorRef = sessionEntry ? actors.issue({ actor: localActor, pluginId }).ref : null
     const result = await runtime.supervisor.forwardHttp(state, {
       method,
       path: `/${subPath}${url.search || ''}`,
@@ -650,7 +800,7 @@ async function handleAgentApi(request, response, pluginId, subPath, url) {
         'x-trellis-base': base,
       },
       body,
-      anonymous: true,
+      actorRef,
     })
     const status = Number.isInteger(result?.status) ? result.status : 200
     let responseBody = result?.body ?? null
@@ -756,6 +906,7 @@ async function forwardPanel(
   method = 'GET',
   body = '',
   headers = {},
+  actorRef = null,
 ) {
   const state = runtime.supervisor.plugins.get(pluginId)
   if (!state) return { status: 404, body: { error: `未知插件: ${pluginId}` } }
@@ -764,7 +915,7 @@ async function forwardPanel(
     path: `/${subPath}${search || ''}`,
     headers: { ...headers, ...(base ? { 'x-trellis-base': base } : {}) },
     body,
-    anonymous: true,
+    actorRef,
   })
   return result && typeof result === 'object'
     ? result
@@ -918,6 +1069,28 @@ async function handleInternal(request, response, url, body) {
       sendJson(response, 400, { error: '插件请求路径必须以 / 开头' })
       return
     }
+    if (requestPath === '/session') {
+      const base = `http://${request.headers.host || '127.0.0.1'}`
+      const result = await localSession.handle({
+        pluginId: id,
+        method,
+        body: body?.body ?? {},
+        base,
+      })
+      noteSessionRenewed(id, method, body?.body ?? {}, result)
+      sendJson(response, 200, {
+        ok: result.status >= 200 && result.status < 300,
+        status: result.status,
+        contentType: 'application/json',
+        data: result.body ?? null,
+      })
+      return
+    }
+    // 自动登录入口只允许宿主内部调用；面板直接访问时隐藏 token。
+    if (requestPath === '/session/auto') {
+      sendJson(response, 404, { error: 'not found' })
+      return
+    }
     const result = await runtime.supervisor.forwardHttp(state, {
       method,
       path: requestPath,
@@ -926,8 +1099,9 @@ async function handleInternal(request, response, url, body) {
         'x-trellis-base': `http://${request.headers.host || '127.0.0.1'}`,
       },
       body: body?.body == null ? '' : JSON.stringify(body.body),
-      anonymous: true,
+      actorRef: actors.issue({ actor: localActor, pluginId: id }).ref,
     })
+    sessionClaimOf(id, result)
     const status = Number.isInteger(result?.status) ? result.status : 200
     const contentType = String(result?.headers?.['content-type'] || 'application/json')
     let data = result?.body ?? null
@@ -1032,7 +1206,6 @@ async function handle(request, response) {
         path: `${url.pathname}${url.search}`,
         headers,
         body,
-        anonymous: true,
       })
       writePluginResult(response, result, options.secret, options.panelPrefix)
     } catch (error) {
@@ -1066,7 +1239,32 @@ async function handle(request, response) {
     const body = method === 'GET' || method === 'HEAD' ? '' : await readTextBody(request)
     const headers = {}
     if (request.headers['content-type']) headers['content-type'] = request.headers['content-type']
-    const result = await forwardPanel(pluginId, subPath, url.search, base, method, body, headers)
+    if (subPath === 'session') {
+      const result = await localSession.handle({ pluginId, method, body, base })
+      noteSessionRenewed(pluginId, method, body, result)
+      writePluginResult(response, result, options.secret, options.panelPrefix)
+      return
+    }
+    // 自动登录入口只允许宿主内部调用；面板直接访问时隐藏 token。
+    if (subPath === 'session/auto') {
+      sendJson(response, 404, { error: 'not found' })
+      return
+    }
+    const actorRef =
+      subPath === 'app' || subPath.startsWith('app/') || subPath.startsWith('session/')
+        ? actors.issue({ actor: localActor, pluginId }).ref
+        : null
+    const result = await forwardPanel(
+      pluginId,
+      subPath,
+      url.search,
+      base,
+      method,
+      body,
+      headers,
+      actorRef,
+    )
+    sessionClaimOf(pluginId, result)
     writePluginResult(response, result, options.secret, options.panelPrefix)
     return
   }
@@ -1102,6 +1300,8 @@ async function shutdown() {
   stopping = true
   removeAgentApiFile()
   await agentAudit.stop()
+  actors.stop()
+  sessions.stop()
   try {
     server?.close()
   } catch {

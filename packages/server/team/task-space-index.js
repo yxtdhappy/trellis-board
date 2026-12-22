@@ -36,7 +36,7 @@ import {
 import { syncAssignments } from './task-index/sync-assignments.js'
 import { replaceIndexInTransaction } from './task-index/index-write.js'
 import { materializeOnce } from './task-index/materialize.js'
-import { queryTasks, resolveQueryScope } from './task-index/query.js'
+import { activeTaskCounts, queryTasks, resolveQueryScope } from './task-index/query.js'
 
 const workerFile = fileURLToPath(new URL('./scan-worker.js', import.meta.url))
 const RETRY_DELAYS = [1000, 2000, 4000, 8000, 16000, 30000]
@@ -770,6 +770,7 @@ export function createTaskSpaceIndex({
     ensureMaterialized,
     warmActive,
     queryTasks: (actor, input) => queryTasks(deps, actor, input),
+    activeTaskCounts: (actor) => activeTaskCounts(deps, actor),
     queryRevision,
     archiveQueryRevision,
     incrementQueryRevision,

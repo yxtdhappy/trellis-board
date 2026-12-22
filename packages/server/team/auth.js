@@ -8,6 +8,7 @@ import { listActiveTeamMemberships, setUserTeams, validateTeamAssignments } from
 export { normalizeUsername, validatePassword }
 
 export const SESSION_COOKIE = 'trellis_team_session'
+export const DEFAULT_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000
 export const PASSWORD_PARAMS = Object.freeze({
   name: 'scrypt',
   N: 32768,
@@ -326,7 +327,7 @@ function purgeStaleAuthRows(db, now) {
 
 export async function login(
   db,
-  { username, password, request, trustProxy = false, sessionTtlMs = 12 * 60 * 60 * 1000 },
+  { username, password, request, trustProxy = false, sessionTtlMs = DEFAULT_SESSION_TTL_MS },
 ) {
   const normalized = normalizeUsername(username)
   const ip = clientIp(request, trustProxy)
@@ -401,7 +402,7 @@ export async function login(
 
 export function createSession(
   db,
-  { userId, request, ttlMs = 12 * 60 * 60 * 1000, ip = clientIp(request, false) },
+  { userId, request, ttlMs = DEFAULT_SESSION_TTL_MS, ip = clientIp(request, false) },
 ) {
   const token = randomToken()
   const now = new Date()
@@ -425,8 +426,10 @@ export function createSession(
   return { token, expiresAt, activeTeamId: null }
 }
 
-export function readSession(db, token) {
+export function readSession(db, token, { slidingTtlMs = null, now = Date.now() } = {}) {
   if (typeof token !== 'string' || token.length < 32 || token.length > 512) return null
+  const nowMs = Number.isFinite(now) ? now : Date.now()
+  const nowIso = new Date(nowMs).toISOString()
   const row = db
     .prepare(`
     SELECT
@@ -439,19 +442,32 @@ export function readSession(db, token) {
       AND s.expires_at > ?
       AND u.status = 'active'
   `)
-    .get(tokenHash(token), new Date().toISOString())
+    .get(tokenHash(token), nowIso)
   if (!row) return null
+  let expiresAt = row.expires_at
   const lastSeen = Date.parse(row.last_seen_at)
-  if (!Number.isFinite(lastSeen) || Date.now() - lastSeen >= LAST_SEEN_WRITE_MS) {
-    db.prepare('UPDATE user_session SET last_seen_at = ? WHERE id = ?').run(
-      new Date().toISOString(),
-      row.session_id,
-    )
+  if (!Number.isFinite(lastSeen) || nowMs - lastSeen >= LAST_SEEN_WRITE_MS) {
+    const canSlide = Number.isInteger(slidingTtlMs) && slidingTtlMs > 0
+    const currentExpiresMs = Date.parse(row.expires_at)
+    const candidateExpiresMs = canSlide ? nowMs + slidingTtlMs : Number.NaN
+    if (canSlide && (!Number.isFinite(currentExpiresMs) || candidateExpiresMs > currentExpiresMs)) {
+      expiresAt = new Date(candidateExpiresMs).toISOString()
+      db.prepare('UPDATE user_session SET last_seen_at = ?, expires_at = ? WHERE id = ?').run(
+        nowIso,
+        expiresAt,
+        row.session_id,
+      )
+    } else {
+      db.prepare('UPDATE user_session SET last_seen_at = ? WHERE id = ?').run(
+        nowIso,
+        row.session_id,
+      )
+    }
   }
   const user = publicUser(row)
   return {
     sessionId: row.session_id,
-    expiresAt: row.expires_at,
+    expiresAt,
     activeTeamId: null,
     teamRole: null,
     team: null,

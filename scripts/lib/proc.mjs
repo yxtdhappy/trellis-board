@@ -37,10 +37,19 @@ export function commandAvailable(command, checkArgs = ['--version'], { shell = f
   return !result.error && result.status === 0
 }
 
-export function resolveTauriCommand() {
-  const winShell = process.platform === 'win32'
-  if (commandAvailable('tauri', ['--version'], { shell: winShell })) {
+export function resolveTauriCommand({
+  platform = process.platform,
+  isAvailable = commandAvailable,
+} = {}) {
+  const winShell = platform === 'win32'
+  if (isAvailable('tauri', ['--version'], { shell: winShell })) {
     return { command: 'tauri', prefixArgs: [], shell: winShell }
+  }
+  if (isAvailable('cargo', ['tauri', '--version'], { shell: false })) {
+    return { command: 'cargo', prefixArgs: ['tauri'], shell: false }
+  }
+  if (isAvailable('npx', ['--version'], { shell: winShell })) {
+    return { command: 'npx', prefixArgs: ['--yes', '@tauri-apps/cli@2'], shell: winShell }
   }
   return { command: 'cargo', prefixArgs: ['tauri'], shell: false }
 }

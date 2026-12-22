@@ -21,8 +21,10 @@ import argparse
 import hashlib
 import json
 import re
+import secrets
 import sys
 import tempfile
+import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -343,6 +345,54 @@ def _default_prd_content(title: str, description: str | None = None) -> str:
 # Command: create
 # =============================================================================
 
+def new_task_uid() -> str:
+    """Return a uuidv7 string: 48-bit millisecond timestamp + random tail."""
+    millis = int(time.time() * 1000)
+    tail = bytearray(secrets.token_bytes(16))
+    tail[0:6] = millis.to_bytes(6, "big")
+    tail[6] = (tail[6] & 0x0F) | 0x70
+    tail[8] = (tail[8] & 0x3F) | 0x80
+    hexed = tail.hex()
+    return f"{hexed[0:8]}-{hexed[8:12]}-{hexed[12:16]}-{hexed[16:20]}-{hexed[20:32]}"
+
+
+def task_uid(data: dict) -> str:
+    """Stable task identity; falls back to a legacy marker for pre-uid files."""
+    uid = str(data.get("uid") or "").strip()
+    if uid:
+        return uid
+    return f"legacy:{data.get('id') or ''}"
+
+
+def iter_task_json_files(tasks_root: Path, include_archive: bool = False):
+    for path in sorted(tasks_root.glob("**/task.json")):
+        relative = path.relative_to(tasks_root)
+        if not include_archive and relative.parts and relative.parts[0] == "archive":
+            continue
+        yield path
+
+
+def external_entries_from_witops(meta: dict, namespace: str) -> list[dict]:
+    """Translate legacy meta.witops into the provider-agnostic meta.external shape."""
+    if not isinstance(meta, dict):
+        return []
+    business_id = str(meta.get("businessId") or "").strip()
+    story_id = str(meta.get("storyId") or "").strip()
+    business_type = meta.get("type")
+    code = str(meta.get("code") or meta.get("storyCode") or "").strip()
+    if business_type == 3 or (not business_id and story_id):
+        ref_id = story_id or business_id
+        if not ref_id:
+            return []
+        ref = f"story:{ref_id}"
+    else:
+        if not business_id:
+            return []
+        ref = f"workitem:{business_id}"
+    payload = {"code": code} if code else {}
+    return [{"namespace": namespace, "ref": ref, "payload": payload}]
+
+
 def cmd_create(args: argparse.Namespace) -> int:
     """Create a new task."""
     repo_root = get_repo_root()
@@ -578,6 +628,7 @@ def cmd_create(args: argparse.Namespace) -> int:
 
     task_data = {
         "id": slug,
+        "uid": new_task_uid(),
         "name": slug,
         "title": args.title,
         "description": description,
@@ -1998,6 +2049,117 @@ def cmd_set_scope(args: argparse.Namespace) -> int:
 # =============================================================================
 # Command: set-meta
 # =============================================================================
+
+def cmd_migrate_uid(args: argparse.Namespace) -> int:
+    """Assign a stable uid to task files that predate the field."""
+    repo_root = get_repo_root()
+    tasks_root = repo_root / ".trellis" / "tasks"
+    if not tasks_root.is_dir():
+        print(colored("Error: .trellis/tasks not found", Colors.RED), file=sys.stderr)
+        return 1
+    include_archive = bool(getattr(args, "all", False))
+    dry_run = bool(getattr(args, "dry_run", False))
+    owner = str(getattr(args, "owner", None) or "").strip()
+    assigned = skipped = failed = 0
+    for path in iter_task_json_files(tasks_root, include_archive):
+        data, reason = read_json_checked(path)
+        if data is None:
+            _report_read_failure(path, reason)
+            failed += 1
+            continue
+        if owner and str(data.get("assignee") or "").strip() != owner:
+            skipped += 1
+            continue
+        if str(data.get("uid") or "").strip():
+            skipped += 1
+            continue
+        relative = path.relative_to(repo_root)
+        assigned += 1
+        if dry_run:
+            print(f"[dry-run] assign uid -> {relative}")
+            continue
+        data["uid"] = new_task_uid()
+        if not write_json(path, data):
+            _report_write_failure(path)
+            failed += 1
+            continue
+        append_state_event(
+            path.parent,
+            "uid_assigned",
+            from_status=data.get("status"),
+            to_status=data.get("status"),
+            actor=data.get("assignee") or get_developer(repo_root),
+            extra={"uid": data["uid"]},
+        )
+        print(f"assign uid -> {relative}")
+    verb = "would assign" if dry_run else "assigned"
+    print(f"{verb}={assigned} skipped={skipped} failed={failed}")
+    return 0 if failed == 0 else 1
+
+
+def cmd_migrate_external(args: argparse.Namespace) -> int:
+    """Backfill provider-agnostic meta.external from legacy meta.witops."""
+    repo_root = get_repo_root()
+    tasks_root = repo_root / ".trellis" / "tasks"
+    if not tasks_root.is_dir():
+        print(colored("Error: .trellis/tasks not found", Colors.RED), file=sys.stderr)
+        return 1
+    namespace = str(getattr(args, "namespace", None) or "witops@prod").strip()
+    include_archive = bool(getattr(args, "all", False))
+    dry_run = bool(getattr(args, "dry_run", False))
+    owner = str(getattr(args, "owner", None) or "").strip()
+    written = skipped = failed = 0
+    for path in iter_task_json_files(tasks_root, include_archive):
+        data, reason = read_json_checked(path)
+        if data is None:
+            _report_read_failure(path, reason)
+            failed += 1
+            continue
+        if owner and str(data.get("assignee") or "").strip() != owner:
+            skipped += 1
+            continue
+        meta = data.get("meta")
+        if not isinstance(meta, dict):
+            skipped += 1
+            continue
+        incoming = external_entries_from_witops(meta.get("witops"), namespace)
+        if not incoming:
+            skipped += 1
+            continue
+        current = meta.get("external") if isinstance(meta.get("external"), list) else []
+        existing = {
+            (str(item.get("namespace") or ""), str(item.get("ref") or ""))
+            for item in current
+            if isinstance(item, dict)
+        }
+        merged = list(current)
+        added = 0
+        for entry in incoming:
+            key = (entry["namespace"], entry["ref"])
+            if key in existing:
+                continue
+            existing.add(key)
+            merged.append(entry)
+            added += 1
+        if not added:
+            skipped += 1
+            continue
+        written += 1
+        relative = path.relative_to(repo_root)
+        if dry_run:
+            print(f"[dry-run] meta.external += {added} -> {relative}")
+            continue
+        meta["external"] = merged
+        data["meta"] = meta
+        if not write_json(path, data):
+            _report_write_failure(path)
+            failed += 1
+            continue
+        print(f"meta.external += {added} -> {relative}")
+    verb = "would update" if dry_run else "updated"
+    print(f"{verb}={written} skipped={skipped} failed={failed} namespace={namespace}")
+    return 0 if failed == 0 else 1
+
 
 def cmd_set_meta(args: argparse.Namespace) -> int:
     """Set/overwrite one metadata key on an existing task."""

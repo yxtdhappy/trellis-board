@@ -132,11 +132,17 @@ export function createGitlessBoardService({
 
   function status(actor, { staleMs = 60_000 } = {}) {
     const projects = listStatusReadable(actor)
+    const counts = taskSpaceIndex.activeTaskCounts(actor)
     const ownershipInboxCounts =
       ownershipInbox?.countByProject(projects.map((project) => project.id)) || new Map()
     const decoratedProjects = projects.map((project) => ({
       ...project,
       ownershipInboxCount: ownershipInboxCounts.get(project.id) || 0,
+      activeTaskCount: counts.projects.get(project.id) || 0,
+      taskSpaces: (project.taskSpaces || []).map((space) => ({
+        ...space,
+        boardActiveTaskCount: counts.taskSpaces.get(space.id) || 0,
+      })),
     }))
     const onlineSince = new Date(Math.floor((Date.now() - staleMs) / 1000) * 1000).toISOString()
     const summaries = projectAgentSummaries(

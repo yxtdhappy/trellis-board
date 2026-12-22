@@ -203,18 +203,6 @@ test('未声明权限的宿主方法回 1001', async () => {
         (error) => error.code === 1001,
       )
     }
-    harness.supervisor.mode = 'team'
-    state.manifest.permissions.push('agent-skills:write')
-    await assert.rejects(
-      () =>
-        harness.supervisor.handlePluginRequest(state, {
-          jsonrpc: '2.0',
-          id: 2,
-          method: 'agent-skills/reconcile',
-          params: { skill: 'witops-workitem', files: [] },
-        }),
-      /团队模式不支持/,
-    )
     const auditKinds = harness.store.listAudit('echo').map((entry) => entry.kind)
     assert.ok(auditKinds.includes('permission_denied'))
   } finally {

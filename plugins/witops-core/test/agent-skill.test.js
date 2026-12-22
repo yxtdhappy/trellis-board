@@ -10,7 +10,7 @@ import {
   waitFor,
 } from '@trellis-board/test-support/plugin-runtime.js'
 import { pluginConfig } from './fixtures/witops-fixture.js'
-import { createAgentSkillSync } from '../agent-skill-sync.js'
+import { createAgentSkillSync } from '../server/services/agent-skill-sync.js'
 
 const PLUGIN_MODULE = fileURLToPath(new URL('../index.js', import.meta.url))
 const SKILL_DIR = fileURLToPath(new URL('../agent-skill/witops-workitem', import.meta.url))

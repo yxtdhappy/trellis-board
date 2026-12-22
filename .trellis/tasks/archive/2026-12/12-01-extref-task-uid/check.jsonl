@@ -1,0 +1,2 @@
+{"file": ".trellis/spec/backend/task-ownership-and-conflict-idempotency.md", "reason": "核对身份稳定性与幂等"}
+{"file": ".trellis/spec/backend/plugin-runtime.md", "reason": "核对 meta.external 形状"}
