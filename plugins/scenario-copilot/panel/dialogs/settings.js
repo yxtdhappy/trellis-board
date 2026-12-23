@@ -66,11 +66,21 @@ function renderSettingsEffective(result) {
   const secret = result?.hasSecret || {}
   // 面板展示的是「本次生成实际会用的开关」：空值等于 canonical 关闭，不要显示成空串。
   const canonicalPack = result?.values?.canonicalPack || ''
+  const effectiveEngine =
+    effective.engine || effective.outlineEngine || result?.values?.engine || 'legacy-cli'
+  const isAutoFallback =
+    effectiveEngine === 'agent-mcp' && result?.values?.engine !== 'agent-mcp'
+  const engineLabel =
+    effectiveEngine === 'agent-mcp'
+      ? isAutoFallback
+        ? 'agent-mcp（CLI 缺失，已自动回退）'
+        : 'agent-mcp（Playwright Test Agents）'
+      : 'legacy-cli（mom-cli 盲生成，冻结）'
   const parts = [
-    `引擎：${result?.values?.engine === 'agent-mcp' ? 'agent-mcp（Playwright Test Agents）' : 'legacy-cli（mom-cli 盲生成，冻结）'}`,
+    `引擎：${engineLabel}`,
     `CLI：${effective.cliEntry ? '已找到' : '未找到'}`,
     `大纲目录：${effective.outlinesDir || '未配置'}`,
-    `可生成大纲：${effective.canGenerateWithLlm ? '是' : '否'}`,
+    `可生成大纲：${effective.canGenerateOutline ? '是' : '否'}`,
     `curated：${effective.curatedSpecDir || '未配置'}`,
     `Playwright：${effective.playwrightBin ? '已找到' : '未找到'}`,
     `生成并发：${effective.maxConcurrentGenerations ?? 1}`,

@@ -18,11 +18,22 @@ import {
   buildGeneratorPrompt,
   buildHealerPrompt,
   buildPlannerPrompt,
+  checkPrdCoverage,
   createAgentMcpEngine,
   outlineSeedNotes,
   parseHealOutcome,
   parsePlanCases,
 } from './agent-mcp.js'
+
+/** 从 CASE-NNN 提取序号，未知格式时回落到在完整大纲中的 1-based 顺序。 */
+function caseNumberOf(caseId, fallbackIndex) {
+  const matched = /CASE-(\d+)/i.exec(String(caseId || ''))
+  if (matched) {
+    const value = Number(matched[1])
+    if (Number.isInteger(value) && value > 0) return value
+  }
+  return fallbackIndex
+}
 
 export function createAgentRunner({
   ctx,
@@ -50,7 +61,33 @@ export function createAgentRunner({
   gateSnapshotFor,
   withRunReport,
   saveOutline,
+  recomputeRunQuality,
 }) {
+  /** 把 Playwright 失败结果回写到 casePlan.cases，供后续 only-failed 精确识别。 */
+  function syncFailedCaseStates(run, parsed) {
+    if (!parsed) return
+    const failedResults = (parsed.caseResults || []).filter(
+      (item) => item.status === 'failed' || item.status === 'timedOut',
+    )
+    if (!failedResults.length) return
+    for (const entry of run.casePlan?.cases || []) {
+      if (entry.status !== 'automatable') continue
+      const upperId = String(entry.id || '').toUpperCase()
+      const specBase = entry.specPath ? path.basename(entry.specPath).toLowerCase() : ''
+      const matched = failedResults.some((result) => {
+        const title = String(result.title || '')
+        const file = String(result.file || '').toLowerCase()
+        if (upperId && new RegExp(`\\b${upperId}\\b`, 'i').test(title)) return true
+        return Boolean(
+          specBase &&
+            (file.endsWith(`/${specBase}`) ||
+              file === specBase ||
+              title.toLowerCase().includes(specBase)),
+        )
+      })
+      if (matched) updateCasePlan(run, entry.id, { state: 'failed' })
+    }
+  }
   function acpDispatchCall(method, params) {
     return ctx.capabilities.call('acp.dispatch', method, params, { timeoutMs: 120_000 })
   }
@@ -154,21 +191,50 @@ export function createAgentRunner({
     const stage = ['generate', 'execute'].includes(text(input.stage))
       ? text(input.stage)
       : 'execute'
-    const casePlan = cases.map((item) => ({
-      id: item.id,
-      title: item.title,
-      status: item.status,
-      state:
+    const onlyCasesSet =
+      Array.isArray(input.onlyCases) && input.onlyCases.length > 0
+        ? new Set(input.onlyCases.map((n) => Number(n)).filter((n) => Number.isInteger(n) && n > 0))
+        : null
+    const failedIdsSet =
+      input.onlyFailed && Array.isArray(input.failedCaseIds) && input.failedCaseIds.length > 0
+        ? new Set(input.failedCaseIds.map((id) => String(id).toUpperCase()))
+        : null
+    if (input.onlyFailed && !failedIdsSet) {
+      throw ctx.error(2013, '未能从失败记录中匹配到具体的 CASE 编号，无法仅重跑失败用例')
+    }
+    const reuseOnly = Boolean(input.resume && stage === 'execute' && !onlyCasesSet && !input.onlyFailed)
+    const casePlan = cases.map((item, idx) => {
+      const specPath =
+        item.status === 'automatable' ? path.join(caseDir, `${slugify(item.id)}.spec.ts`) : ''
+      let state =
         item.status === 'automatable'
           ? 'pending'
           : item.status === 'manual'
             ? 'manual'
-            : 'unsupported',
-      specPath:
-        item.status === 'automatable' ? path.join(caseDir, `${slugify(item.id)}.spec.ts`) : '',
-      attempts: 0,
-      error: '',
-    }))
+            : 'unsupported'
+      if (item.status === 'automatable') {
+        const specExists = fs.existsSync(specPath) && fs.statSync(specPath).size > 0
+        const caseNum = caseNumberOf(item.id, idx + 1)
+        let shouldGenerate = true
+        if (reuseOnly) {
+          shouldGenerate = !specExists
+        } else if (onlyCasesSet) {
+          shouldGenerate = onlyCasesSet.has(caseNum) || !specExists
+        } else if (failedIdsSet) {
+          shouldGenerate = failedIdsSet.has(item.id.toUpperCase()) || !specExists
+        }
+        if (!shouldGenerate) state = 'reused'
+      }
+      return {
+        id: item.id,
+        title: item.title,
+        status: item.status,
+        state,
+        specPath,
+        attempts: 0,
+        error: '',
+      }
+    })
     const id = `sc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
     const run = {
       id,
@@ -256,6 +322,22 @@ export function createAgentRunner({
     })
     persist()
     return run
+  }
+
+  /** 为 agent-mcp 运行计算 seedHash（基于 seed.spec.ts 与可选 fixtures.json 内容），支撑 gateRequireSeedHash 默认门禁。 */
+  function computeAgentSeedHash({ seedPath = '', fixturesPath = '' } = {}) {
+    const parts = []
+    for (const candidate of [seedPath, fixturesPath]) {
+      const file = text(candidate)
+      if (!file || !fs.existsSync(file)) continue
+      try {
+        parts.push(`${path.basename(file)}:${fs.readFileSync(file, 'utf8')}`)
+      } catch {
+        // 忽略不可读文件
+      }
+    }
+    if (!parts.length) return ''
+    return createHash('sha256').update(parts.join('\n')).digest('hex').slice(0, 16)
   }
 
   function updateCasePlan(run, caseId, patch) {
@@ -360,6 +442,7 @@ export function createAgentRunner({
     const seedNotes = outlineSeedNotes(outline)
     const seedPath = text(plan.seedPath)
     const glob = relativeGlob(repoRoot, e2eDir)
+    const pendingCases = (run.casePlan?.cases || []).filter((item) => item.state === 'pending')
     const cases = (run.casePlan?.cases || []).filter((item) => item.status === 'automatable')
     const content = fs.existsSync(text(plan.outlinePath)) ? outline : ''
     const detailOf = (caseId) => {
@@ -369,7 +452,7 @@ export function createAgentRunner({
     run.agentRunIds = Array.isArray(run.agentRunIds) ? run.agentRunIds : []
     run.activeAcpRunId = ''
     try {
-      for (const item of cases) {
+      for (const item of pendingCases) {
         if (run.cancelRequested) {
           finish(run, 'cancelled', null, null)
           return null
@@ -435,15 +518,25 @@ export function createAgentRunner({
         }
         if (!succeeded) updateCasePlan(run, item.id, { state: 'failed' })
       }
-      const generated = cases.filter((item) => item.state === 'generated')
+      const generated = cases.filter((item) => item.state === 'generated' || item.state === 'reused')
       run.solidify = { state: 'pending', curatedRunId: '', cases: [] }
       let exitCode = 0
-      if (!run.noRun && run.stage === 'execute' && generated.length > 0) {
+      let actuallyExecuted = false
+      let playwrightSkipped = false
+      if (run.stage === 'generate') {
+        exitCode = generated.length === cases.length ? 0 : 1
+        if (exitCode === 0) {
+          run.paused = true
+          run.nextStage = 'execute'
+        }
+      } else if (!run.noRun && run.stage === 'execute' && generated.length > 0) {
         const specs = generated.map((item) => path.relative(e2eDir, item.specPath))
         const accepted = await runPlaywrightSpecs(run, { specs, cwd: e2eDir })
         if (accepted.skipped) {
-          exitCode = generated.length === cases.length ? 0 : 1
+          playwrightSkipped = true
+          exitCode = 1
         } else {
+          actuallyExecuted = Boolean(accepted.parsed)
           exitCode = accepted.ok ? 0 : 1
           const parsed = accepted.parsed
           if (parsed) {
@@ -451,6 +544,7 @@ export function createAgentRunner({
             run.caseResults = parsed.caseResults
             run.failedTests = parsed.failedTests
             run.stats = parsed.stats
+            syncFailedCaseStates(run, parsed)
           }
         }
       } else if (generated.length < cases.length) {
@@ -464,8 +558,8 @@ export function createAgentRunner({
               .map((item) => ({
                 title: `${item.id} ${item.title}`,
                 status:
-                  item.state === 'generated'
-                    ? 'passed'
+                  item.state === 'generated' || item.state === 'reused'
+                    ? 'skipped'
                     : item.state === 'generating'
                       ? 'failed'
                       : item.state === 'pending'
@@ -474,12 +568,24 @@ export function createAgentRunner({
               }))
       run.caseResults = caseResults
       const passedCases = caseResults.filter((item) => item.status === 'passed').length
-      const stateFile = writeAgentState(run, {
-        totalCases: caseResults.length,
-        passedCases,
+      // 未实际跑过 Playwright 时不写状态文件，避免把未执行伪报成「覆盖率 0% 未达阈值」。
+      if (actuallyExecuted) {
+        const stateFile = writeAgentState(run, {
+          totalCases: caseResults.length,
+          passedCases,
+        })
+        if (stateFile) run.statePath = stateFile
+      } else {
+        run.statePath = ''
+      }
+      run.coverageBasis = actuallyExecuted ? 'executed' : 'static'
+      const seedHash = computeAgentSeedHash({
+        seedPath,
+        fixturesPath: text(run.input?.fixturesPath) || text(config.fixturesPath),
       })
-      if (stateFile) run.statePath = stateFile
-      run.coverageBasis = 'executed'
+      if (seedHash) {
+        run.fixtures = { seedHash, registryHash: '', mutatedReadOnly: [] }
+      }
       run.scriptHash = createHash('sha256')
         .update(
           generated
@@ -495,7 +601,9 @@ export function createAgentRunner({
         .digest('hex')
         .slice(0, 16)
       const allPassed =
+        actuallyExecuted &&
         generated.length === cases.length &&
+        caseResults.length > 0 &&
         passedCases === caseResults.length &&
         run.caseResults.every((item) => item.status === 'passed')
       const acceptanceId = run.acceptedParsed
@@ -506,24 +614,31 @@ export function createAgentRunner({
           })
         : ''
       run.curatedRunId = acceptanceId
+      const unverifiedOk = (run.noRun || run.stage === 'generate') && exitCode === 0
       run.solidify = {
-        state: allPassed && exitCode === 0 ? 'solidified' : 'failed',
+        state: allPassed && exitCode === 0 ? 'solidified' : unverifiedOk ? 'pending' : 'failed',
         curatedRunId: acceptanceId,
         cases: (run.casePlan?.cases || [])
           .filter((item) => item.status === 'automatable')
           .map((item) => ({
             id: item.id,
             state:
-              item.state === 'generated' ? (allPassed ? 'solidified' : 'generated') : item.state,
+              item.state === 'generated' || item.state === 'reused'
+                ? allPassed
+                  ? 'solidified'
+                  : item.state
+                : item.state,
             specPath: item.specPath,
           })),
       }
       const error =
         exitCode === 0
           ? null
-          : `agent-mcp 固化未完成：${generated.length}/${cases.length} 个 CASE 生成成功，${
-              caseResults.filter((item) => item.status !== 'passed').length
-            } 个用例未通过验收`
+          : playwrightSkipped
+            ? '未找到 Playwright，无法完成验收执行'
+            : `agent-mcp 固化未完成：${generated.length}/${cases.length} 个 CASE 生成成功，${
+                caseResults.filter((item) => item.status !== 'passed').length
+              } 个用例未通过验收`
       finish(run, exitCode === 0 ? 'succeeded' : 'failed', exitCode, error)
       return null
     } catch (error) {
@@ -665,19 +780,72 @@ export function createAgentRunner({
       }
       if (accepted) {
         const e2eDir = text(run.plan?.e2eDir) || agentE2eDir()
-        const specs = (run.casePlan?.cases || [])
-          .filter((item) => item.state === 'generated' && fs.existsSync(item.specPath))
-          .map((item) => path.relative(e2eDir, item.specPath))
-        const result = await runPlaywrightSpecs(run, { specs, cwd: e2eDir })
+        const runnableCases = (run.casePlan?.cases || []).filter(
+          (item) =>
+            item.status === 'automatable' && item.specPath && fs.existsSync(item.specPath),
+        )
+        const specs = runnableCases.map((item) => path.relative(e2eDir, item.specPath))
+        const result = specs.length
+          ? await runPlaywrightSpecs(run, { specs, cwd: e2eDir })
+          : { ok: false, skipped: true, parsed: null }
         if (result.parsed) {
+          run.acceptedParsed = result.parsed
           run.caseResults = result.parsed.caseResults
           run.failedTests = result.parsed.failedTests
           run.stats = result.parsed.stats
+          run.coverageBasis = 'executed'
+          run.exitCode = result.ok ? 0 : 1
+          if (result.ok) run.error = null
+          for (const entry of runnableCases) {
+            if (entry.state === 'failed') entry.state = 'generated'
+          }
+          syncFailedCaseStates(run, result.parsed)
+          const passedCases = result.parsed.caseResults.filter(
+            (item) => item.status === 'passed',
+          ).length
+          const stateFile = writeAgentState(run, {
+            totalCases: result.parsed.caseResults.length,
+            passedCases,
+          })
+          if (stateFile) run.statePath = stateFile
+          run.scriptHash = createHash('sha256')
+            .update(
+              runnableCases
+                .map((item) => {
+                  try {
+                    return fs.readFileSync(item.specPath, 'utf8')
+                  } catch {
+                    return ''
+                  }
+                })
+                .join('\n'),
+            )
+            .digest('hex')
+            .slice(0, 16)
           curatedRunId = recordCuratedAcceptance(run, {
             specs,
             parsed: result.parsed,
             ok: result.ok,
           })
+          const allPassed =
+            result.ok &&
+            result.parsed.caseResults.length > 0 &&
+            passedCases === result.parsed.caseResults.length
+          run.solidify = {
+            state: allPassed ? 'solidified' : 'failed',
+            curatedRunId: curatedRunId || run.curatedRunId || '',
+            cases: (run.casePlan?.cases || [])
+              .filter((item) => item.status === 'automatable')
+              .map((item) => ({
+                id: item.id,
+                state:
+                  (item.state === 'generated' || item.state === 'reused') && allPassed
+                    ? 'solidified'
+                    : item.state,
+                specPath: item.specPath,
+              })),
+          }
+          recomputeRunQuality?.(run)
         }
         run.curatedRunId = curatedRunId || run.curatedRunId
         run.finishNote = result.ok ? 'healed' : 'heal-failed'
@@ -739,9 +907,15 @@ export function createAgentRunner({
     if (!/^https?:\/\//i.test(targetUrl)) {
       throw ctx.error(2003, 'agent-mcp 生成大纲需要配置测试地址（targetUrl）')
     }
+    const preview = input.preview === true
     const title = text(input.title) || 'Agent 生成大纲'
     const desiredName = `${slugify(outlineStem(text(input.name) || title))}.md`
-    const outlineFile = path.join(directory, desiredName)
+    const targetOutlineFile = path.join(directory, desiredName)
+    if (!preview && input.overwrite === false && fs.existsSync(targetOutlineFile)) {
+      throw ctx.error(2009, `大纲已存在: ${desiredName}`)
+    }
+    const draftName = `.planner-draft-${Date.now()}-${Math.random().toString(36).slice(2, 6)}.md`
+    const outlineFile = preview ? path.join(directory, draftName) : targetOutlineFile
     const repoRoot = workspaceDir()
     const e2eDir = agentE2eDir()
     const seedPath = agentSeedPath()
@@ -750,49 +924,56 @@ export function createAgentRunner({
     const engine = agentEngine()
     const started = Date.now()
     let record = null
-    try {
-      const session = await engine.runSession({
-        label: `planner:${desiredName}`,
-        prompt: buildPlannerPrompt({
-          prdText,
-          targetUrl,
-          seedPath,
-          outlineName: outlineFile,
-          e2eDir: relativeGlob(repoRoot, e2eDir) || e2eDir,
-          route: text(input.targetRoute),
-        }),
-        cwd: repoRoot,
-        allowedWriteGlobs: relDirectory ? [`${relDirectory}/*.md`, `${relDirectory}/**/*.md`] : [],
-        timeoutMs: Number(config.outlineTimeoutMs) || undefined,
-        env: buildAgentEnv(targetUrl),
-      })
-      record = session.record
-    } catch (error) {
-      throw ctx.error(2006, `大纲生成失败: ${String(error?.message || error)}`)
-    }
-    if (record?.status !== 'succeeded') {
-      throw ctx.error(
-        2006,
-        `大纲生成失败: Planner 会话结束状态 ${record?.status || 'unknown'}${
-          record?.error ? `（${record.error}）` : ''
-        }`,
-      )
-    }
-    // Planner 可能把计划写到同目录的另一个文件名：优先取指定路径，否则取对话期间最新的 .md。
     let content = ''
     let writtenName = desiredName
-    if (fs.existsSync(outlineFile)) {
-      content = fs.readFileSync(outlineFile, 'utf8')
-    } else {
-      const candidates = fs
-        .readdirSync(directory, { withFileTypes: true })
-        .filter((entry) => entry.isFile() && /\.md$/i.test(entry.name))
-        .map((entry) => path.join(directory, entry.name))
-        .filter((file) => fs.statSync(file).mtimeMs >= started - 1000)
-        .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)
-      if (candidates.length) {
-        writtenName = path.basename(candidates[0])
-        content = fs.readFileSync(candidates[0], 'utf8')
+    try {
+      try {
+        const session = await engine.runSession({
+          label: `planner:${preview ? draftName : desiredName}`,
+          prompt: buildPlannerPrompt({
+            prdText,
+            targetUrl,
+            seedPath,
+            outlineName: outlineFile,
+            e2eDir: relativeGlob(repoRoot, e2eDir) || e2eDir,
+            route: text(input.targetRoute),
+          }),
+          cwd: repoRoot,
+          allowedWriteGlobs: relDirectory ? [`${relDirectory}/*.md`, `${relDirectory}/**/*.md`] : [],
+          timeoutMs: Number(config.outlineTimeoutMs) || undefined,
+          env: buildAgentEnv(targetUrl),
+        })
+        record = session.record
+      } catch (error) {
+        throw ctx.error(2006, `大纲生成失败: ${String(error?.message || error)}`)
+      }
+      if (record?.status !== 'succeeded') {
+        throw ctx.error(
+          2006,
+          `大纲生成失败: Planner 会话结束状态 ${record?.status || 'unknown'}${
+            record?.error ? `（${record.error}）` : ''
+          }`,
+        )
+      }
+      // Planner 可能把计划写到同目录的另一个文件名：优先取指定路径，否则取对话期间最新的 .md。
+      if (fs.existsSync(outlineFile)) {
+        content = fs.readFileSync(outlineFile, 'utf8')
+      } else {
+        const candidates = fs
+          .readdirSync(directory, { withFileTypes: true })
+          .filter((entry) => entry.isFile() && /\.md$/i.test(entry.name))
+          .map((entry) => path.join(directory, entry.name))
+          .filter((file) => fs.statSync(file).mtimeMs >= started - 1000)
+          .sort((a, b) => fs.statSync(b).mtimeMs - fs.statSync(a).mtimeMs)
+        if (candidates.length) {
+          writtenName = path.basename(candidates[0])
+          content = fs.readFileSync(candidates[0], 'utf8')
+          if (preview) fs.rmSync(candidates[0], { force: true })
+        }
+      }
+    } finally {
+      if (preview && fs.existsSync(outlineFile)) {
+        fs.rmSync(outlineFile, { force: true })
       }
     }
     if (!content.trim()) {
@@ -802,25 +983,59 @@ export function createAgentRunner({
     if (cases.length === 0) {
       throw ctx.error(2006, '大纲生成失败: Planner 产出的大纲缺少 `### CASE-NNN` 用例')
     }
+    const prdCoverage = checkPrdCoverage(prdText, content)
+    const coverageWarning =
+      prdCoverage.required.length >= 2 && prdCoverage.missing.length > 0
+        ? [`PRD 验收点未覆盖：${prdCoverage.missing.join('、')}`]
+        : []
+    const steps = content.split('\n').filter((line) => /^\s*[-*\d]/.test(line)).length
+    if (preview) {
+      const heading = /^#\s+(.+)$/m.exec(content)
+      return {
+        title: heading ? heading[1].trim() : title,
+        content,
+        cases: cases.length,
+        steps,
+        warnings: coverageWarning,
+        outlineIssues: [],
+        outlineBlocked: false,
+        annotations: plan,
+        prdCoverage,
+        source: 'agent-planner',
+      }
+    }
+    const rawReqId = text(input.requirementId)
+    const requirementIds = /^\d+$/.test(rawReqId) ? [rawReqId] : undefined
+    const requirementCodes = [
+      ...(rawReqId && !/^\d+$/.test(rawReqId) ? [rawReqId] : []),
+      ...(text(input.requirementCode) ? [text(input.requirementCode)] : []),
+    ]
+    const taskKeys = text(input.taskKey) ? [text(input.taskKey)] : undefined
     const saved = saveOutline({
       content,
       name: writtenName,
       title,
-      scope: text(input.requirementId) ? 'requirement' : 'task',
-      requirementIds: text(input.requirementId) ? [text(input.requirementId)] : undefined,
+      overwrite: input.overwrite === false ? false : true,
+      scope: taskKeys?.length ? 'task' : 'requirement',
+      requirementIds,
+      requirementCodes: requirementCodes.length ? [...new Set(requirementCodes)] : undefined,
+      taskKeys,
       route: text(input.targetRoute),
       source: 'agent-planner',
+      prdCoverage,
     })
     return {
       title: saved.title,
       content,
       cases: cases.length,
-      steps: content.split('\n').filter((line) => /^\s*[-*\d]/.test(line)).length,
-      warnings: saved.warnings || [],
+      steps,
+      warnings: [...(saved.warnings || []), ...coverageWarning],
       outlineIssues: saved.outlineIssues || [],
       outlineBlocked: saved.outlineBlocked || false,
       annotations: plan,
+      prdCoverage,
       outline: saved.outline,
+      source: 'agent-planner',
     }
   }
 

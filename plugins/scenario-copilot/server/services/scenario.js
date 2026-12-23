@@ -277,6 +277,64 @@ function requirementNumbers(subject) {
   return { witops: code, trellis: '' }
 }
 
+/** 从任务 meta / 标题 / 目录名抽取关联需求 id 与 R 码编号（对齐 witops-workbench 的 codesOf 规则）。 */
+export function taskRequirementRef(task) {
+  const meta = task?.meta && typeof task.meta === 'object' ? task.meta : {}
+  let codeFromText = ''
+  for (const value of [meta.code, task?.title, task?.relativeDir]) {
+    const match = /\b(R\d{5,6})\b/i.exec(text(value))
+    if (match) {
+      codeFromText = match[1].toUpperCase()
+      break
+    }
+  }
+  return {
+    requirementId: text(meta.requirementId) || text(meta.requirement_id),
+    requirementCode:
+      text(meta.requirementCode) || text(meta.requirement_code) || codeFromText || '',
+  }
+}
+
+/** 安全读取 Trellis 任务目录内的描述 / task.md / prd.md（拦截 ../.. 路径逃逸）。 */
+export function readTaskOutlineFiles(projectPath, relativeDir, task = {}) {
+  const parts = [
+    `## 当前任务\n- ${text(task.title)}`,
+    task.status ? `- 状态: ${text(task.status)}` : '',
+    relativeDir ? `- 目录: ${text(relativeDir)}` : '',
+  ].filter(Boolean)
+  if (text(projectPath) && text(relativeDir)) {
+    const root = path.resolve(projectPath, '.trellis', 'tasks')
+    const dir = path.resolve(root, relativeDir)
+    if (dir === root || dir.startsWith(root + path.sep)) {
+      const readTrimmed = (filename, limit = 20_000) => {
+        try {
+          const file = path.join(dir, filename)
+          return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').slice(0, limit) : ''
+        } catch {
+          return ''
+        }
+      }
+      try {
+        const taskJsonRaw = readTrimmed('task.json', 10_000)
+        if (taskJsonRaw) {
+          const parsed = JSON.parse(taskJsonRaw)
+          const desc = text(parsed?.description) || text(parsed?.notes)
+          if (desc) parts.push(`### 任务描述\n${desc}`)
+        }
+      } catch {
+        // 忽略解析失败的 task.json
+      }
+      const taskMd = readTrimmed('task.md')
+      if (taskMd.trim()) parts.push(`### 平台原文（task.md）\n${taskMd}`)
+      const prdMd = readTrimmed('prd.md')
+      if (prdMd.trim() && !/prd\.md 尚未生成|平台原文在 `task\.md`/.test(prdMd)) {
+        parts.push(`### 任务 PRD\n${prdMd}`)
+      }
+    }
+  }
+  return parts.join('\n\n')
+}
+
 const OUTLINE_MANIFEST = 'outlines.manifest.json'
 
 /** 引擎名归一化：未知值回落到 legacy-cli，保证老配置与老测试行为不变。 */
@@ -337,8 +395,18 @@ function outlineStem(name) {
   return String(name || '').replace(/\.(md|txt)$/i, '')
 }
 
+function normalizePrdCoverage(value) {
+  if (!value || typeof value !== 'object') return null
+  const required = parseList(value.required)
+  const covered = parseList(value.covered)
+  const missing = parseList(value.missing)
+  if (!required.length && !covered.length && !missing.length) return null
+  return { required, covered, missing }
+}
+
 function normalizeOutlineMeta(value = {}, fallbackName = '') {
   const source = value && typeof value === 'object' ? value : {}
+  const prdCoverage = normalizePrdCoverage(source.prdCoverage)
   return {
     title: text(source.title) || outlineStem(fallbackName),
     scope: ['requirement', 'task'].includes(text(source.scope))
@@ -352,6 +420,7 @@ function normalizeOutlineMeta(value = {}, fallbackName = '') {
     status: ['active', 'draft', 'archived'].includes(text(source.status))
       ? text(source.status)
       : 'active',
+    ...(prdCoverage ? { prdCoverage } : {}),
     createdAt: text(source.createdAt),
     updatedAt: text(source.updatedAt),
     contentHash: text(source.contentHash),
@@ -373,7 +442,7 @@ function listOutlines(config, manifest = readManifest(config)) {
   if (!dir || !fs.existsSync(dir)) return []
   return fs
     .readdirSync(dir, { withFileTypes: true })
-    .filter((entry) => entry.isFile() && /\.(md|txt)$/i.test(entry.name))
+    .filter((entry) => entry.isFile() && !entry.name.startsWith('.') && /\.(md|txt)$/i.test(entry.name))
     .map((entry) => {
       const meta = outlineMetaOf(manifest, entry.name)
       const file = path.join(dir, entry.name)
@@ -1038,9 +1107,7 @@ export async function startScenario(ctx) {
       run.qualityBlock = normalizeQualityBlock(report?.qualityBlock ?? result?.qualityBlock)
     }
 
-    function finish(run, status, exitCode, error) {
-      // queued / retrying 也要能收尾：重试耗尽或排队中被取消时不再重新启动进程。
-      if (!['running', 'queued', 'retrying'].includes(run.status)) return
+    function recomputeRunQuality(run) {
       applyResult(run)
       run.kind = run.kind === 'curated' ? 'curated' : 'generated'
       // 空壳用例不得计入 passed：先把对应 caseResults 降级为 failed，再交给质量判定。
@@ -1061,12 +1128,27 @@ export async function startScenario(ctx) {
       // 质量失败不再被折叠成"成功"，也不再清空 error。
       run.status = deriveRunStatus({
         kind: run.kind,
-        exitCode,
+        exitCode: run.exitCode,
         paused: run.paused,
-        cancelled: run.cancelRequested === true || status === 'cancelled',
+        cancelled: run.cancelRequested === true,
         quality: run.quality,
       })
+    }
+
+    function finish(run, status, exitCode, error) {
+      // queued / retrying 也要能收尾：重试耗尽或排队中被取消时不再重新启动进程。
+      if (!['running', 'queued', 'retrying'].includes(run.status)) return
       run.exitCode = exitCode
+      recomputeRunQuality(run)
+      if (status === 'cancelled') {
+        run.status = deriveRunStatus({
+          kind: run.kind,
+          exitCode,
+          paused: run.paused,
+          cancelled: true,
+          quality: run.quality,
+        })
+      }
       run.queue = null
       run.finishedAt = new Date().toISOString()
       // 排队等待时间不能算进运行耗时。
@@ -1548,7 +1630,10 @@ export async function startScenario(ctx) {
       const noRun =
         input.noRun === true ||
         (input.noRun !== false && !username && !password && !config.storageState)
-      const engineName = engineOf(config, input)
+      const needAcpProbe =
+        !text(input.engine) && normalizeEngineName(config.engine) !== 'agent-mcp' && !cliEntry()
+      const hasAcp = needAcpProbe ? await probeAcpDispatch() : false
+      const engineName = resolveEffectiveEngine(input, hasAcp)
       if (engineName === 'agent-mcp') {
         return startAgentRun({
           subject,
@@ -2134,7 +2219,35 @@ export async function startScenario(ctx) {
         .map((run) => ({ ...summaryOf(run), gate: gateSnapshotFor(run) }))
     }
 
-    function defaultsResult() {
+    const ACP_OK_TTL_MS = 60_000
+    const ACP_FAIL_TTL_MS = 30_000
+    let acpProbe = { checked: false, ok: false, expiresAt: 0 }
+
+    async function probeAcpDispatch() {
+      const now = Date.now()
+      if (acpProbe.checked && now < acpProbe.expiresAt) {
+        return acpProbe.ok
+      }
+      try {
+        await ctx.capabilities.call('acp.dispatch', 'status.get', {}, { timeoutMs: 1000 })
+        acpProbe = { checked: true, ok: true, expiresAt: now + ACP_OK_TTL_MS }
+      } catch {
+        acpProbe = { checked: true, ok: false, expiresAt: now + ACP_FAIL_TTL_MS }
+      }
+      return acpProbe.ok
+    }
+
+    /** 运行、大纲生成与面板设置共用一套引擎判定：CLI 缺失且 ACP 在线时自动回退到 agent-mcp。 */
+    function resolveEffectiveEngine(input = {}, hasAcp = false) {
+      if (text(input?.engine)) return engineOf(config, input)
+      if (normalizeEngineName(config.engine) === 'agent-mcp') return 'agent-mcp'
+      if (!cliEntry() && hasAcp) return 'agent-mcp'
+      return 'legacy-cli'
+    }
+
+    async function defaultsResult() {
+      const hasAcp = await probeAcpDispatch()
+      const effectiveEngine = resolveEffectiveEngine({}, hasAcp)
       return {
         orgName: config.orgName,
         hasCredentials: Boolean(config.username && config.password),
@@ -2143,7 +2256,10 @@ export async function startScenario(ctx) {
         workspace: workspaceDir(),
         outputRoot: outputRoot(),
         outlines: listOutlines(config),
-        canGenerateOutline: Boolean(cliEntry()),
+        engine: effectiveEngine,
+        outlineEngine: effectiveEngine,
+        canGenerateOutline:
+          hasAcp || normalizeEngineName(config.engine) === 'agent-mcp' || Boolean(cliEntry()),
         canGenerateWithLlm: Boolean(cliEntry() && config.llmBaseUrl && config.llmModel),
         // 不在这里读盘跑完整预检（每次 boot 读一遍 curated 大纲代价高），预检走 GET /curated。
         canRunCurated: Boolean(
@@ -2214,7 +2330,9 @@ export async function startScenario(ctx) {
     ]
     const SECRET_FIELDS = ['llmApiKey', 'password', 'fixturesToken', 'fixturesPassword']
 
-    function settingsResult() {
+    async function settingsResult() {
+      const hasAcp = await probeAcpDispatch()
+      const effectiveEngine = resolveEffectiveEngine({}, hasAcp)
       const values = {}
       for (const field of SETTINGS_FIELDS) {
         if (SECRET_FIELDS.includes(field)) continue
@@ -2229,7 +2347,8 @@ export async function startScenario(ctx) {
           fixturesPassword: Boolean(config.fixturesPassword),
         },
         effective: {
-          engine: normalizeEngineName(config.engine),
+          engine: effectiveEngine,
+          outlineEngine: effectiveEngine,
           agentLabel: text(config.agentLabel) || DEFAULT_AGENT,
           agentE2eDir: text(config.agentE2eDir),
           agentSeedSpec: text(config.agentSeedSpec),
@@ -2239,7 +2358,8 @@ export async function startScenario(ctx) {
           workspaceDir: workspaceDir(),
           outputRoot: outputRoot(),
           cliEntry: cliEntry(),
-          canGenerateOutline: Boolean(cliEntry()),
+          canGenerateOutline:
+            hasAcp || normalizeEngineName(config.engine) === 'agent-mcp' || Boolean(cliEntry()),
           canGenerateWithLlm: Boolean(cliEntry() && config.llmBaseUrl && config.llmModel),
           curatedSpecDir: curatedSettings().specDir,
           playwrightBin: curatedSettings().playwrightBin,
@@ -2281,7 +2401,7 @@ export async function startScenario(ctx) {
         baseMs: config.generationRetryBaseMs,
       })
       settingsUpdatedAt = updatedAt
-      return settingsResult()
+      return await settingsResult()
     }
 
     async function bindingsResult(params = {}) {
@@ -2483,15 +2603,65 @@ export async function startScenario(ctx) {
       })
     }
 
+    async function loadTaskOutlineContext(taskKey) {
+      const key = text(taskKey)
+      if (!key) return null
+      const task = await ctx.tasks.get({ taskKey: key }).catch(() => null)
+      if (!task) return null
+      const projectPath = text(task.projectPath)
+      const relativeDir = text(task.relativeDir)
+      const meta = task.meta && typeof task.meta === 'object' ? task.meta : {}
+      const { requirementId, requirementCode } = taskRequirementRef(task)
+      const route =
+        text(meta.route) ||
+        text(meta.targetRoute) ||
+        text(meta.scenarioCopilot?.route) ||
+        text(meta.scenario?.route)
+      const targetUrl = taskTarget(task)
+      return {
+        title: text(task.title),
+        requirementText: readTaskOutlineFiles(projectPath, relativeDir, task),
+        requirementId,
+        requirementCode,
+        route,
+        targetUrl,
+      }
+    }
+
     async function generateOutline(input = {}) {
-      if (engineOf(config, input) === 'agent-mcp') return generateAgentOutline(input)
+      let mergedInput = input
+      if (
+        text(input.taskKey) &&
+        (!text(input.requirementText) || !text(input.requirementId) || !text(input.requirementCode))
+      ) {
+        const taskCtx = await loadTaskOutlineContext(input.taskKey)
+        if (taskCtx) {
+          mergedInput = {
+            ...input,
+            title: text(input.title) || taskCtx.title,
+            requirementText: text(input.requirementText) || taskCtx.requirementText,
+            requirementId: text(input.requirementId) || taskCtx.requirementId,
+            requirementCode: text(input.requirementCode) || taskCtx.requirementCode,
+            targetRoute: text(input.targetRoute) || taskCtx.route,
+            targetUrl: text(input.targetUrl) || taskCtx.targetUrl,
+          }
+        }
+      }
+      const needAcpProbe =
+        !text(mergedInput.engine) &&
+        normalizeEngineName(config.engine) !== 'agent-mcp' &&
+        !cliEntry()
+      const hasAcp = needAcpProbe ? await probeAcpDispatch() : false
+      if (resolveEffectiveEngine(mergedInput, hasAcp) === 'agent-mcp') {
+        return generateAgentOutline(mergedInput)
+      }
       const cliPath = cliEntry()
       if (!cliPath) {
         throw ctx.error(2005, '未找到 scenario-copilot CLI，请检查配置 scenarioRoot 并先构建 dist')
       }
       let tempDir = ''
       try {
-        const requirementText = String(input.requirementText ?? '').trim()
+        const requirementText = String(mergedInput.requirementText ?? '').trim()
         let inputFile = ''
         if (requirementText) {
           tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'scenario-outline-'))
@@ -2502,12 +2672,12 @@ export async function startScenario(ctx) {
         const args = buildOutlineArgs({
           cliPath,
           inputFile,
-          title: text(input.title),
-          notes: text(input.notes),
-          requirementId: text(input.requirementId),
-          targetRoute: text(input.targetRoute),
+          title: text(mergedInput.title),
+          notes: text(mergedInput.notes),
+          requirementId: text(mergedInput.requirementId),
+          targetRoute: text(mergedInput.targetRoute),
           knowledgePath: text(config.knowledgePath),
-          caseCount: Number(input.caseCount),
+          caseCount: Number(mergedInput.caseCount),
         })
         const stdout = await runCliJson(args, config.outlineTimeoutMs)
         const start = stdout.indexOf('{')
@@ -2653,6 +2823,7 @@ export async function startScenario(ctx) {
       if (input.route !== undefined) next.route = input.route
       if (input.source !== undefined) next.source = input.source
       if (input.status !== undefined) next.status = input.status
+      if (input.prdCoverage !== undefined) next.prdCoverage = input.prdCoverage
       const meta = normalizeOutlineMeta(
         {
           ...next,
@@ -2732,8 +2903,32 @@ export async function startScenario(ctx) {
         ? text(input.action)
         : 'next'
       if (action === 'next' && !run.paused) throw ctx.error(2012, '该运行没有待继续的阶段')
-      if (action === 'only-failed' && !(run.failedTests || []).length) {
-        throw ctx.error(2013, '上一次运行没有失败用例')
+      const failedCaseIds = []
+      if (run.engine === 'agent-mcp') {
+        for (const item of run.casePlan?.cases || []) {
+          if (item.state === 'failed') failedCaseIds.push(item.id)
+        }
+        for (const title of run.failedTests || []) {
+          const matched = /\b(CASE-\d+)\b/i.exec(String(title))
+          if (matched) failedCaseIds.push(matched[1].toUpperCase())
+        }
+        for (const item of run.caseResults || []) {
+          if (item.status !== 'failed' && item.status !== 'timedOut') continue
+          const matched = /\b(CASE-\d+)\b/i.exec(String(item.title || ''))
+          if (matched) failedCaseIds.push(matched[1].toUpperCase())
+        }
+      }
+      const uniqueFailedCaseIds = [...new Set(failedCaseIds)]
+      if (action === 'only-failed') {
+        if (!(run.failedTests || []).length && !uniqueFailedCaseIds.length) {
+          throw ctx.error(2013, '上一次运行没有失败用例')
+        }
+        if (run.engine === 'agent-mcp' && !uniqueFailedCaseIds.length) {
+          throw ctx.error(
+            2013,
+            '未能从失败记录中识别出对应的 CASE 编号，请改用按用例重跑或全量重跑',
+          )
+        }
       }
       const caseIndexes = parseList(input.caseIndexes || input.onlyCases)
         .map((value) => Number(value))
@@ -2755,6 +2950,7 @@ export async function startScenario(ctx) {
         resume: action !== 'regenerate',
         regenerate: action === 'regenerate',
         onlyFailed: action === 'only-failed',
+        ...(uniqueFailedCaseIds.length ? { failedCaseIds: uniqueFailedCaseIds } : {}),
         // 用例级重跑：只跑指定用例，其余用例的脚本与状态保持不变
         onlyCases: action === 'cases' ? caseIndexes : undefined,
       })
@@ -2795,12 +2991,13 @@ export async function startScenario(ctx) {
       gateSnapshotFor,
       withRunReport,
       saveOutline,
+      recomputeRunQuality,
     })
 
     registerRoutes(ctx, {
       ASSETS, fs, path, PANEL_DIR, defaultsResult, listOutlines, config, generateOutline,
       saveOutline, resolveBatch, associateOutline, listBindings, listRuns, maxRuns, startRun,
-      summaryOf, runs, text, cancelRun, resumeRun, healRun, startHealJob, healJobResult, groups, groupSummary, startRegression,
+      summaryOf, runs, text, taskRequirementRef, cancelRun, resumeRun, healRun, startHealJob, healJobResult, groups, groupSummary, startRegression,
       getRegression, cancelRegression, regressionPreflight, settingsResult, setSettings,
       startOutlineJob, outlineJobResult, curatedPreflightResult, startCuratedRun,
       generationQueue, gateApi,

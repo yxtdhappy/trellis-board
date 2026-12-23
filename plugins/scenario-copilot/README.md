@@ -109,11 +109,12 @@ manifest `provides` 发布 `scenario.copilot` v1.5.0：
 
 | 入口 | 行为 |
 | --- | --- |
-| `outlines.generate`（`engine: 'agent-mcp'`） | 经 `acp.dispatch` 启动 Planner（注入 `playwright-test` MCP + PRD/`requirementText` + `targetUrl` + `seed.spec.ts`）→ 产出带 `automatable / manual / unsupported` 标注的 Markdown 大纲 → 写回 `outlinesDir` 并回填 `outlines.manifest.json`（`source: 'agent-planner'`，`contentHash` 是 sha256） |
-| `runs.start`（`engine: 'agent-mcp'`） | 按大纲里 `automatable` 的 CASE 逐个拉起 Generator（一用例一会话，复用 `generation-queue.js` 限流）→ 单 CASE 落盘 `<workspaceDir>/<agentE2eDir>/<outline-slug>/<CASE-id>.spec.ts` → 用 Playwright JSON reporter 执行验收 → 写 `caseResults` / `coverage` / `scriptHash` 与 `solidify` 固化状态，并额外落一条 `kind: 'curated'` 的验收运行作为 curated 证据 |
-| `runs.heal` | `POST /runs/heal`（`{id?, caseId?, specPath?, runReportPath?, tracePath?, errorMessage?, targetUrl?}`）→ 启动 Healer → 返回 `{ runId, caseId, specPath, sessionStatus, outcome, patchSummary, fixmeReason }`，`outcome` ∈ `spec-fixed | product-bug | blocked` |
+| `outlines.generate`（`engine: 'agent-mcp'`） | 经 `acp.dispatch` 启动 Planner（注入 `playwright-test` MCP + PRD/`requirementText`（上限 40k 字符）+ `targetUrl` + `seed.spec.ts`）→ 产出带 `automatable / manual / unsupported` 标注的 Markdown 大纲与 `prdCoverage` 检查；传 `preview: true` 仅返回草稿不落盘/不覆盖已有文件，否则写回 `outlinesDir` 并回填 `outlines.manifest.json`（`source: 'agent-planner'`、正确分流 `requirementIds` / `requirementCodes` / `taskKeys`、`contentHash` 是 sha256） |
+| `runs.start`（`engine: 'agent-mcp'`） | 按大纲里 `automatable` 的 CASE 逐个拉起 Generator（一用例一会话，复用 `generation-queue.js` 限流）→ 单 CASE 落盘 `<workspaceDir>/<agentE2eDir>/<outline-slug>/<CASE-id>.spec.ts` → 用 Playwright JSON reporter 执行验收 → 写 `caseResults` / `coverage` / `scriptHash` / `seedHash`（由 `seed.spec.ts` 与可选 `fixturesPath` 算出）与 `solidify` 固化状态，并额外落一条 `kind: 'curated'` 的验收运行作为 curated 证据；支持 `runs.resume` 的 `only-failed` / `cases` 局部重跑未通过用例并复用已生成 spec，`stage: 'generate'` 暂停后可 `action: 'next'` 继续验收 |
+| `runs.heal` | `POST /runs/heal`（`{id?, caseId?, specPath?, runReportPath?, tracePath?, errorMessage?, targetUrl?, async?}`）→ 启动 Healer → `async: true` 返回 202 任务号并可通过 `GET /runs/heal?id=` 轮询；同步返回 `{ runId, caseId, specPath, sessionStatus, outcome, patchSummary, fixmeReason }`，`outcome` ∈ `spec-fixed | product-bug | blocked` |
 
-- `spec-fixed` 会自动重跑验收并落 `curated` 验收运行；`product-bug` 把 `PRODUCT_BUG` 失败分类写进运行（门禁 `open-product-bug` 拦截，供一键建缺陷任务）；`blocked` 不写 patch、不误标缺陷。
+- `spec-fixed` 会自动重跑验收并落 `curated` 验收运行；`product-bug` 把 `PRODUCT_BUG` 失败分类写进运行（门禁 `open-product-bug` 拦截，供人工复核后建缺陷任务）；`blocked` 不写 patch、不误标缺陷。
+- 门禁提示：单需求固化套件如果总用例数小于默认 `curatedGateMinCases`（10），需按该套件实际用例数配置 `curatedGateMinCases` 方可晋升 `stable`。
 - Healer 返回里刻意不用 `status` 字段名：宿主把带 `status` 的返回值当成 `{status, body}` HTTP 信封，会让路由返回空对象。
 - 生成运行恒为 `experimental`（与 legacy-cli 一致）：固化结论看 `solidify.state`，不要看 `status`。
 

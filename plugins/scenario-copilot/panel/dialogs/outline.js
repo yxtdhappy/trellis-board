@@ -22,8 +22,9 @@ $('generate-outline').addEventListener('click', () => openOutlineDialog())
 $('gen-close').addEventListener('click', () => $('outline-dialog').close())
 
 $('gen-run').addEventListener('click', async () => {
-  if (!$('gen-notes').value.trim()) {
-    setGenHint('请先填写需求描述或测试要点')
+  const task = selectedTask()
+  if (!$('gen-notes').value.trim() && !task) {
+    setGenHint('请先选择任务或填写需求描述 / 测试要点')
     return
   }
   const button = $('gen-run')
@@ -31,9 +32,18 @@ $('gen-run').addEventListener('click', async () => {
   setGenHint('正在生成大纲，通常需要几十秒到两分钟…', 'muted')
   try {
     const caseCount = Number($('gen-cases').value)
+    const outlineEngine = state.defaults?.outlineEngine
     const job = await bridge.post('/outlines/generate', {
       title: $('gen-title').value,
       notes: $('gen-notes').value,
+      name: $('gen-name').value,
+      targetUrl: $('target')?.value || '',
+      taskKey: task ? task.taskKey : '',
+      requirementId: task?.requirementId || '',
+      requirementCode: task?.requirementCode || '',
+      targetRoute: task?.route || '',
+      preview: true,
+      ...(outlineEngine ? { engine: outlineEngine } : {}),
       ...(Number.isInteger(caseCount) && caseCount > 0 ? { caseCount } : {}),
     })
     const result = await waitOutlineJob(job.id)
@@ -61,12 +71,20 @@ $('gen-save').addEventListener('click', async () => {
   button.disabled = true
   try {
     const task = selectedTask()
+    const requirementId = task?.requirementId && /^\d+$/.test(task.requirementId) ? task.requirementId : ''
+    const requirementCode =
+      task?.requirementCode ||
+      (task?.requirementId && !/^\d+$/.test(task.requirementId) ? task.requirementId : '')
     const saved = await bridge.post('/outlines/save', {
       content: draft.content,
       name: $('gen-name').value,
       scope: task ? 'task' : 'requirement',
       taskKeys: task ? [task.taskKey] : [],
-      source: 'generated',
+      requirementIds: requirementId ? [requirementId] : [],
+      requirementCodes: requirementCode ? [requirementCode] : [],
+      route: task?.route || '',
+      source: draft.source || 'generated',
+      ...(draft.prdCoverage ? { prdCoverage: draft.prdCoverage } : {}),
     })
     renderOutlines(saved.outlines || [], saved.name)
     $('outline').value = saved.name

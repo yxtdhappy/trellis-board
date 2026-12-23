@@ -10,7 +10,8 @@ import { createRequire } from 'node:module'
 
 // 大纲的覆盖映射有两种写法：`## 覆盖映射` 标题与 `> **覆盖映射**` 强调行。
 const COVERAGE_MAP = /(?:^|\n)\s*(?:>+\s*)?(?:#{1,6}\s*)?\*{0,2}覆盖映射/
-const CASE_HEADING = /^###\s*(?:CASE-\d+|用例)/gm
+// 兼容旧大纲 `## 用例 N：` 与官方 Planner `### / #### CASE-NNN`。
+const CASE_HEADING = /^#{2,6}\s*(?:CASE-\d+|用例)/gm
 // curated spec 目前把目标地址与登录凭据写死在文件里（审计 R3）。
 const HARDCODED_BASE = /const\s+BASE\s*=\s*['"`]https?:\/\//
 const HARDCODED_CREDENTIALS = /\.first\(\)\.fill\(\s*['"][^'"]+['"]\s*\)/

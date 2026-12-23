@@ -113,6 +113,46 @@ export function outlineSeedNotes(markdown) {
   return match ? match[1].trim() : ''
 }
 
+const MAX_PRD_CHARS = 40_000
+
+/** 从 PRD 与大纲抽取带编号的验收点（AC1/F2/F5.1），检查是否存在遗漏。 */
+export function checkPrdCoverage(prdText = '', outlineMarkdown = '') {
+  const collectPrd = (source) => {
+    const ids = new Set()
+    const input = String(source ?? '')
+    const patterns = [
+      // 真实 PRD 里的 AC 常出现于 `- [ ] AC1：`、`**AC2**`、`| AC3 |`、`支持 AC4 登录`
+      /(?<![A-Za-z0-9_/])(AC)-?(\d+(?:\.\d+)?)(?![A-Za-z0-9_])/gi,
+      // F 编号需限定结构化前缀或方括号，避免把 `升级到 F5 版本`、`F 1 规则` 误判成验收点
+      /(?:^|\n)\s*(?:[-*+]|\d+[.)]|#{1,6}|\|)?\s*(?:\[[ xX]\]\s*)?(?:\*{1,2})?\[?(F)-?(\d+(?:\.\d+)?)\]?(?:\*{1,2})?(?=\s*[:：.\])、|\s]|$)/gim,
+      /\[(F)-?(\d+(?:\.\d+)?)\]/gi,
+    ]
+    for (const pattern of patterns) {
+      let match = pattern.exec(input)
+      while (match) {
+        ids.add(`${match[1].toUpperCase()}${match[2]}`)
+        match = pattern.exec(input)
+      }
+    }
+    return [...ids]
+  }
+  const collectOutline = (source) => {
+    const ids = new Set()
+    const pattern = /(?<![A-Za-z0-9_/])(AC|F)-?(\d+(?:\.\d+)?)\b/gi
+    let match = pattern.exec(String(source ?? ''))
+    while (match) {
+      ids.add(`${match[1].toUpperCase()}${match[2]}`)
+      match = pattern.exec(String(source ?? ''))
+    }
+    return [...ids]
+  }
+  const required = collectPrd(prdText)
+  const coveredSet = new Set(collectOutline(outlineMarkdown))
+  const covered = required.filter((id) => coveredSet.has(id))
+  const missing = required.filter((id) => !coveredSet.has(id))
+  return { required, covered, missing }
+}
+
 export function buildPlannerPrompt({
   prdText = '',
   targetUrl = '',
@@ -127,8 +167,8 @@ export function buildPlannerPrompt({
     '',
     '硬约束：',
     '1. 先调用 planner_setup_page 进入起始状态，再用 browser_* 工具探索（若环境通过 execute/search 挂载 MCP，检索 playwright-test 命名空间，如 tools["playwright-test"].planner_setup_page）。',
-    '2. 逐条对照 PRD 验收点，用 `### CASE-NNN 标题` 标题格式列出用例，并标注 automatable / manual / unsupported',
-    '   （并发竞态、双会话审批等不可构造场景标 unsupported；需要人工判断的标 manual）。',
+    '2. 逐条对照 PRD 验收点，用 `### CASE-NNN [ACx] 标题`（无编号时省略方括号）格式列出用例，并标注 automatable / manual / unsupported',
+    '   （并发竞态、双会话审批等不可构造场景标 unsupported；需要人工判断的标 manual）。每个编号验收点必须独立对应至少一个用例，不得遗漏或把两个验收点合并进同一用例。',
     '3. 写清前置 seed 依赖；禁止修改共享 seed 数据；禁止写任何业务代码。',
     `4. 把 Markdown 计划写入 \`${outlineName || '<outlinesDir>/plan.md'}\`，不要写到其它目录。`,
     '',
@@ -137,7 +177,7 @@ export function buildPlannerPrompt({
     `e2e 目录：${e2eDir}`,
     seedPath ? `seed spec：${seedPath}（先用它进入起始状态）` : '',
     existingPlan ? `已有大纲（如需沿用可在此基础上补标注）：\n${existingPlan.slice(0, 12_000)}` : '',
-    prdText ? `PRD 原文：\n${prdText.slice(0, 16_000)}` : '',
+    prdText ? `PRD 原文：\n${prdText.slice(0, MAX_PRD_CHARS)}` : '',
     '',
     '完成后只回复简短摘要（写入的文件路径 + 各 CASE 标注统计）。',
   ]
@@ -162,7 +202,7 @@ export function buildGeneratorPrompt({
     '',
     '硬约束：',
     `1. 只允许写入 \`${specPath}\`（以及同目录必要 fixture）；禁止修改业务源码、seed、playwright.config。`,
-    '2. 必须真实执行过每一步再写测试；禁止猜测选择器；禁止写死 URL 与账号（从环境变量读取）。',
+    `2. 必须真实执行过每一步再写测试；test(...) 标题必须以 \`${caseId}\` 开头（如 \`test('${caseId} ...', ...)\`）；禁止猜测选择器；禁止写死 URL 与账号（从环境变量读取）。`,
     '3. 写完立即用 playwright 运行该文件确认跑绿；不绿不算完成。',
     '4. 破坏性操作只在隔离 fixture 上执行，并做清理。',
     '5. 不要改动断言强弱来迁就失败；页面与 PRD 不符时报告产品缺陷。',

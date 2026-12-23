@@ -451,9 +451,9 @@ $('cancel').addEventListener('click', async () => {
 
 const CASE_STATUS = { passed: '通过', failed: '失败', skipped: '跳过', unknown: '未知' }
 
-/** Playwright 标题形如 `x.spec.ts › 用例 3：名称`，取其中的大纲用例编号用于单用例重跑。 */
+/** Playwright 标题形如 `x.spec.ts › 分组 › 用例 3：名称` 或 `CASE-003 名称`，取用例编号。 */
 function caseIndexFromTitle(title, fallback) {
-  const match = /用例\s*(\d+)/.exec(String(title || ''))
+  const match = /(?:CASE-|用例\s*)(\d+)/i.exec(String(title || ''))
   const value = match ? Number(match[1]) : 0
   return Number.isInteger(value) && value > 0 ? value : fallback
 }
@@ -515,6 +515,7 @@ const CASE_PLAN_STATE = {
   pending: '待生成',
   generating: '生成中',
   generated: '已生成并落盘',
+  reused: '已复用既有 spec',
   failed: '生成失败',
   manual: '手工（不生成）',
   unsupported: '不支持（不生成）',

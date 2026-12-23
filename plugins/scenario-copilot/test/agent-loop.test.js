@@ -11,6 +11,7 @@ import {
   waitFor,
 } from '@trellis-board/test-support/plugin-runtime.js'
 import { appConfig, writeAppTree } from './fixtures/app-fixtures.js'
+import { readTaskOutlineFiles, taskRequirementRef } from '../server/services/scenario.js'
 
 const ID = 'scenario-copilot'
 const MODULE = fileURLToPath(new URL('../index.js', import.meta.url))
@@ -43,7 +44,7 @@ const authedRun = {
   engine: 'agent-mcp',
 }
 
-async function boot({ acpConfig = {}, overrides = {} } = {}) {
+async function boot({ acpConfig = {}, overrides = {}, repositories = [] } = {}) {
   const dir = await mkdtemp(path.join(tmpdir(), 'scenario-agent-'))
   const tree = writeAppTree(dir)
   fs.writeFileSync(path.join(tree.outlinesDir, 'outline-a.md'), OUTLINE, 'utf8')
@@ -74,6 +75,7 @@ async function boot({ acpConfig = {}, overrides = {} } = {}) {
         }),
       },
     ],
+    repositories,
     hostVersion: '0.2.0',
   })
   const http = await startHttpServer(harness.runtime)
@@ -116,7 +118,7 @@ async function boot({ acpConfig = {}, overrides = {} } = {}) {
   }
 }
 
-test('agent-mcp runs.start：逐 CASE Generator → 落盘 → Playwright 验收 → 固化证据', async () => {
+test('agent-mcp runs.start：noRun=true 只生成不执行，保持 static 口径且不伪造 passed 门禁', async () => {
   const ctx = await boot()
   try {
     const response = await fetch(`${ctx.http.baseUrl}/api/plugins/${ID}/runs`, {
@@ -133,7 +135,7 @@ test('agent-mcp runs.start：逐 CASE Generator → 落盘 → Playwright 验收
 
     const final = await ctx.waitRun(run.id)
     assert.equal(final.engine, 'agent-mcp')
-    // 生成运行恒为实验态（与 legacy-cli 一致）：固化结论看 solidify，不看 status。
+    // 生成运行恒为实验态（与 legacy-cli 一致）。
     assert.equal(final.status, 'experimental')
     // 只对 automatable CASE 拉起 Generator；manual/unsupported 不启动会话。
     const history = await ctx.history()
@@ -145,14 +147,44 @@ test('agent-mcp runs.start：逐 CASE Generator → 落盘 → Playwright 验收
     assert.ok(history[0].params.allowedWriteGlobs.some((glob) => glob.startsWith('tests/e2e')))
     const specPath = path.join(ctx.repo, 'tests', 'e2e', 'outline-a', 'CASE-001.spec.ts')
     assert.ok(fs.existsSync(specPath), `spec 未落盘: ${specPath}`)
-    assert.equal(final.solidify.state, 'solidified')
+    assert.equal(final.solidify.state, 'pending')
+    assert.equal(final.coverageBasis, 'static')
     assert.equal(final.casePlan.cases.find((item) => item.id === 'CASE-001').state, 'generated')
     assert.equal(final.casePlan.cases.find((item) => item.id === 'CASE-002').state, 'unsupported')
     assert.equal(final.casePlan.cases.find((item) => item.id === 'CASE-003').state, 'manual')
-    assert.ok(final.caseResults.length >= 1)
-    assert.equal(final.quality.gate, 'passed')
+    assert.equal(final.caseResults[0].status, 'skipped')
+    assert.equal(final.statePath, '')
+    assert.ok(!(final.quality.reasons || []).some((item) => item.code === 'coverage-below-threshold'))
+    assert.notEqual(final.quality.gate, 'passed')
     assert.ok(final.scriptHash)
   } finally {
+    await ctx.cleanup()
+  }
+})
+
+test('agent-mcp runs.start：缺少 Playwright 时按 static/skipped 处理且 exitCode 非 0', async () => {
+  const ctx = await boot({
+    overrides: { playwrightBin: '/nonexistent/missing-playwright-bin' },
+  })
+  const origPath = process.env.PATH
+  try {
+    process.env.PATH = ''
+    const response = await fetch(`${ctx.http.baseUrl}/api/plugins/${ID}/runs`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ...authedRun, noRun: false }),
+    })
+    assert.equal(response.status, 202)
+    const { run } = await response.json()
+    const final = await ctx.waitRun(run.id)
+    assert.notEqual(final.exitCode, 0)
+    assert.equal(final.coverageBasis, 'static')
+    assert.equal(final.solidify.state, 'failed')
+    assert.equal(final.caseResults[0].status, 'skipped')
+    assert.notEqual(final.quality.gate, 'passed')
+    assert.match(final.error || '', /未找到 Playwright/)
+  } finally {
+    process.env.PATH = origPath
     await ctx.cleanup()
   }
 })
@@ -539,5 +571,580 @@ test('门禁策略 gateRequireSeedHash=false / curatedGateMinCases 在插件 pro
     assert.equal(proBody.gate.state, 'stable')
   } finally {
     await ctx.cleanup()
+  }
+})
+
+test('agent-mcp outlines.generate preview=true 不覆盖已有同名大纲且检查 PRD 覆盖度', async () => {
+  const ctx = await boot()
+  try {
+    const existingPath = path.join(ctx.tree.outlinesDir, 'existing-outline.md')
+    fs.writeFileSync(existingPath, '# 已有手工精调大纲\n\n### CASE-001 原有用例\n', 'utf8')
+
+    const response = await fetch(`${ctx.http.baseUrl}/api/plugins/${ID}/outlines/generate`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        title: '预览大纲',
+        name: 'existing-outline.md',
+        requirementText: 'AC1 列表筛选\nAC2 导出报表\nF3 审批流',
+        requirementId: '99001',
+        requirementCode: 'R99001',
+        taskKey: 'repo::task-1',
+        targetUrl: 'https://app.test/#/items',
+        preview: true,
+        wait: true,
+        engine: 'agent-mcp',
+      }),
+    })
+    assert.equal(response.status, 200)
+    const body = await response.json()
+    assert.equal(body.source, 'agent-planner')
+    assert.deepEqual(body.prdCoverage?.required, ['AC1', 'AC2', 'F3'])
+    assert.match((body.warnings || []).join('\n'), /PRD 验收点未覆盖/)
+    // 已有文件未被静默覆盖，manifest 也未写入 preview 草稿
+    assert.equal(
+      fs.readFileSync(existingPath, 'utf8'),
+      '# 已有手工精调大纲\n\n### CASE-001 原有用例\n',
+    )
+    const manifestPath = path.join(ctx.tree.outlinesDir, 'outlines.manifest.json')
+    if (fs.existsSync(manifestPath)) {
+      const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'))
+      assert.equal(manifest.outlines?.['existing-outline.md'], undefined)
+    }
+  } finally {
+    await ctx.cleanup()
+  }
+})
+
+test('agent-mcp outlines.generate 非数字 requirementCode 与 taskKey 准确写入 manifest', async () => {
+  const ctx = await boot()
+  try {
+    const response = await fetch(`${ctx.http.baseUrl}/api/plugins/${ID}/outlines/generate`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        title: '任务大纲',
+        name: 'task-outline.md',
+        requirementId: 'R99002',
+        taskKey: 'repo::12-21-sample',
+        targetUrl: 'https://app.test/#/items',
+        wait: true,
+        engine: 'agent-mcp',
+      }),
+    })
+    assert.equal(response.status, 200)
+    const body = await response.json()
+    assert.deepEqual(body.outline.requirementIds, [])
+    assert.deepEqual(body.outline.requirementCodes, ['R99002'])
+    assert.deepEqual(body.outline.taskKeys, ['repo::12-21-sample'])
+  } finally {
+    await ctx.cleanup()
+  }
+})
+
+test('agent-mcp 运行存在 seed.spec.ts 时自动计算 seedHash，默认 gateRequireSeedHash=true 可晋升 stable', async () => {
+  const ctx = await boot({
+    overrides: {
+      curatedGateMinCases: 1,
+    },
+  })
+  try {
+    const e2eDir = path.join(ctx.repo, 'tests', 'e2e')
+    fs.mkdirSync(e2eDir, { recursive: true })
+    fs.writeFileSync(path.join(e2eDir, 'seed.spec.ts'), '// seed v1\n', 'utf8')
+
+    const created = await fetch(`${ctx.http.baseUrl}/api/plugins/${ID}/runs`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ...authedRun, noRun: false }),
+    })
+    const { run } = await created.json()
+    const final = await ctx.waitRun(run.id)
+    assert.ok(final.fixtures?.seedHash, '未基于 seed.spec.ts 计算 seedHash')
+
+    await waitFor(
+      async () => {
+        const res = await fetch(
+          `${ctx.http.baseUrl}/api/plugins/${ID}/gates?subject=${encodeURIComponent(final.stateKey)}`,
+        ).then((r) => r.json())
+        return res?.gate && !res.gate.derived
+      },
+      { timeoutMs: 5000, intervalMs: 30 },
+    )
+    await fetch(`${ctx.http.baseUrl}/api/plugins/${ID}/gates/review`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ subject: final.stateKey, actor: 'tester', requestId: 'seed-r1' }),
+    })
+    const pro = await fetch(`${ctx.http.baseUrl}/api/plugins/${ID}/gates/promote`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ subject: final.stateKey, actor: 'tester', requestId: 'seed-p1' }),
+    })
+    assert.equal(pro.status, 200, await pro.clone().text())
+    const proBody = await pro.json()
+    assert.equal(proBody.gate.state, 'stable')
+  } finally {
+    await ctx.cleanup()
+  }
+})
+
+test('agent-mcp runs.resume action=cases：按真实 CASE 编号重跑（含 manual 间隔）并复用其它 spec', async () => {
+  const ctx = await boot()
+  try {
+    const mixedOutline = [
+      '# 混合用例大纲',
+      '',
+      '### CASE-001 手工前置',
+      '- manual',
+      '',
+      '### CASE-002 自动用例 A',
+      '- automatable',
+      '',
+      '### CASE-003 手工检查',
+      '- manual',
+      '',
+      '### CASE-004 自动用例 B',
+      '- automatable',
+      '',
+    ].join('\n')
+    fs.writeFileSync(path.join(ctx.tree.outlinesDir, 'mixed.md'), mixedOutline, 'utf8')
+
+    const first = await fetch(`${ctx.http.baseUrl}/api/plugins/${ID}/runs`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        requirementId: '99003',
+        outline: 'mixed.md',
+        targetUrl: 'https://app.test/#/items',
+        noRun: true,
+        engine: 'agent-mcp',
+      }),
+    }).then((r) => r.json())
+    await ctx.waitRun(first.run.id)
+
+    const beforeHistory = await ctx.history()
+    assert.equal(beforeHistory.length, 2)
+
+    // CASE-001/003 是 manual，onlyCases:[4] 必须准确重跑 CASE-004 且复用 CASE-002
+    const resumed = await fetch(`${ctx.http.baseUrl}/api/plugins/${ID}/runs/resume`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        id: first.run.id,
+        action: 'cases',
+        caseIndexes: [4],
+      }),
+    })
+    assert.equal(resumed.status, 200, await resumed.clone().text())
+    const resumedBody = await resumed.json()
+    const secondFinal = await ctx.waitRun(resumedBody.run.id)
+    assert.equal(secondFinal.casePlan.cases.find((c) => c.id === 'CASE-002').state, 'reused')
+    assert.equal(secondFinal.casePlan.cases.find((c) => c.id === 'CASE-004').state, 'generated')
+
+    const afterHistory = await ctx.history()
+    assert.equal(afterHistory.length, 3, '应只新增 1 次 CASE-004 生成调用')
+    assert.match(afterHistory[2].label, /CASE-004/)
+  } finally {
+    await ctx.cleanup()
+  }
+})
+
+test('agent-mcp runs.resume only-failed 与 healRun：精确重跑失败 CASE、纳入 reused spec 并刷新门禁质量', async () => {
+  const customDir = fs.mkdtempSync(path.join(tmpdir(), 'custom-pw-'))
+  const controlFile = path.join(customDir, 'mode.json')
+  const customPw = path.join(customDir, 'pw.js')
+  fs.writeFileSync(controlFile, JSON.stringify({ failCase2: true }), 'utf8')
+  fs.writeFileSync(
+    customPw,
+    `#!/usr/bin/env node
+import fs from 'node:fs'
+const control = JSON.parse(fs.readFileSync(${JSON.stringify(controlFile)}, 'utf8'))
+const specs = process.argv.slice(2).filter((arg) => arg.endsWith('.spec.ts'))
+const suites = specs.map((spec) => {
+  const failed = control.failCase2 && spec.includes('CASE-002')
+  const id = spec.includes('CASE-002') ? 'CASE-002' : 'CASE-001'
+  return {
+    title: spec,
+    file: spec,
+    specs: [{
+      title: id + ' 检查',
+      ok: !failed,
+      tests: [{ results: [{ status: failed ? 'failed' : 'passed', duration: 50 }] }],
+    }],
+  }
+})
+const hasFail = suites.some((s) => !s.specs[0].ok)
+process.stdout.write(JSON.stringify({ suites, stats: { expected: specs.length, unexpected: hasFail ? 1 : 0, skipped: 0 } }))
+process.exitCode = hasFail ? 1 : 0
+`,
+    'utf8',
+  )
+  fs.chmodSync(customPw, 0o755)
+
+  const ctx = await boot({
+    overrides: {
+      playwrightBin: customPw,
+      gateRequireSeedHash: false,
+      curatedGateMinCases: 1,
+    },
+  })
+  try {
+    const dualOutline = [
+      '# 双用例大纲',
+      '',
+      '### CASE-001 用例一',
+      '- automatable',
+      '',
+      '### CASE-002 用例二',
+      '- automatable',
+      '',
+    ].join('\n')
+    fs.writeFileSync(path.join(ctx.tree.outlinesDir, 'dual.md'), dualOutline, 'utf8')
+
+    // 第一轮：CASE-001 通过，CASE-002 失败
+    const first = await fetch(`${ctx.http.baseUrl}/api/plugins/${ID}/runs`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        requirementId: '99004',
+        outline: 'dual.md',
+        targetUrl: 'https://app.test/#/items',
+        noRun: false,
+        engine: 'agent-mcp',
+      }),
+    }).then((r) => r.json())
+    const firstFinal = await ctx.waitRun(first.run.id)
+    assert.equal(firstFinal.status, 'failed')
+    assert.equal(firstFinal.casePlan.cases.find((c) => c.id === 'CASE-002').state, 'failed')
+
+    // only-failed：只重生成 CASE-002，CASE-001 保持 reused
+    const onlyFailed = await fetch(`${ctx.http.baseUrl}/api/plugins/${ID}/runs/resume`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id: first.run.id, action: 'only-failed' }),
+    })
+    assert.equal(onlyFailed.status, 200, await onlyFailed.clone().text())
+    const secondRun = (await onlyFailed.json()).run
+    const secondFinal = await ctx.waitRun(secondRun.id)
+    assert.equal(secondFinal.casePlan.cases.find((c) => c.id === 'CASE-001').state, 'reused')
+    assert.equal(secondFinal.casePlan.cases.find((c) => c.id === 'CASE-002').state, 'failed')
+    assert.equal(secondFinal.status, 'failed')
+    assert.equal(secondFinal.quality.executionFailed, true)
+    assert.notEqual(secondFinal.quality.gate, 'passed')
+
+    const history = await ctx.history()
+    assert.equal(history.length, 3, 'only-failed 应只新拉起 1 次 CASE-002')
+    assert.match(history[2].label, /CASE-002/)
+
+    // 切换 Playwright 为通过，调用 healRun 修第二轮失败的 CASE-002：
+    // 验证既重跑 reused 的 CASE-001 + CASE-002（2 条），也刷新 run.quality.gate='passed' 从而通过 gates/review
+    fs.writeFileSync(controlFile, JSON.stringify({ failCase2: false }), 'utf8')
+    const healed = await fetch(`${ctx.http.baseUrl}/api/plugins/${ID}/runs/heal`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id: secondFinal.id, caseId: 'CASE-002' }),
+    })
+    assert.equal(healed.status, 200, await healed.clone().text())
+    const healedFinal = await fetch(
+      `${ctx.http.baseUrl}/api/plugins/${ID}/run?id=${secondFinal.id}`,
+    ).then((r) => r.json())
+    assert.equal(healedFinal.run.caseResults.length, 2, 'heal 重跑应包含 reused 的 CASE-001')
+    assert.equal(healedFinal.run.quality.gate, 'passed', 'heal 后应重算 run.quality')
+
+    const rev = await fetch(`${ctx.http.baseUrl}/api/plugins/${ID}/gates/review`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ subject: secondFinal.stateKey, actor: 'tester', requestId: 'heal-rev' }),
+    })
+    assert.equal(rev.status, 200, await rev.clone().text())
+    const revBody = await rev.json()
+    assert.equal(revBody.gate.state, 'reviewed')
+  } finally {
+    await ctx.cleanup()
+    fs.rmSync(customDir, { recursive: true, force: true })
+  }
+})
+
+test('outlines.list 忽略 .planner-draft-* 等隐藏草稿文件', async () => {
+  const ctx = await boot()
+  try {
+    fs.writeFileSync(
+      path.join(ctx.tree.outlinesDir, '.planner-draft-1234.md'),
+      '# 草稿\n\n### CASE-001 x\n',
+      'utf8',
+    )
+    const { outlines } = await fetch(`${ctx.http.baseUrl}/api/plugins/${ID}/outlines`).then((r) =>
+      r.json(),
+    )
+    assert.ok(!outlines.some((item) => item.name.startsWith('.')))
+  } finally {
+    await ctx.cleanup()
+  }
+})
+
+test('agent-mcp stage=generate 暂停后 runs.resume next 续跑 execute 并固化，regenerate 全量重生成', async () => {
+  const ctx = await boot()
+  try {
+    const genRes = await fetch(`${ctx.http.baseUrl}/api/plugins/${ID}/runs`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ...authedRun, stage: 'generate', noRun: false }),
+    })
+    assert.equal(genRes.status, 202)
+    const { run } = await genRes.json()
+    let pausedRun = null
+    await waitFor(
+      async () => {
+        const res = await fetch(`${ctx.http.baseUrl}/api/plugins/${ID}/run?id=${run.id}`).then((r) =>
+          r.json(),
+        )
+        pausedRun = res.run
+        return res.run?.status === 'paused'
+      },
+      { timeoutMs: 10_000, intervalMs: 30 },
+    )
+    assert.equal(pausedRun.paused, true)
+    assert.equal(pausedRun.nextStage, 'execute')
+    assert.equal(pausedRun.coverageBasis, 'static')
+    assert.equal(pausedRun.statePath, '')
+
+    // next：直接复用已生成的 spec 进 execute，不再调 Generator
+    const nextRes = await fetch(`${ctx.http.baseUrl}/api/plugins/${ID}/runs/resume`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id: run.id, action: 'next' }),
+    })
+    assert.equal(nextRes.status, 200, await nextRes.clone().text())
+    const nextBody = await nextRes.json()
+    const nextFinal = await ctx.waitRun(nextBody.run.id)
+    assert.equal(nextFinal.coverageBasis, 'executed')
+    assert.equal(nextFinal.solidify.state, 'solidified')
+    assert.equal((await ctx.history()).length, 1, 'next 续跑 execute 不应再次拉起 Generator')
+
+    // regenerate：即使 spec 已在磁盘上，也要重新拉起 Generator 全量重生成
+    const regenRes = await fetch(`${ctx.http.baseUrl}/api/plugins/${ID}/runs/resume`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id: nextFinal.id, action: 'regenerate' }),
+    })
+    assert.equal(regenRes.status, 200, await regenRes.clone().text())
+    const regenBody = await regenRes.json()
+    const regenFinal = await ctx.waitRun(regenBody.run.id)
+    assert.equal(regenFinal.solidify.state, 'solidified')
+    assert.equal((await ctx.history()).length, 2, 'regenerate 应重新拉起 Generator')
+  } finally {
+    await ctx.cleanup()
+  }
+})
+
+test('agent-mcp taskKey 自动读取任务 prd.md 与 R 码反推、落盘 prdCoverage，且缺 CLI 时无 engine 参数自动走 agent-mcp', async () => {
+  const repoDir = fs.mkdtempSync(path.join(tmpdir(), 'trellis-prd-repo-'))
+  const taskDir = path.join(repoDir, '.trellis', 'tasks', '12-21-R99100-panel-prd')
+  fs.mkdirSync(taskDir, { recursive: true })
+  fs.writeFileSync(
+    path.join(taskDir, 'task.json'),
+    JSON.stringify({
+      title: 'R99100 任务面板自动读 PRD',
+      status: 'in_progress',
+      meta: { requirementId: '99100', route: '#/panel-prd' },
+    }),
+  )
+  fs.writeFileSync(
+    path.join(taskDir, 'prd.md'),
+    '# 需求\n\n- [ ] AC1：新建校验\n- [ ] AC2：编辑回显\n- [ ] F1：导出检查\n',
+  )
+
+  const ctx = await boot({
+    overrides: { engine: 'legacy-cli', scenarioRoot: '/nonexistent-cli' },
+    repositories: [{ id: 'demo-repo', name: 'demo-repo', path: repoDir }],
+  })
+  try {
+    // 即使默认引擎是 legacy-cli 且无 CLI，检测到 acp.dispatch 在线就应显示生成大纲入口并给出 outlineEngine='agent-mcp'
+    const defaults = await fetch(`${ctx.http.baseUrl}/api/plugins/${ID}/defaults`).then((r) =>
+      r.json(),
+    )
+    assert.equal(defaults.canGenerateOutline, true)
+    assert.equal(defaults.outlineEngine, 'agent-mcp')
+
+    const settings = await fetch(`${ctx.http.baseUrl}/api/plugins/${ID}/settings`).then((r) =>
+      r.json(),
+    )
+    assert.equal(settings.values.engine, 'legacy-cli')
+    assert.equal(settings.effective.engine, 'agent-mcp')
+    assert.equal(settings.effective.canGenerateOutline, true)
+
+    // GET /tasks 从标题 / 目录名反推 R 码需求编号
+    const tasksRes = await fetch(`${ctx.http.baseUrl}/api/plugins/${ID}/tasks`).then((r) =>
+      r.json(),
+    )
+    assert.equal(tasksRes.tasks[0]?.requirementCode, 'R99100')
+
+    // 模拟面板不手传 engine、不传 requirementText：仅传 taskKey 应自动切到 agent-mcp（不报 2005 缺 CLI）并反推 R99100
+    const genRes = await fetch(`${ctx.http.baseUrl}/api/plugins/${ID}/outlines/generate`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        taskKey: 'demo-repo::12-21-R99100-panel-prd',
+        name: 'panel-prd.md',
+        targetUrl: 'https://app.test/#/panel-prd',
+        wait: true,
+      }),
+    })
+    assert.equal(genRes.status, 200, await genRes.clone().text())
+    const genBody = await genRes.json()
+    assert.equal(genBody.source, 'agent-planner')
+    assert.deepEqual(genBody.prdCoverage?.required, ['AC1', 'AC2', 'F1'])
+    assert.equal(genBody.outline?.prdCoverage?.required?.length, 3)
+
+    const manifest = JSON.parse(
+      fs.readFileSync(path.join(ctx.tree.outlinesDir, 'outlines.manifest.json'), 'utf8'),
+    )
+    assert.deepEqual(manifest.outlines['panel-prd.md']?.prdCoverage?.required, ['AC1', 'AC2', 'F1'])
+    assert.deepEqual(manifest.outlines['panel-prd.md']?.requirementIds, ['99100'])
+    assert.deepEqual(manifest.outlines['panel-prd.md']?.requirementCodes, ['R99100'])
+    assert.equal(manifest.outlines['panel-prd.md']?.route, '#/panel-prd')
+
+    // 面板发 /runs 不传 engine 且无 CLI 时，也应自动回退到 agent-mcp（不报 2001 缺 CLI）
+    const runRes = await fetch(`${ctx.http.baseUrl}/api/plugins/${ID}/runs`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        taskKey: 'demo-repo::12-21-R99100-panel-prd',
+        outline: 'panel-prd.md',
+        targetUrl: 'https://app.test/#/panel-prd',
+        noRun: true,
+      }),
+    })
+    assert.equal(runRes.status, 202, await runRes.clone().text())
+    const { run } = await runRes.json()
+    assert.equal(run.engine, 'agent-mcp')
+    const finalRun = await ctx.waitRun(run.id)
+    assert.equal(finalRun.engine, 'agent-mcp')
+  } finally {
+    await ctx.cleanup()
+    fs.rmSync(repoDir, { recursive: true, force: true })
+  }
+})
+
+test('readTaskOutlineFiles 拦截 ../../ 路径逃逸，taskRequirementRef 从标题与目录回退抽取 R 码', () => {
+  const repoDir = fs.mkdtempSync(path.join(tmpdir(), 'trellis-traversal-'))
+  try {
+    const okDir = path.join(repoDir, '.trellis', 'tasks', '12-21-safe')
+    const outsideDir = path.join(repoDir, 'outside')
+    fs.mkdirSync(okDir, { recursive: true })
+    fs.mkdirSync(outsideDir, { recursive: true })
+    fs.writeFileSync(path.join(okDir, 'prd.md'), 'AC1 正常任务 PRD', 'utf8')
+    fs.writeFileSync(path.join(outsideDir, 'prd.md'), 'AC999 越界绝密内容', 'utf8')
+
+    const safeText = readTaskOutlineFiles(repoDir, '12-21-safe', { title: '安全任务' })
+    assert.match(safeText, /AC1 正常任务 PRD/)
+
+    const escapedText = readTaskOutlineFiles(repoDir, '../../outside', { title: '越界尝试' })
+    assert.doesNotMatch(escapedText, /AC999 越界绝密内容/)
+
+    assert.deepEqual(
+      taskRequirementRef({
+        title: '【任务】筛选优化',
+        relativeDir: '12-21-R35999-filter',
+        meta: {},
+      }),
+      { requirementId: '', requirementCode: 'R35999' },
+    )
+  } finally {
+    fs.rmSync(repoDir, { recursive: true, force: true })
+  }
+})
+
+test('probeAcpDispatch 失败后启用 30s 负缓存，连续调用 defaults/settings 不重复探测', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'scenario-neg-cache-'))
+  const tree = writeAppTree(dir)
+  const failingAcpDir = path.join(dir, 'failing-acp')
+  fs.mkdirSync(failingAcpDir, { recursive: true })
+  fs.writeFileSync(
+    path.join(failingAcpDir, 'plugin.json'),
+    JSON.stringify({
+      id: 'failing-acp',
+      name: 'failing-acp',
+      version: '1.0.0',
+      apiVersion: 1,
+      permissions: ['capabilities:provide', 'http:route'],
+      provides: [
+        {
+          name: 'acp.dispatch',
+          version: '1.0.0',
+          methods: {
+            'status.get': { access: 'read' },
+            'runs.start': { access: 'write' },
+            'runs.get': { access: 'read' },
+            'runs.cancel': { access: 'write' },
+          },
+        },
+      ],
+    }),
+  )
+  const failingAcpPath = path.join(failingAcpDir, 'index.js')
+  fs.writeFileSync(
+    failingAcpPath,
+    `import { createPlugin } from ${JSON.stringify(
+      fileURLToPath(new URL('../../../packages/server/plugins/sdk.js', import.meta.url)),
+    )}
+export default createPlugin({
+  name: 'failing-acp',
+  version: '1.0.0',
+  apiVersion: 1,
+  permissions: ['capabilities:provide', 'http:route'],
+  async onStart(ctx) {
+    let statusCalls = 0
+    ctx.capabilities.register('acp.dispatch', {
+      'status.get': async () => {
+        statusCalls += 1
+        throw new Error('acp offline')
+      },
+      'runs.start': async () => ({}),
+      'runs.get': async () => ({}),
+      'runs.cancel': async () => ({}),
+    })
+    ctx.http.route('GET', '/count', async () => ({ statusCalls }))
+  },
+})
+`,
+  )
+  const harness = await createHarness({
+    plugins: [
+      { id: 'failing-acp', module: failingAcpPath, enabled: true, config: {} },
+      {
+        id: ID,
+        module: MODULE,
+        enabled: true,
+        config: appConfig({
+          dir,
+          ...tree,
+          overrides: {
+            workspaceDir: dir,
+            engine: 'legacy-cli',
+            scenarioRoot: '/nonexistent-cli',
+          },
+        }),
+      },
+    ],
+    hostVersion: '0.2.0',
+  })
+  const http = await startHttpServer(harness.runtime)
+  try {
+    const d1 = await fetch(`${http.baseUrl}/api/plugins/${ID}/defaults`).then((r) => r.json())
+    const d2 = await fetch(`${http.baseUrl}/api/plugins/${ID}/defaults`).then((r) => r.json())
+    const s1 = await fetch(`${http.baseUrl}/api/plugins/${ID}/settings`).then((r) => r.json())
+    assert.equal(d1.canGenerateOutline, false)
+    assert.equal(d2.canGenerateOutline, false)
+    assert.equal(s1.effective.canGenerateOutline, false)
+    const { statusCalls } = await fetch(`${http.baseUrl}/api/plugins/failing-acp/count`).then(
+      (r) => r.json(),
+    )
+    assert.equal(statusCalls, 1, '连续查询 defaults/settings 应命中 30s 负缓存，只探测一次')
+  } finally {
+    await http.close()
+    await harness.cleanup()
+    await rm(dir, { recursive: true, force: true })
   }
 })

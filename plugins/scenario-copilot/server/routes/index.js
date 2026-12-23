@@ -2,7 +2,7 @@ export function registerRoutes(ctx, api) {
   const {
     ASSETS, fs, path, PANEL_DIR, defaultsResult, listOutlines, config, generateOutline,
     saveOutline, resolveBatch, associateOutline, listBindings, listRuns, maxRuns, startRun,
-    summaryOf, runs, text, cancelRun, resumeRun, healRun, startHealJob, healJobResult, groups, groupSummary, startRegression,
+    summaryOf, runs, text, taskRequirementRef, cancelRun, resumeRun, healRun, startHealJob, healJobResult, groups, groupSummary, startRegression,
     getRegression, cancelRegression, regressionPreflight, settingsResult, setSettings,
     startOutlineJob, outlineJobResult, curatedPreflightResult, startCuratedRun, generationQueue,
     gateApi,
@@ -68,16 +68,27 @@ export function registerRoutes(ctx, api) {
       const tasks = await ctx.tasks.list({ includeArchived: true, scope: 'all' })
       const bindings = await listBindings()
       return {
-        tasks: tasks.map((task) => ({
-          taskKey: task.taskKey,
-          projectId: task.projectId,
-          projectName: task.projectName,
-          relativeDir: task.relativeDir,
-          title: task.title,
-          status: task.status,
-          archived: task.archived || task.relativeDir.startsWith('archive/'),
-          binding: bindings.get(task.taskKey) ?? null,
-        })),
+        tasks: tasks.map((task) => {
+          const meta = task.meta && typeof task.meta === 'object' ? task.meta : {}
+          const { requirementId, requirementCode } = taskRequirementRef(task)
+          return {
+            taskKey: task.taskKey,
+            projectId: task.projectId,
+            projectName: task.projectName,
+            relativeDir: task.relativeDir,
+            title: task.title,
+            status: task.status,
+            archived: task.archived || task.relativeDir.startsWith('archive/'),
+            requirementId,
+            requirementCode,
+            route:
+              text(meta.route) ||
+              text(meta.targetRoute) ||
+              text(meta.scenarioCopilot?.route) ||
+              text(meta.scenario?.route),
+            binding: bindings.get(task.taskKey) ?? null,
+          }
+        }),
       }
     })
 

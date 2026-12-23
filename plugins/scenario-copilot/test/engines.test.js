@@ -14,6 +14,7 @@ import {
   buildHealerPrompt,
   buildPlannerPrompt,
   buildPlaywrightMcpServer,
+  checkPrdCoverage,
   createAgentMcpEngine,
   outlineSeedNotes,
   parseHealOutcome,
@@ -179,6 +180,32 @@ test('agent-mcp：MCP server 与三类 Agent prompt 的关键约束', () => {
   assert.match(planner, /planner_setup_page/)
   assert.match(planner, /#\/a/)
 
+  const longPrd = `${'需求背景文本填充段落。\n'.repeat(2500)}\nAC99 最后一条验收点`
+  assert.ok(longPrd.length > 20_000, '测试夹具需超过旧 16k 阈值以验证 40k 上限')
+  const longPlanner = buildPlannerPrompt({ prdText: longPrd, targetUrl: 'https://app.test' })
+  assert.match(longPlanner, /AC99 最后一条验收点/)
+
+  const over40kPrd = `${'A'.repeat(40_500)}\nAC100 超出上限验收点`
+  const cappedPlanner = buildPlannerPrompt({ prdText: over40kPrd, targetUrl: 'https://app.test' })
+  assert.doesNotMatch(cappedPlanner, /AC100 超出上限验收点/)
+
+  const cov = checkPrdCoverage(
+    [
+      'AC1 登录',
+      '- [ ] AC-2：列表筛选（checkbox 风格）',
+      '- [x] **AC3** 详情',
+      '| AC4 | 表格验收点 |',
+      '系统应支持 AC5 导出操作',
+      '- [ ] F1：配置校验',
+      '[F3] 导出',
+      '升级到 F5 版本，接口 /api/AC2，防火墙 F 1 规则',
+    ].join('\n'),
+    '### CASE-001 [AC1][AC2][AC4] 登录与列表\n- automatable',
+  )
+  assert.deepEqual(cov.required, ['AC1', 'AC2', 'AC3', 'AC4', 'AC5', 'F1', 'F3'])
+  assert.deepEqual(cov.covered, ['AC1', 'AC2', 'AC4'])
+  assert.deepEqual(cov.missing, ['AC3', 'AC5', 'F1', 'F3'])
+
   const generator = buildGeneratorPrompt({
     caseId: 'CASE-001',
     caseTitle: '列表',
@@ -187,6 +214,7 @@ test('agent-mcp：MCP server 与三类 Agent prompt 的关键约束', () => {
   })
   assert.match(generator, /generator_write_test/)
   assert.match(generator, /\/e2e\/case-001\.spec\.ts/)
+  assert.match(generator, /test\('CASE-001 \.\.\.'/)
   assert.match(generator, /禁止写死 URL 与账号/)
 
   const healer = buildHealerPrompt({
