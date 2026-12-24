@@ -10,6 +10,7 @@ import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
   buildCuratedCommand,
+  computeSeedHash,
   parsePlaywrightJson,
   playwrightConfigOf,
   resolvePlaywrightBin,
@@ -20,7 +21,9 @@ import {
   buildPlannerPrompt,
   checkPrdCoverage,
   createAgentMcpEngine,
+  outlineExplorationNotes,
   outlineSeedNotes,
+  parseGeneratorOutcome,
   parseHealOutcome,
   parsePlanCases,
 } from './agent-mcp.js'
@@ -33,6 +36,37 @@ function caseNumberOf(caseId, fallbackIndex) {
     if (Number.isInteger(value) && value > 0) return value
   }
   return fallbackIndex
+}
+
+function caseFingerprint(item) {
+  return createHash('sha256')
+    .update(`${String(item?.id || '')}\n${String(item?.title || '')}\n${String(item?.body || '')}`)
+    .digest('hex')
+    .slice(0, 12)
+}
+
+function caseHashesPath(caseDir) {
+  return path.join(caseDir, '.case-hashes.json')
+}
+
+function readCaseHashes(caseDir) {
+  try {
+    const file = caseHashesPath(caseDir)
+    if (!fs.existsSync(file)) return {}
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'))
+    return parsed && typeof parsed === 'object' ? parsed : {}
+  } catch {
+    return {}
+  }
+}
+
+function writeCaseHashes(caseDir, hashes) {
+  try {
+    fs.mkdirSync(caseDir, { recursive: true })
+    fs.writeFileSync(caseHashesPath(caseDir), `${JSON.stringify(hashes, null, 2)}\n`, 'utf8')
+  } catch {
+    // 忽略哈希索引落盘失败，不阻塞主流程
+  }
 }
 
 export function createAgentRunner({
@@ -202,10 +236,12 @@ export function createAgentRunner({
     if (input.onlyFailed && !failedIdsSet) {
       throw ctx.error(2013, '未能从失败记录中匹配到具体的 CASE 编号，无法仅重跑失败用例')
     }
+    const savedHashes = readCaseHashes(caseDir)
     const reuseOnly = Boolean(input.resume && stage === 'execute' && !onlyCasesSet && !input.onlyFailed)
     const casePlan = cases.map((item, idx) => {
       const specPath =
         item.status === 'automatable' ? path.join(caseDir, `${slugify(item.id)}.spec.ts`) : ''
+      const hash = item.status === 'automatable' ? caseFingerprint(item) : ''
       let state =
         item.status === 'automatable'
           ? 'pending'
@@ -214,14 +250,16 @@ export function createAgentRunner({
             : 'unsupported'
       if (item.status === 'automatable') {
         const specExists = fs.existsSync(specPath) && fs.statSync(specPath).size > 0
+        const recordedHash = text(savedHashes[item.id])
+        const specFresh = specExists && (!recordedHash || recordedHash === hash)
         const caseNum = caseNumberOf(item.id, idx + 1)
         let shouldGenerate = true
         if (reuseOnly) {
-          shouldGenerate = !specExists
+          shouldGenerate = !specFresh
         } else if (onlyCasesSet) {
-          shouldGenerate = onlyCasesSet.has(caseNum) || !specExists
+          shouldGenerate = onlyCasesSet.has(caseNum) || !specFresh
         } else if (failedIdsSet) {
-          shouldGenerate = failedIdsSet.has(item.id.toUpperCase()) || !specExists
+          shouldGenerate = failedIdsSet.has(item.id.toUpperCase()) || !specFresh
         }
         if (!shouldGenerate) state = 'reused'
       }
@@ -231,6 +269,7 @@ export function createAgentRunner({
         status: item.status,
         state,
         specPath,
+        hash,
         attempts: 0,
         error: '',
       }
@@ -326,18 +365,7 @@ export function createAgentRunner({
 
   /** 为 agent-mcp 运行计算 seedHash（基于 seed.spec.ts 与可选 fixtures.json 内容），支撑 gateRequireSeedHash 默认门禁。 */
   function computeAgentSeedHash({ seedPath = '', fixturesPath = '' } = {}) {
-    const parts = []
-    for (const candidate of [seedPath, fixturesPath]) {
-      const file = text(candidate)
-      if (!file || !fs.existsSync(file)) continue
-      try {
-        parts.push(`${path.basename(file)}:${fs.readFileSync(file, 'utf8')}`)
-      } catch {
-        // 忽略不可读文件
-      }
-    }
-    if (!parts.length) return ''
-    return createHash('sha256').update(parts.join('\n')).digest('hex').slice(0, 16)
+    return computeSeedHash([text(seedPath), text(fixturesPath)])
   }
 
   function updateCasePlan(run, caseId, patch) {
@@ -440,83 +468,141 @@ export function createAgentRunner({
     const e2eDir = text(plan.e2eDir) || agentE2eDir()
     const outline = fs.readFileSync(text(plan.outlinePath), 'utf8')
     const seedNotes = outlineSeedNotes(outline)
+    const explorationNotes = outlineExplorationNotes(outline)
     const seedPath = text(plan.seedPath)
+    const pwConfigPath = text(config.playwrightConfigPath) || playwrightConfigOf(e2eDir)
     const glob = relativeGlob(repoRoot, e2eDir)
     const pendingCases = (run.casePlan?.cases || []).filter((item) => item.state === 'pending')
     const cases = (run.casePlan?.cases || []).filter((item) => item.status === 'automatable')
+    const caseDir = pendingCases[0]?.specPath
+      ? path.dirname(pendingCases[0].specPath)
+      : path.join(e2eDir, slugify(outlineStem(plan.outlineName || run.outline || 'cases')))
+    const caseHashes = readCaseHashes(caseDir)
     const content = fs.existsSync(text(plan.outlinePath)) ? outline : ''
     const detailOf = (caseId) => {
       const match = parsePlanCases(content).find((item) => item.id === caseId)
       return match?.body || ''
     }
     run.agentRunIds = Array.isArray(run.agentRunIds) ? run.agentRunIds : []
+    run.activeAcpRunIds = []
     run.activeAcpRunId = ''
-    try {
-      for (const item of pendingCases) {
-        if (run.cancelRequested) {
-          finish(run, 'cancelled', null, null)
-          return null
-        }
-        let succeeded = false
-        const maxAttempts = Math.max(1, Number(config.agentMaxGenerateAttempts) || 1)
-        for (let attempt = 1; attempt <= maxAttempts && !succeeded; attempt += 1) {
-          updateCasePlan(run, item.id, {
-            state: 'generating',
-            attempts: (item.attempts || 0) + 1,
-            error: '',
+    const rawConcurrency = Number(run.input?.caseConcurrency) || Number(config.agentCaseConcurrency) || 1
+    const caseConcurrency = Math.max(1, Math.min(4, Math.round(rawConcurrency)))
+    const maxAttempts = Math.max(1, Number(config.agentMaxGenerateAttempts) || 1)
+    async function runOneCase(item) {
+      if (run.cancelRequested) return
+      let succeeded = false
+      for (let attempt = 1; attempt <= maxAttempts && !succeeded; attempt += 1) {
+        if (run.cancelRequested) return
+        updateCasePlan(run, item.id, {
+          state: 'generating',
+          attempts: (item.attempts || 0) + 1,
+          error: '',
+        })
+        fs.mkdirSync(path.dirname(item.specPath), { recursive: true })
+        const relativeSpec = relativeGlob(repoRoot, item.specPath)
+        let startedAcpId = ''
+        let record = null
+        try {
+          const session = await engine.runSession({
+            label: `${run.id}:${item.id}`,
+            prompt: buildGeneratorPrompt({
+              caseId: item.id,
+              caseTitle: item.title,
+              caseBody: detailOf(item.id),
+              targetUrl: plan.targetUrl,
+              seedPath,
+              specPath: item.specPath,
+              e2eDir: glob || e2eDir,
+              seedNotes,
+              explorationNotes,
+              attempt,
+            }),
+            cwd: repoRoot,
+            allowedWriteGlobs: glob ? [`${glob}/**`, relativeSpec] : [],
+            env: buildAgentEnv(plan.targetUrl),
+            configPath: pwConfigPath,
+            onRunStarted: ({ runId: acpRunId, label, cwd }) => {
+              startedAcpId = acpRunId
+              run.activeAcpRunId = acpRunId
+              if (!run.activeAcpRunIds.includes(acpRunId)) run.activeAcpRunIds.push(acpRunId)
+              run.agentRunIds.push(acpRunId)
+              ctx.log.info('scenario-copilot 启动 Agent 会话', { runId: acpRunId, label, cwd })
+            },
           })
-          fs.mkdirSync(path.dirname(item.specPath), { recursive: true })
-          const relativeSpec = relativeGlob(repoRoot, item.specPath)
-          let record = null
-          try {
-            const session = await engine.runSession({
-              label: `${run.id}:${item.id}`,
-              prompt: buildGeneratorPrompt({
-                caseId: item.id,
-                caseTitle: item.title,
-                caseBody: detailOf(item.id),
-                targetUrl: plan.targetUrl,
-                seedPath,
-                specPath: item.specPath,
-                e2eDir: glob || e2eDir,
-                seedNotes,
-                attempt,
-              }),
-              cwd: repoRoot,
-              allowedWriteGlobs: glob ? [`${glob}/**`, relativeSpec] : [],
-              env: buildAgentEnv(plan.targetUrl),
-              onRunStarted: ({ runId: acpRunId, label, cwd }) => {
-                run.activeAcpRunId = acpRunId
-                run.agentRunIds.push(acpRunId)
-                ctx.log.info('scenario-copilot 启动 Agent 会话', { runId: acpRunId, label, cwd })
-              },
-            })
-            record = session.record
-          } finally {
-            run.activeAcpRunId = ''
+          record = session.record
+        } finally {
+          if (startedAcpId) {
+            run.activeAcpRunIds = run.activeAcpRunIds.filter((id) => id !== startedAcpId)
           }
-          if (run.cancelRequested) {
-            finish(run, 'cancelled', null, null)
-            return null
-          }
-          const exists =
-            fs.existsSync(item.specPath) && fs.statSync(item.specPath).size > 0
-          appendLog(
-            run,
-            `\n[scenario-copilot] ${item.id} 生成会话 ${record?.status || 'unknown'}${
-              exists ? '，spec 已落盘' : '，spec 未落盘'
-            }\n`,
-          )
-          if (record?.status === 'succeeded' && exists) {
-            succeeded = true
-            updateCasePlan(run, item.id, { state: 'generated', error: '' })
-          } else {
-            updateCasePlan(run, item.id, {
-              error: text(record?.error) || text(record?.status) || 'spec 未落盘',
-            })
-          }
+          run.activeAcpRunId = run.activeAcpRunIds[run.activeAcpRunIds.length - 1] || ''
         }
-        if (!succeeded) updateCasePlan(run, item.id, { state: 'failed' })
+        if (run.cancelRequested) return
+        const exists = fs.existsSync(item.specPath) && fs.statSync(item.specPath).size > 0
+        const genOutcome = parseGeneratorOutcome(record?.summary || '')
+        const isEarlyBlocked =
+          record?.status === 'succeeded' &&
+          (genOutcome.outcome === 'product-bug' || genOutcome.outcome === 'precondition-unmet')
+        appendLog(
+          run,
+          `\n[scenario-copilot] ${item.id} 生成会话 ${record?.status || 'unknown'}${
+            isEarlyBlocked
+              ? `（提前退出：${genOutcome.outcome}${genOutcome.reason ? ` · ${genOutcome.reason}` : ''}）`
+              : exists
+                ? '，spec 已落盘'
+                : '，spec 未落盘'
+          }\n`,
+        )
+        if (isEarlyBlocked) {
+          const reason = genOutcome.reason || genOutcome.outcome
+          updateCasePlan(run, item.id, { state: 'blocked', error: reason })
+          if (genOutcome.outcome === 'product-bug') {
+            const list = Array.isArray(run.failures) ? run.failures : []
+            run.failures = [
+              ...list.filter((entry) => entry.stepId !== item.id),
+              {
+                testTitle: `${item.id} ${item.title}`.trim(),
+                category: 'PRODUCT_BUG',
+                owner: 'product',
+                reason,
+                stepId: item.id,
+                errorMessage: reason,
+                hasTrace: false,
+                hasErrorContext: false,
+                lastPass: '',
+              },
+            ]
+          }
+          break
+        }
+        if (record?.status === 'succeeded' && exists) {
+          succeeded = true
+          if (item.hash) {
+            caseHashes[item.id] = item.hash
+            writeCaseHashes(caseDir, caseHashes)
+          }
+          updateCasePlan(run, item.id, { state: 'generated', error: '' })
+        } else {
+          updateCasePlan(run, item.id, {
+            error: text(record?.error) || text(record?.status) || 'spec 未落盘',
+          })
+        }
+      }
+      if (!succeeded && item.state !== 'blocked') updateCasePlan(run, item.id, { state: 'failed' })
+    }
+    try {
+      let cursor = 0
+      const workers = Array.from({ length: Math.min(caseConcurrency, pendingCases.length) }, async () => {
+        while (cursor < pendingCases.length && !run.cancelRequested) {
+          const currentIndex = cursor
+          cursor += 1
+          await runOneCase(pendingCases[currentIndex])
+        }
+      })
+      await Promise.all(workers)
+      if (run.cancelRequested) {
+        finish(run, 'cancelled', null, null)
+        return null
       }
       const generated = cases.filter((item) => item.state === 'generated' || item.state === 'reused')
       run.solidify = { state: 'pending', curatedRunId: '', cases: [] }
@@ -548,7 +634,9 @@ export function createAgentRunner({
           }
         }
       } else if (generated.length < cases.length) {
-        exitCode = 1
+        // 未生成 spec 的用例里，blocked 是合法终态（Generator 已取证并落 fixme）。
+        const blockedCount = cases.filter((item) => item.state === 'blocked').length
+        exitCode = generated.length + blockedCount === cases.length && blockedCount > 0 ? 0 : 1
       }
       const caseResults =
         Array.isArray(run.caseResults) && run.caseResults.length
@@ -562,7 +650,7 @@ export function createAgentRunner({
                     ? 'skipped'
                     : item.state === 'generating'
                       ? 'failed'
-                      : item.state === 'pending'
+                      : item.state === 'pending' || item.state === 'blocked'
                         ? 'skipped'
                         : 'failed',
               }))
@@ -600,12 +688,17 @@ export function createAgentRunner({
         )
         .digest('hex')
         .slice(0, 16)
+      // blocked（product-bug / precondition-unmet）是合法终态：Generator 已给出取证结论并落盘
+      // test.fixme spec，不算失败。只要求「所有 automatable 用例都落地成 generated/reused/blocked」，
+      // 且实际执行的结果里没有 failed（skipped 只来自 blocked 的 fixme 用例）。
+      const blockedCases = cases.filter((item) => item.state === 'blocked')
+      const resolvedCases = generated.length + blockedCases.length === cases.length
+      const failedResults = caseResults.filter((item) => item.status === 'failed')
       const allPassed =
         actuallyExecuted &&
-        generated.length === cases.length &&
+        resolvedCases &&
         caseResults.length > 0 &&
-        passedCases === caseResults.length &&
-        run.caseResults.every((item) => item.status === 'passed')
+        failedResults.length === 0
       const acceptanceId = run.acceptedParsed
         ? recordCuratedAcceptance(run, {
             specs: generated.map((item) => path.relative(e2eDir, item.specPath)),
@@ -615,8 +708,16 @@ export function createAgentRunner({
         : ''
       run.curatedRunId = acceptanceId
       const unverifiedOk = (run.noRun || run.stage === 'generate') && exitCode === 0
+      const solidifyState = unverifiedOk
+        ? 'pending'
+        : allPassed && exitCode === 0
+          ? blockedCases.length
+            ? 'blocked'
+            : 'solidified'
+          : 'failed'
       run.solidify = {
-        state: allPassed && exitCode === 0 ? 'solidified' : unverifiedOk ? 'pending' : 'failed',
+        state: solidifyState,
+        blockedCases: blockedCases.map((item) => item.id),
         curatedRunId: acceptanceId,
         cases: (run.casePlan?.cases || [])
           .filter((item) => item.status === 'automatable')
@@ -636,9 +737,9 @@ export function createAgentRunner({
           ? null
           : playwrightSkipped
             ? '未找到 Playwright，无法完成验收执行'
-            : `agent-mcp 固化未完成：${generated.length}/${cases.length} 个 CASE 生成成功，${
-                caseResults.filter((item) => item.status !== 'passed').length
-              } 个用例未通过验收`
+            : `agent-mcp 固化未完成：${generated.length}/${cases.length} 个 CASE 生成成功${
+                blockedCases.length ? `，${blockedCases.length} 个阻塞` : ''
+              }，${caseResults.filter((item) => item.status === 'failed').length} 个用例未通过验收`
       finish(run, exitCode === 0 ? 'succeeded' : 'failed', exitCode, error)
       return null
     } catch (error) {
@@ -759,6 +860,7 @@ export function createAgentRunner({
       cwd: repoRoot,
       allowedWriteGlobs: relativeSpec ? [relativeSpec] : [],
       env: buildAgentEnv(targetUrl),
+      configPath: text(config.playwrightConfigPath) || playwrightConfigOf(agentE2eDir()),
       timeoutMs: Number(config.agentRunTimeoutMs) || undefined,
     })
     const parsed = parseHealOutcome(record?.summary || '')
@@ -942,6 +1044,7 @@ export function createAgentRunner({
           allowedWriteGlobs: relDirectory ? [`${relDirectory}/*.md`, `${relDirectory}/**/*.md`] : [],
           timeoutMs: Number(config.outlineTimeoutMs) || undefined,
           env: buildAgentEnv(targetUrl),
+          configPath: text(config.playwrightConfigPath) || playwrightConfigOf(e2eDir),
         })
         record = session.record
       } catch (error) {
@@ -1105,9 +1208,13 @@ export function createAgentRunner({
 
   /** 只取消指定 run 当前正在运行的 ACP 会话，避免误杀并发中的其他任务。 */
   async function cancelAgentRun(run) {
+    if (!agentEngineInstance) return
+    const ids = new Set(Array.isArray(run?.activeAcpRunIds) ? run.activeAcpRunIds : [])
     const activeId = text(run?.activeAcpRunId)
-    if (!activeId || !agentEngineInstance) return
-    await agentEngineInstance.cancel(activeId)
+    if (activeId) ids.add(activeId)
+    for (const id of ids) {
+      await agentEngineInstance.cancel(id)
+    }
   }
 
   async function dispose() {

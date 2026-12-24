@@ -26,8 +26,17 @@ export default createPlugin({
         const prompt = String(params.prompt || '')
         const runId = `fake-${history.length + 1}`
         const label = String(params.label || '')
-        const isHeal = /"outcome"\s*:/.test(prompt)
+        const isHeal =
+          /Playwright Test Healer/.test(prompt) ||
+          (/"outcome"\s*:/.test(prompt) && !/最终产物文件/.test(prompt))
         const isPlanner = /planner_save_plan/.test(prompt) || /planner_setup_page/.test(prompt)
+        // 按 CASE 指定提前退出结果，用于「部分 blocked + 部分生成成功」的混合场景。
+        const perCaseOutcome = (text) => {
+          const map = config.generatorOutcomeByCase
+          if (!map || typeof map !== 'object') return ''
+          const matched = /CASE：(CASE-\d+)/.exec(text)
+          return matched ? String(map[matched[1]] || '') : ''
+        }
         let status = 'succeeded'
         let summary = ''
         let error = ''
@@ -67,6 +76,12 @@ export default createPlugin({
           if (config.failGeneration) {
             status = 'failed'
             error = 'generator session failed'
+          } else if (perCaseOutcome(prompt)) {
+            summary = `{"outcome":"${perCaseOutcome(prompt)}","reason":"按 CASE 指定的提前退出（测试夹具）"}`
+          } else if (config.generatorOutcome === 'product-bug') {
+            summary = '{"outcome":"product-bug","reason":"maxlength 截断导致超长校验不可达"}'
+          } else if (config.generatorOutcome === 'precondition-unmet') {
+            summary = '{"outcome":"precondition-unmet","reason":"测试数据不足两页且禁止改 seed"}'
           } else if (match) {
             fs.mkdirSync(path.dirname(match[1]), { recursive: true })
             fs.writeFileSync(

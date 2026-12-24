@@ -561,7 +561,24 @@ function applyCurated({ curated, rules, push }) {
   const flaky = num(curated.flaky) ?? 0
   const cases = Array.isArray(curated.caseResults) ? curated.caseResults : []
   const passed = cases.filter((item) => str(item.status) === 'passed').length
-  const failing = cases.filter((item) => str(item.status) !== 'passed')
+  // skipped（test.fixme / test.skip）不是通过也不是失败：单独计数并告警，
+  // 不能混进 failing 里让门禁报「用例失败」，也不能算进 passed 冒充 N/N。
+  const skipped = cases.filter((item) => str(item.status) === 'skipped')
+  const failing = cases.filter((item) => {
+    const status = str(item.status)
+    return status !== 'passed' && status !== 'skipped'
+  })
+  if (skipped.length) {
+    const titles = skipped
+      .slice(0, 3)
+      .map((item) => str(item.title))
+      .join('、')
+    push(
+      'curated-cases-skipped',
+      `curated 有 ${skipped.length} 个用例被跳过（test.fixme/skip，未真正执行）：${titles}`,
+      'warn',
+    )
+  }
   if (str(curated.status) !== 'succeeded' || unexpected > 0 || failing.length) {
     const detail = failing.length
       ? `：${failing

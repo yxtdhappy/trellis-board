@@ -1148,3 +1148,159 @@ export default createPlugin({
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+test('agent-mcp Generator 识别 product-bug 提前退出：不浪费第 2 次重试并透传探索观察', async () => {
+  const ctx = await boot({
+    acpConfig: { generatorOutcome: 'product-bug' },
+    overrides: { agentMaxGenerateAttempts: 2 },
+  })
+  try {
+    const outlineWithObs = [
+      '# 带探索观察的大纲',
+      '',
+      '## 探索观察',
+      '- 对话框选择器 `.weint-dialog.dialog-active`',
+      '',
+      '### CASE-001 名称超长提示',
+      '- automatable',
+      '',
+    ].join('\n')
+    fs.writeFileSync(path.join(ctx.tree.outlinesDir, 'obs.md'), outlineWithObs, 'utf8')
+
+    const res = await fetch(`${ctx.http.baseUrl}/api/plugins/${ID}/runs`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        ...authedRun,
+        outline: 'obs.md',
+        noRun: true,
+      }),
+    })
+    assert.equal(res.status, 202)
+    const { run } = await res.json()
+    const final = await ctx.waitRun(run.id)
+
+    const history = await ctx.history()
+    assert.equal(history.length, 1, 'product-bug 提前退出后不应浪费第 2 次 attempt 重试')
+    assert.match(history[0].prompt, /\.weint-dialog\.dialog-active/)
+    assert.equal(final.casePlan.cases[0].state, 'blocked')
+    assert.match(final.casePlan.cases[0].error, /maxlength 截断/)
+    assert.ok(
+      (final.failures || []).some((item) => item.category === 'PRODUCT_BUG' && item.stepId === 'CASE-001'),
+    )
+  } finally {
+    await ctx.cleanup()
+  }
+})
+
+test('agent-mcp Generator 部分 CASE 阻塞（blocked）时为合法终态：solidify=blocked 且 run 成功', async () => {
+  const ctx = await boot({
+    acpConfig: { generatorOutcomeByCase: { 'CASE-002': 'precondition-unmet' } },
+    overrides: { agentMaxGenerateAttempts: 1 },
+  })
+  try {
+    const mixedOutline = [
+      '# 混合终态大纲',
+      '',
+      '### CASE-001 列表筛选',
+      '- automatable',
+      '',
+      '### CASE-002 分页翻页',
+      '- automatable',
+      '',
+      '### CASE-003 编辑弹窗',
+      '- automatable',
+      '',
+    ].join('\n')
+    fs.writeFileSync(path.join(ctx.tree.outlinesDir, 'mixed.md'), mixedOutline, 'utf8')
+
+    const res = await fetch(`${ctx.http.baseUrl}/api/plugins/${ID}/runs`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ...authedRun, outline: 'mixed.md' }),
+    })
+    assert.equal(res.status, 202)
+    const { run } = await res.json()
+    const final = await ctx.waitRun(run.id)
+
+    const states = Object.fromEntries(
+      (final.casePlan?.cases || []).map((item) => [item.id, item.state]),
+    )
+    assert.deepEqual(states, {
+      'CASE-001': 'generated',
+      'CASE-002': 'blocked',
+      'CASE-003': 'generated',
+    })
+    // blocked 是取证终态，不是失败：不写 failed，也不该让整次 run 失败。
+    // Generator 的 run 恒为 experimental（验收看 curated），关键是 exitCode=0、无 error。
+    assert.equal(final.status, 'experimental')
+    assert.equal(final.exitCode, 0)
+    assert.equal(final.solidify.state, 'blocked')
+    assert.deepEqual(final.solidify.blockedCases, ['CASE-002'])
+    assert.equal(final.error, null)
+  } finally {
+    await ctx.cleanup()
+  }
+})
+
+test('agent-mcp 大纲用例正文变化时 .case-hashes.json 自动失效旧 spec，支持 caseConcurrency=2 并发生成', async () => {
+  const ctx = await boot()
+  try {
+    const outlineFile = path.join(ctx.tree.outlinesDir, 'evolving.md')
+    fs.writeFileSync(
+      outlineFile,
+      [
+        '# 演化大纲',
+        '',
+        '### CASE-001 列表查看',
+        '- automatable',
+        '1. 打开页面',
+        '',
+        '### CASE-002 关键字查询',
+        '- automatable',
+        '1. 输入关键字查询',
+        '',
+      ].join('\n'),
+      'utf8',
+    )
+    const r1 = await fetch(`${ctx.http.baseUrl}/api/plugins/${ID}/runs`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ...authedRun, outline: 'evolving.md', noRun: true, caseConcurrency: 2 }),
+    }).then((r) => r.json())
+    const f1 = await ctx.waitRun(r1.run.id)
+    assert.equal(f1.casePlan.cases.every((c) => c.state === 'generated'), true)
+    assert.equal((await ctx.history()).length, 2)
+
+    // 修改 CASE-002 正文但保持 CASE-001 不变，再 resume：CASE-001 应复用，CASE-002 应重新生成
+    fs.writeFileSync(
+      outlineFile,
+      [
+        '# 演化大纲',
+        '',
+        '### CASE-001 列表查看',
+        '- automatable',
+        '1. 打开页面',
+        '',
+        '### CASE-002 关键字查询',
+        '- automatable',
+        '1. 输入关键字查询并验证筛选重置',
+        '',
+      ].join('\n'),
+      'utf8',
+    )
+    const r2 = await fetch(`${ctx.http.baseUrl}/api/plugins/${ID}/runs`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ...authedRun, outline: 'evolving.md', noRun: true, resume: true }),
+    }).then((r) => r.json())
+    const f2 = await ctx.waitRun(r2.run.id)
+    assert.equal(f2.casePlan.cases.find((c) => c.id === 'CASE-001').state, 'reused')
+    assert.equal(f2.casePlan.cases.find((c) => c.id === 'CASE-002').state, 'generated')
+    const history = await ctx.history()
+    assert.equal(history.length, 3, '仅变动后的 CASE-002 应重新拉起 Generator')
+    assert.match(history[2].label, /CASE-002/)
+  } finally {
+    await ctx.cleanup()
+  }
+})

@@ -15,6 +15,7 @@ import {
   buildSeedScriptCommand,
   outlineShape,
   parsePlaywrightJson,
+  playwrightConfigOf,
   resolvePlaywrightBin,
   resolveSeedScript,
   specEnvWarning,
@@ -85,6 +86,42 @@ test('Playwright JSON reporter 解析：递归 suites、per-case 状态与失败
   assert.deepEqual(parsed.stats, { expected: 2, unexpected: 1, skipped: 0, flaky: 0 })
   assert.equal(parsePlaywrightJson('not json'), null)
   assert.equal(parsePlaywrightJson('{"suites":{}}'), null)
+})
+
+test('Playwright JSON reporter：test.fixme/skip 的 spec 必须记 skipped 而不是 passed', () => {
+  // 真实 runner 输出：fixme 的 spec 是 ok:true + results[].status='skipped'，
+  // 先判 ok:true 会把 blocked 用例伪装成 passed。
+  const report = JSON.stringify({
+    suites: [
+      {
+        title: 'app-curated/CASE-007.spec.ts',
+        specs: [
+          {
+            title: 'CASE-007 PRECONDITION_UNMET: 每页最小 10 条',
+            ok: true,
+            tests: [
+              {
+                expectedStatus: 'skipped',
+                annotations: [{ type: 'fixme' }],
+                results: [{ status: 'skipped', duration: 0 }],
+              },
+            ],
+          },
+          {
+            title: 'CASE-014 正常跑绿',
+            ok: true,
+            tests: [{ results: [{ status: 'passed', duration: 1500 }] }],
+          },
+        ],
+      },
+    ],
+    stats: { expected: 1, unexpected: 0, skipped: 1, flaky: 0 },
+  })
+  const parsed = parsePlaywrightJson(report)
+  assert.equal(parsed.caseResults[0].status, 'skipped')
+  assert.equal(parsed.caseResults[1].status, 'passed')
+  assert.equal(parsed.failedTests.length, 0)
+  assert.equal(parsed.stats.skipped, 1)
 })
 
 test('curated 命令构造与 Playwright 入口解析', () => {
@@ -166,6 +203,35 @@ test('specEnvWarning：写死地址/凭据时提示，参数化后不再提示',
       'utf8',
     )
     assert.match(specEnvWarning(specDir, ['fixture.spec.ts']), /fixture registry/)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('specEnvWarning：playwright.config 缺 actionTimeout 时提示 Agent 会话会挂死', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'scenario-curated-timeout-'))
+  try {
+    const specDir = path.join(dir, 'specs')
+    fs.mkdirSync(specDir, { recursive: true })
+    fs.writeFileSync(
+      path.join(specDir, 'plain.spec.ts'),
+      'const BASE = process.env.MOM_TARGET_URL\nawait page.getByLabel("用户名").fill(process.env.MOM_USERNAME)\n',
+      'utf8',
+    )
+    // 默认配置（无 actionTimeout）：Playwright 无限重试，browser_click 会卡到会话超时。
+    fs.writeFileSync(
+      path.join(specDir, 'playwright.config.ts'),
+      'export default { testDir: ".", use: { baseURL: process.env.MOM_TARGET_URL } }\n',
+      'utf8',
+    )
+    assert.match(specEnvWarning(specDir, ['plain.spec.ts']), /actionTimeout/)
+
+    fs.writeFileSync(
+      path.join(specDir, 'playwright.config.ts'),
+      'export default { testDir: ".", use: { actionTimeout: 15000 } }\n',
+      'utf8',
+    )
+    assert.equal(specEnvWarning(specDir, ['plain.spec.ts']), '')
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
@@ -667,6 +733,42 @@ test('curated noRun 跳过初始化脚本与 Playwright', async () => {
     assert.match(detail.body.run.logs, /noRun=true/)
     assert.equal(fs.existsSync(marker), false, 'noRun 不得执行初始化脚本')
     assert.equal(fs.existsSync(playwrightTrace), false, 'noRun 不得启动 Playwright')
+  } finally {
+    await http.close()
+    await harness.cleanup()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('playwrightConfigOf 向上级目录查找配置，curated 运行自动带出 seedHash', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'scenario-curated-upward-'))
+  const tree = writeAppTree(dir)
+  // 把 config 放到父目录、specDir 指到子目录 tests/e2e
+  const nestedSpecDir = path.join(dir, 'nested', 'tests', 'e2e')
+  fs.mkdirSync(nestedSpecDir, { recursive: true })
+  fs.writeFileSync(path.join(dir, 'nested', 'playwright.config.ts'), 'export default {}\n', 'utf8')
+  fs.writeFileSync(path.join(nestedSpecDir, 'app-curated.spec.ts'), 'test("a", async () => {})\n')
+  fs.writeFileSync(path.join(nestedSpecDir, 'seed.spec.ts'), '// curated seed\n')
+
+  const foundConfig = playwrightConfigOf(nestedSpecDir)
+  assert.equal(foundConfig, path.join(dir, 'nested', 'playwright.config.ts'))
+
+  const { harness, http } = await startPlugin(
+    appConfig({
+      dir,
+      ...tree,
+      overrides: {
+        curatedSpecDir: nestedSpecDir,
+        curatedSpecs: ['app-curated.spec.ts'],
+        curatedOutlines: [CURATED_OUTLINES[0]],
+        playwrightBin: FAKE_PLAYWRIGHT_BIN,
+      },
+    }),
+  )
+  try {
+    const started = await postJson(http.baseUrl, '/regressions/curated', { noRun: true })
+    assert.equal(started.status, 202, JSON.stringify(started.body))
+    assert.ok(started.body.run.fixtures?.seedHash, 'curated 运行应自动计算 seedHash')
   } finally {
     await http.close()
     await harness.cleanup()

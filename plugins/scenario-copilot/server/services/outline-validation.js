@@ -305,7 +305,9 @@ function checkValidationCopy(lines, context, issues) {
   ]
   lines.forEach((line, index) => {
     if (!/(必填|校验|错误|提示|不能为空)/.test(line)) return
-    for (const match of line.matchAll(/(?<!\\)\/([^/\n]+)\/[gimsuy]*/g)) {
+    for (const match of line.matchAll(
+      /(?<![\w\u4e00-\u9fa5\\])\/([^/\n`；。]{1,80})\/[gimsuy]*(?![\w\u4e00-\u9fa5])/g,
+    )) {
       const body = match[1]
       if (!/(请输入|请选择)/.test(body)) continue
       if (!/(必填|校验|错误|提示|不能为空)/.test(line)) continue

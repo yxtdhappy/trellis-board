@@ -19,9 +19,11 @@ import { validateOutlineWithEvidence } from './outline-validation.js'
 import {
   buildCuratedCommand,
   buildSeedScriptCommand,
+  computeSeedHash,
   curatedPreflight,
   parsePlaywrightJson,
   resolvePlaywrightBin,
+  resolveSeedScript,
 } from './curated.js'
 import { classifyGenerationError, createGenerationQueue } from './generation-queue.js'
 import {
@@ -88,6 +90,7 @@ const DEFAULTS = {
   agentPollIntervalMs: 300,
   agentRunTimeoutMs: 30 * 60_000,
   agentMaxGenerateAttempts: 2,
+  agentCaseConcurrency: 1,
   agentE2eDir: 'tests/e2e',
   agentSeedSpec: '',
   playwrightConfigPath: '',
@@ -191,6 +194,10 @@ function normalizeConfig(raw = {}) {
       Number.isFinite(Number(raw.agentRunTimeoutMs)) && Number(raw.agentRunTimeoutMs) > 0
         ? Math.max(30_000, Math.min(4 * 60 * 60_000, Math.round(Number(raw.agentRunTimeoutMs))))
         : DEFAULTS.agentRunTimeoutMs,
+    agentCaseConcurrency:
+      Number.isFinite(Number(raw.agentCaseConcurrency)) && Number(raw.agentCaseConcurrency) > 0
+        ? Math.max(1, Math.min(4, Math.round(Number(raw.agentCaseConcurrency))))
+        : DEFAULTS.agentCaseConcurrency,
     agentMaxGenerateAttempts:
       Number.isFinite(Number(raw.agentMaxGenerateAttempts)) &&
       Number(raw.agentMaxGenerateAttempts) >= 0
@@ -1984,6 +1991,14 @@ export async function startScenario(ctx) {
           problems: preflight.problems,
         })
       }
+      const seedFiles = [
+        ...settings.seedScripts.map((name) => resolveSeedScript(settings.specDir, name)),
+        text(config.agentSeedSpec) ? path.resolve(text(config.agentSeedSpec)) : '',
+        settings.specDir ? path.join(settings.specDir, 'seed.spec.ts') : '',
+        path.join(workspaceDir(), 'tests', 'e2e', 'seed.spec.ts'),
+        text(config.fixturesPath) ? path.resolve(text(config.fixturesPath)) : '',
+      ]
+      const curatedSeedHash = computeSeedHash(seedFiles)
       const targetUrl = text(input.targetUrl) || text(config.targetUrl)
       const title = 'Curated 回归'
       const subjectKey = `curated:${curatedProjectKey()}`
@@ -2009,7 +2024,9 @@ export async function startScenario(ctx) {
         resumed: false,
         failedTests: [],
         caseResults: [],
-        fixtures: null,
+        fixtures: curatedSeedHash
+          ? { seedHash: curatedSeedHash, registryHash: '', mutatedReadOnly: [] }
+          : null,
         statePath: '',
         input: {
           outline: settings.specs.join(' + '),
@@ -2280,6 +2297,7 @@ export async function startScenario(ctx) {
       'agentPollIntervalMs',
       'agentRunTimeoutMs',
       'agentMaxGenerateAttempts',
+      'agentCaseConcurrency',
       'playwrightConfigPath',
       'scenarioRoot',
       'workspaceDir',
@@ -2353,6 +2371,7 @@ export async function startScenario(ctx) {
           agentE2eDir: text(config.agentE2eDir),
           agentSeedSpec: text(config.agentSeedSpec),
           agentMaxGenerateAttempts: config.agentMaxGenerateAttempts,
+          agentCaseConcurrency: config.agentCaseConcurrency,
           scenarioRoot: text(config.scenarioRoot),
           outlinesDir: text(config.outlinesDir),
           workspaceDir: workspaceDir(),

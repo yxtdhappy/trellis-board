@@ -9,6 +9,10 @@
  * 底层传输走 acp-dispatch 的 `acp.dispatch` capability（runs.start / runs.get / runs.cancel），
  * 不在插件里绑死某个 CLI。
  */
+import { createHash } from 'node:crypto'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 
 // 默认使用支持 ACP 协议的 opencode（`opencode acp`）；可按需配置其他 ACP 兼容 CLI。
 const DEFAULT_AGENT = 'opencode'
@@ -27,6 +31,54 @@ function slugify(value) {
       .replace(/^-+|-+$/g, '')
       .slice(0, 60) || 'case'
   )
+}
+
+/**
+ * 为未配置 `actionTimeout` 的 Playwright 配置包一层临时兜底配置（默认 15s），
+ * 防止页面弹窗遮罩拦截点击时 MCP `browser_click` 无限重试并卡死 Agent 会话。
+ */
+export function ensureActionTimeoutConfig(
+  configPath = '',
+  { actionTimeoutMs = 15_000, navigationTimeoutMs = 30_000, tmpDir = os.tmpdir() } = {},
+) {
+  const raw = text(configPath)
+  if (!raw) return ''
+  const resolved = path.resolve(raw)
+  if (!fs.existsSync(resolved)) return raw
+  let content = ''
+  try {
+    content = fs.readFileSync(resolved, 'utf8')
+  } catch {
+    return resolved
+  }
+  if (/\bactionTimeout\s*:/.test(content)) return resolved
+  const ext = path.extname(resolved) || '.mjs'
+  const hash = createHash('sha256')
+    .update(`${resolved}\n${actionTimeoutMs}\n${navigationTimeoutMs}\n${content}`)
+    .digest('hex')
+    .slice(0, 12)
+  const wrapperPath = path.join(tmpDir, `scenario-copilot-pw-timeout-${hash}${ext}`)
+  const body =
+    ext === '.cjs'
+      ? [
+          `const baseConfig = require(${JSON.stringify(resolved)})`,
+          `const resolved = baseConfig?.default || baseConfig || {}`,
+          `module.exports = { ...resolved, use: { actionTimeout: ${actionTimeoutMs}, navigationTimeout: ${navigationTimeoutMs}, ...(resolved?.use || {}) } }`,
+          '',
+        ].join('\n')
+      : [
+          `import baseConfig from ${JSON.stringify(resolved)}`,
+          `const resolved = (baseConfig && typeof baseConfig === 'object' ? baseConfig.default || baseConfig : {})`,
+          `export default { ...resolved, use: { actionTimeout: ${actionTimeoutMs}, navigationTimeout: ${navigationTimeoutMs}, ...(resolved?.use || {}) } }`,
+          '',
+        ].join('\n')
+  try {
+    fs.mkdirSync(path.dirname(wrapperPath), { recursive: true })
+    fs.writeFileSync(wrapperPath, body, 'utf8')
+    return wrapperPath
+  } catch {
+    return resolved
+  }
 }
 
 /** playwright-test MCP server 的注入配置（acp.dispatch 透传给 session/new.mcpServers）。 */
@@ -113,29 +165,67 @@ export function outlineSeedNotes(markdown) {
   return match ? match[1].trim() : ''
 }
 
+/** 提取 Planner 写在大纲里的页面探索观察 / 真实选择器，避免每个 Generator 重复摸索。 */
+export function outlineExplorationNotes(markdown) {
+  const content = String(markdown ?? '').replace(/\r\n/g, '\n')
+  const match =
+    /(?:^|\n)(#{2,3})\s*(?:探索观察|页面结构|实际页面结构)[^\n]*\n([\s\S]*?)(?=\n#{1,3}\s+(?:CASE-\d+|测试用例|覆盖映射)|\s*$)/i.exec(
+      content,
+    )
+  if (!match) return ''
+  return match[2].trim().slice(0, 3000)
+}
+
 const MAX_PRD_CHARS = 40_000
 
-/** 从 PRD 与大纲抽取带编号的验收点（AC1/F2/F5.1），检查是否存在遗漏。 */
-export function checkPrdCoverage(prdText = '', outlineMarkdown = '') {
-  const collectPrd = (source) => {
-    const ids = new Set()
-    const input = String(source ?? '')
-    const patterns = [
-      // 真实 PRD 里的 AC 常出现于 `- [ ] AC1：`、`**AC2**`、`| AC3 |`、`支持 AC4 登录`
-      /(?<![A-Za-z0-9_/])(AC)-?(\d+(?:\.\d+)?)(?![A-Za-z0-9_])/gi,
-      // F 编号需限定结构化前缀或方括号，避免把 `升级到 F5 版本`、`F 1 规则` 误判成验收点
-      /(?:^|\n)\s*(?:[-*+]|\d+[.)]|#{1,6}|\|)?\s*(?:\[[ xX]\]\s*)?(?:\*{1,2})?\[?(F)-?(\d+(?:\.\d+)?)\]?(?:\*{1,2})?(?=\s*[:：.\])、|\s]|$)/gim,
-      /\[(F)-?(\d+(?:\.\d+)?)\]/gi,
-    ]
-    for (const pattern of patterns) {
-      let match = pattern.exec(input)
-      while (match) {
-        ids.add(`${match[1].toUpperCase()}${match[2]}`)
-        match = pattern.exec(input)
+/**
+ * 抽取 PRD 验收点：优先识别显式 `ACx` / `Fx` 编号；若 PRD 全是无编号的 `- [ ] ...`
+ * 复选框条目，则按出现顺序确定性编号为 AC1..ACN，供 Planner 引用与覆盖校验对齐。
+ */
+export function extractPrdCriteria(prdText = '') {
+  const input = String(prdText ?? '').replace(/\r\n/g, '\n')
+  const seen = new Set()
+  const explicit = []
+  const patterns = [
+    // 真实 PRD 里的 AC 常出现于 `- [ ] AC1：`、`**AC2**`、`| AC3 |`、`支持 AC4 登录`
+    /(?<![A-Za-z0-9_/])(AC)-?(\d+(?:\.\d+)?)(?![A-Za-z0-9_])/gi,
+    // F 编号需限定结构化前缀或方括号，避免把 `升级到 F5 版本`、`F 1 规则` 误判成验收点
+    /(?:^|\n)\s*(?:[-*+]|\d+[.)]|#{1,6}|\|)?\s*(?:\[[ xX]\]\s*)?(?:\*{1,2})?\[?(F)-?(\d+(?:\.\d+)?)\]?(?:\*{1,2})?(?=\s*[:：.\])、|\s]|$)/gim,
+    /\[(F)-?(\d+(?:\.\d+)?)\]/gi,
+  ]
+  for (const pattern of patterns) {
+    let match = pattern.exec(input)
+    while (match) {
+      const id = `${match[1].toUpperCase()}${match[2]}`
+      if (!seen.has(id)) {
+        seen.add(id)
+        explicit.push({ id, text: '' })
       }
+      match = pattern.exec(input)
     }
-    return [...ids]
   }
+  if (explicit.length > 0) return { mode: 'explicit', items: explicit }
+
+  const checkboxItems = []
+  const checkboxRe = /^\s*[-*+]\s*\[[ xX]\]\s+(.+)$/gm
+  let cbMatch = checkboxRe.exec(input)
+  while (cbMatch && checkboxItems.length < 50) {
+    const label = cbMatch[1].trim()
+    if (label) {
+      checkboxItems.push({
+        id: `AC${checkboxItems.length + 1}`,
+        text: label.replace(/\s+/g, ' ').slice(0, 120),
+      })
+    }
+    cbMatch = checkboxRe.exec(input)
+  }
+  return { mode: checkboxItems.length ? 'checkbox' : 'none', items: checkboxItems }
+}
+
+/** 从 PRD 与大纲抽取带编号的验收点（AC1/F2/F5.1 或复选框自动编号），检查是否存在遗漏。 */
+export function checkPrdCoverage(prdText = '', outlineMarkdown = '') {
+  const criteria = extractPrdCriteria(prdText)
+  const required = criteria.items.map((item) => item.id)
   const collectOutline = (source) => {
     const ids = new Set()
     const pattern = /(?<![A-Za-z0-9_/])(AC|F)-?(\d+(?:\.\d+)?)\b/gi
@@ -146,7 +236,6 @@ export function checkPrdCoverage(prdText = '', outlineMarkdown = '') {
     }
     return [...ids]
   }
-  const required = collectPrd(prdText)
   const coveredSet = new Set(collectOutline(outlineMarkdown))
   const covered = required.filter((id) => coveredSet.has(id))
   const missing = required.filter((id) => !coveredSet.has(id))
@@ -162,6 +251,14 @@ export function buildPlannerPrompt({
   existingPlan = '',
   route = '',
 } = {}) {
+  const criteria = extractPrdCriteria(prdText)
+  const checklistBlock =
+    criteria.mode === 'checkbox' && criteria.items.length
+      ? [
+          '必须覆盖的验收点清单（系统已按顺序自动编号，### CASE-NNN [ACx] 与 ## 覆盖映射 必须原样引用，禁止自造编号）：',
+          ...criteria.items.map((item) => `- ${item.id}: ${item.text}`),
+        ].join('\n')
+      : ''
   return [
     '你是 Playwright Test Planner。按官方 playwright-test-planner 模板探索真实页面并产出测试计划。',
     '',
@@ -170,12 +267,14 @@ export function buildPlannerPrompt({
     '2. 逐条对照 PRD 验收点，用 `### CASE-NNN [ACx] 标题`（无编号时省略方括号）格式列出用例，并标注 automatable / manual / unsupported',
     '   （并发竞态、双会话审批等不可构造场景标 unsupported；需要人工判断的标 manual）。每个编号验收点必须独立对应至少一个用例，不得遗漏或把两个验收点合并进同一用例。',
     '3. 写清前置 seed 依赖；禁止修改共享 seed 数据；禁止写任何业务代码。',
-    `4. 把 Markdown 计划写入 \`${outlineName || '<outlinesDir>/plan.md'}\`，不要写到其它目录。`,
+    '4. 大纲末尾必须有 `## 覆盖映射` 小节（curated 回归预检硬门槛）：用表格把每个 PRD 验收点/需求点映射到覆盖它的 CASE 编号（如 `| AC1 | 左树右表结构 | CASE-001 |`）；确实无法自动化的点写 `未覆盖` 并说明原因。',
+    `5. 把 Markdown 计划写入 \`${outlineName || '<outlinesDir>/plan.md'}\`，不要写到其它目录。`,
     '',
     `目标地址：${targetUrl || '（未提供）'}`,
     route ? `目标路由：${route}` : '',
     `e2e 目录：${e2eDir}`,
     seedPath ? `seed spec：${seedPath}（先用它进入起始状态）` : '',
+    checklistBlock,
     existingPlan ? `已有大纲（如需沿用可在此基础上补标注）：\n${existingPlan.slice(0, 12_000)}` : '',
     prdText ? `PRD 原文：\n${prdText.slice(0, MAX_PRD_CHARS)}` : '',
     '',
@@ -194,6 +293,7 @@ export function buildGeneratorPrompt({
   specPath = '',
   e2eDir = DEFAULT_E2E_DIR,
   seedNotes = '',
+  explorationNotes = '',
   attempt = 1,
 } = {}) {
   return [
@@ -205,13 +305,16 @@ export function buildGeneratorPrompt({
     `2. 必须真实执行过每一步再写测试；test(...) 标题必须以 \`${caseId}\` 开头（如 \`test('${caseId} ...', ...)\`）；禁止猜测选择器；禁止写死 URL 与账号（从环境变量读取）。`,
     '3. 写完立即用 playwright 运行该文件确认跑绿；不绿不算完成。',
     '4. 破坏性操作只在隔离 fixture 上执行，并做清理。',
-    '5. 不要改动断言强弱来迁就失败；页面与 PRD 不符时报告产品缺陷。',
+    '5. 禁止使用 grep/搜索业务源码或翻查历史会话库，直接复用下面「页面探索观察」或通过 playwright-test MCP 现查实时页面。',
+    '6. 提前退出出口（禁止无意义重试耗尽超时）：不要改动断言强弱来迁就失败；若现场验证确认是产品缺陷/与 PRD 冲突（如输入框 maxlength 截断导致无法触发超长报错）或前置数据无法满足（如不足两页且禁止改共享 seed），立即写入 `test.fixme(\'PRODUCT_BUG: <原因>\', ...)` 或 `test.fixme(\'PRECONDITION_UNMET: <原因>\', ...)` 到 spec，并在回复末尾输出一行 JSON 后立即结束：',
+    '   {"outcome":"product-bug|precondition-unmet","reason":"..."}',
     '',
     `CASE：${caseId} ${caseTitle}`,
     `目标地址：${targetUrl || '（未提供）'}`,
     `e2e 目录：${e2eDir}`,
     seedPath ? `seed spec（进入起始状态）：${seedPath}` : '',
     seedNotes ? `前置 seed 依赖：\n${seedNotes}` : '',
+    explorationNotes ? `页面探索观察（直接复用其中已验证的选择器）：\n${explorationNotes}` : '',
     attempt > 1 ? `这是第 ${attempt} 次生成尝试，上一次未通过，请先诊断再动手。` : '',
     caseBody ? `CASE 步骤：\n${caseBody.slice(0, 8000)}` : '',
     '',
@@ -219,6 +322,30 @@ export function buildGeneratorPrompt({
   ]
     .filter(Boolean)
     .join('\n')
+}
+
+/** 从 Generator 最终回复里解析结果状态：generated | product-bug | precondition-unmet。 */
+export function parseGeneratorOutcome(summary = '') {
+  const value = String(summary ?? '')
+  const candidates = (value.match(/\{[^{}]*\}/g) || []).reverse()
+  for (const candidate of candidates) {
+    try {
+      const parsed = JSON.parse(candidate)
+      if (parsed && typeof parsed === 'object' && typeof parsed.outcome === 'string') {
+        const outcome = ['generated', 'product-bug', 'precondition-unmet'].includes(parsed.outcome)
+          ? parsed.outcome
+          : 'generated'
+        return { outcome, reason: text(parsed.reason) }
+      }
+    } catch {
+      // 继续尝试更靠前的 JSON 对象。
+    }
+  }
+  const bugMatch = /test\.fixme\(\s*['"`]PRODUCT_BUG:?\s*([^'"`]*)['"`]/i.exec(value)
+  if (bugMatch) return { outcome: 'product-bug', reason: text(bugMatch[1]) }
+  const preMatch = /test\.fixme\(\s*['"`]PRECONDITION_UNMET:?\s*([^'"`]*)['"`]/i.exec(value)
+  if (preMatch) return { outcome: 'precondition-unmet', reason: text(preMatch[1]) }
+  return { outcome: 'generated', reason: '' }
 }
 
 export function buildHealerPrompt({
@@ -314,8 +441,11 @@ export function createAgentMcpEngine({
     return text(config.agentLabel) || DEFAULT_AGENT
   }
 
-  function mcpServer() {
-    const configPath = text(config.playwrightConfigPath)
+  function mcpServer(overrideConfigPath = '') {
+    // 注意：Playwright 1.62 的 run-test-mcp-server 不接受 --output-dir（unknown option），
+    // 传了会导致 MCP 服务器起不来、Agent 会话里看不到 playwright-test 工具。
+    const rawConfigPath = text(overrideConfigPath) || text(config.playwrightConfigPath)
+    const configPath = ensureActionTimeoutConfig(rawConfigPath)
     return buildPlaywrightMcpServer({ configPath })
   }
 
@@ -341,6 +471,7 @@ export function createAgentMcpEngine({
     allowedWriteGlobs = [],
     timeoutMs = timeout(),
     env = {},
+    configPath = '',
     onRunStarted: onStarted = onRunStarted,
   }) {
     const started = await call('runs.start', {
@@ -348,7 +479,7 @@ export function createAgentMcpEngine({
       agent: agentLabel(),
       cwd,
       prompt,
-      mcpServers: [mcpServer()],
+      mcpServers: [mcpServer(configPath)],
       env,
       timeoutMs,
       allowedWriteGlobs,

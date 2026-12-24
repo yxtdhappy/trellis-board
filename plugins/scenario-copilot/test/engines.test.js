@@ -1,5 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import {
   buildOutlineArgs,
   buildOutlineEnv,
@@ -16,7 +19,11 @@ import {
   buildPlaywrightMcpServer,
   checkPrdCoverage,
   createAgentMcpEngine,
+  ensureActionTimeoutConfig,
+  extractPrdCriteria,
+  outlineExplorationNotes,
   outlineSeedNotes,
+  parseGeneratorOutcome,
   parseHealOutcome,
   parsePlanCases,
 } from '../server/services/engines/agent-mcp.js'
@@ -179,6 +186,8 @@ test('agent-mcp：MCP server 与三类 Agent prompt 的关键约束', () => {
   assert.match(planner, /automatable \/ manual \/ unsupported/)
   assert.match(planner, /planner_setup_page/)
   assert.match(planner, /#\/a/)
+  // curated 预检硬要求 `## 覆盖映射`，提示词必须显式要求，否则 Planner 产出过不了预检。
+  assert.match(planner, /## 覆盖映射/)
 
   const longPrd = `${'需求背景文本填充段落。\n'.repeat(2500)}\nAC99 最后一条验收点`
   assert.ok(longPrd.length > 20_000, '测试夹具需超过旧 16k 阈值以验证 40k 上限')
@@ -211,11 +220,63 @@ test('agent-mcp：MCP server 与三类 Agent prompt 的关键约束', () => {
     caseTitle: '列表',
     specPath: '/e2e/case-001.spec.ts',
     targetUrl: 'https://app.test',
+    explorationNotes: '左树右表：.category-tree / .category-summary-name',
   })
   assert.match(generator, /generator_write_test/)
   assert.match(generator, /\/e2e\/case-001\.spec\.ts/)
   assert.match(generator, /test\('CASE-001 \.\.\.'/)
   assert.match(generator, /禁止写死 URL 与账号/)
+  assert.match(generator, /禁止使用 grep/)
+  assert.match(generator, /precondition-unmet/)
+  assert.match(generator, /\.category-summary-name/)
+
+  // 无 AC 编号的纯复选框 PRD：确定性提取并注入 Planner 清单，覆盖校验对齐生效
+  const cbPrd = '# 验收标准\n- [ ] 页面展示左树右表结构\n- [x] 查询后清除列表勾选\n- [ ] 名称重复校验\n'
+  const cbExtracted = extractPrdCriteria(cbPrd)
+  assert.equal(cbExtracted.mode, 'checkbox')
+  assert.deepEqual(
+    cbExtracted.items.map((item) => item.id),
+    ['AC1', 'AC2', 'AC3'],
+  )
+  const cbPlanner = buildPlannerPrompt({ prdText: cbPrd, targetUrl: 'https://app.test' })
+  assert.match(cbPlanner, /必须覆盖的验收点清单/)
+  assert.match(cbPlanner, /- AC1: 页面展示左树右表结构/)
+  const cbCov = checkPrdCoverage(
+    cbPrd,
+    '### CASE-001 [AC1] 左树右表\n- automatable\n\n## 覆盖映射\n| AC1 | CASE-001 |',
+  )
+  assert.deepEqual(cbCov, { required: ['AC1', 'AC2', 'AC3'], covered: ['AC1'], missing: ['AC2', 'AC3'] })
+
+  assert.equal(
+    outlineExplorationNotes('# 大纲\n\n## 探索观察\n真实节点 .weint-dialog\n\n### CASE-001 用例'),
+    '真实节点 .weint-dialog',
+  )
+  assert.deepEqual(
+    parseGeneratorOutcome('确认 maxlength=100\n{"outcome":"product-bug","reason":"maxlength 截断"}'),
+    { outcome: 'product-bug', reason: 'maxlength 截断' },
+  )
+  assert.deepEqual(
+    parseGeneratorOutcome(`await test.fixme('PRECONDITION_UNMET: 无第 2 页数据')`),
+    { outcome: 'precondition-unmet', reason: '无第 2 页数据' },
+  )
+  assert.deepEqual(parseGeneratorOutcome('普通结束文本'), { outcome: 'generated', reason: '' })
+
+  // ensureActionTimeoutConfig：缺失时生成带 actionTimeout 包装配置，已有或不存在时原样返回
+  assert.equal(ensureActionTimeoutConfig('/nonexistent/playwright.config.ts'), '/nonexistent/playwright.config.ts')
+  const tmpCfgDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pw-wrap-test-'))
+  try {
+    const withTimeout = path.join(tmpCfgDir, 'with.config.ts')
+    fs.writeFileSync(withTimeout, 'export default { use: { actionTimeout: 10000 } }\n')
+    assert.equal(ensureActionTimeoutConfig(withTimeout, { tmpDir: tmpCfgDir }), withTimeout)
+
+    const noTimeout = path.join(tmpCfgDir, 'no.config.ts')
+    fs.writeFileSync(noTimeout, 'export default { use: { headless: true } }\n')
+    const wrapped = ensureActionTimeoutConfig(noTimeout, { tmpDir: tmpCfgDir })
+    assert.notEqual(wrapped, noTimeout)
+    assert.match(fs.readFileSync(wrapped, 'utf8'), /actionTimeout: 15000/)
+  } finally {
+    fs.rmSync(tmpCfgDir, { recursive: true, force: true })
+  }
 
   const healer = buildHealerPrompt({
     caseId: 'CASE-001',

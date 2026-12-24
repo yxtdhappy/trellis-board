@@ -50,6 +50,7 @@ export class AcpClient {
     permissionTimeoutMs = 120_000,
     idleTimeoutMs = 10 * 60_000,
     idleGraceMs = 5_000,
+    toolStallTimeoutMs = 0,
     onUpdate = null,
   } = {}) {
     this.command = command
@@ -70,6 +71,7 @@ export class AcpClient {
     this.pending = new Map()
     this.toolKinds = new Map()
     this.runningTools = new Set()
+    this.toolStartedAt = new Map()
     this.pendingPermissions = new Set()
     this.child = null
     this.closed = false
@@ -81,6 +83,9 @@ export class AcpClient {
     this.agentCapabilities = {}
     this.idleTimeoutMs = idleTimeoutMs
     this.idleGraceMs = idleGraceMs
+    this.toolStallTimeoutMs = Number(toolStallTimeoutMs) > 0
+      ? Number(toolStallTimeoutMs)
+      : Math.max(120_000, Math.min(idleTimeoutMs, Math.floor(runTimeoutMs / 2)))
     this.idleTimedOut = false
     this.lastActivityAt = 0
     this.idleTimer = null
@@ -179,10 +184,12 @@ export class AcpClient {
   trackToolCall(toolCallId, status) {
     if (status === 'completed' || status === 'failed' || status === 'cancelled') {
       this.runningTools.delete(toolCallId)
+      this.toolStartedAt.delete(toolCallId)
       return
     }
     if (status === 'pending' || status === 'in_progress') {
       this.runningTools.add(toolCallId)
+      if (!this.toolStartedAt.has(toolCallId)) this.toolStartedAt.set(toolCallId, Date.now())
     }
   }
 
@@ -305,22 +312,45 @@ export class AcpClient {
     const interval = Math.max(200, Math.min(10_000, Math.floor(this.idleTimeoutMs / 10)))
     this.idleTimer = setInterval(() => {
       if (this.closed || !this.sessionId) return
-      if (this.runningTools.size > 0) return
-      if (Date.now() - this.lastActivityAt < this.idleTimeoutMs) return
+      const now = Date.now()
+      // 有工具在跑时不能直接按 idle 判死（长命令可能很久没有 update），
+      // 但也不能无限豁免：opencode 会把卡死的 execute 工具一直标 in_progress，
+      // 此时 prompt 永不返回，只能等顶层 runTimeout。所以给工具一个独立的
+      // stall 阈值，超过就 cancel + 终止，让上层能尽早拿到明确失败。
+      if (this.runningTools.size > 0) {
+        const stalled = [...this.runningTools].some(
+          (id) => now - (this.toolStartedAt.get(id) ?? now) >= this.toolStallTimeoutMs,
+        )
+        if (!stalled) return
+        this.idleTimedOut = true
+        this.timeoutReason = 'tool-stall'
+        this.log('warn', 'ACP 工具执行超时未结束，先 cancel 再终止', {
+          toolStallTimeoutMs: this.toolStallTimeoutMs,
+          runningTools: [...this.runningTools],
+          graceMs: this.idleGraceMs,
+        })
+        this.killAfterCancel()
+        return
+      }
+      if (now - this.lastActivityAt < this.idleTimeoutMs) return
       this.idleTimedOut = true
       this.timeoutReason = 'idle'
       this.log('warn', 'ACP 会话 idle 超时，先 cancel 再终止', {
         idleTimeoutMs: this.idleTimeoutMs,
         graceMs: this.idleGraceMs,
       })
-      this.cancel()
-      const child = this.child
-      setTimeout(() => {
-        if (child && !this.closed) child.kill('SIGTERM')
-      }, this.idleGraceMs).unref?.()
-      this.disarmIdleWatch()
+      this.killAfterCancel()
     }, interval)
     this.idleTimer.unref?.()
+  }
+
+  killAfterCancel() {
+    this.cancel()
+    const child = this.child
+    setTimeout(() => {
+      if (child && !this.closed) child.kill('SIGTERM')
+    }, this.idleGraceMs).unref?.()
+    this.disarmIdleWatch()
   }
 
   disarmIdleWatch() {

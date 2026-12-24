@@ -14,6 +14,7 @@ import { AcpClient } from './acp-client.js'
 const MAX_RECORDS = 200
 const MIN_TIMEOUT_MS = 1_000
 const MAX_TIMEOUT_MS = 6 * 60 * 60_000
+const DEFAULT_IGNORED_WRITE_GLOBS = ['.playwright-mcp/**', '**/.playwright-mcp/**', '**/.auth/**']
 
 function text(value) {
   return typeof value === 'string' ? value.trim() : ''
@@ -35,6 +36,51 @@ function normalizeMcpServers(raw) {
     servers.push({ name, command, args, ...(env ? { env } : {}) })
   }
   return servers
+}
+
+/**
+ * opencode 2.6.x 的 ACP `session/new` 不解析 `mcpServers` 参数（实测：会话内 tools 里
+ * 看不到传进去的 MCP 工具），只能靠配置文件里的 `mcp` 段挂载。这里把调用方传的
+ * mcpServers 翻译成 opencode 的 mcp 配置对象，由 start() 写进 OPENCODE_CONFIG_CONTENT，
+ * 避免去改写用户工作区里的 opencode.json。
+ */
+export function opencodeMcpConfig(mcpServers = [], agent = '', command = '') {
+  const servers = Array.isArray(mcpServers) ? mcpServers : []
+  if (!servers.length) return null
+  const isOpencode =
+    String(agent || '').toLowerCase() === 'opencode' || /opencode/i.test(String(command || ''))
+  if (!isOpencode) return null
+  const mcp = {}
+  for (const server of servers) {
+    const name = text(server?.name)
+    const cmd = text(server?.command)
+    if (!name || !cmd) continue
+    const args = Array.isArray(server.args) ? server.args.map(String) : []
+    mcp[name] = {
+      type: 'local',
+      command: [cmd, ...args],
+      enabled: true,
+    }
+  }
+  return Object.keys(mcp).length ? mcp : null
+}
+
+/** 合并注入到调用方已有的 OPENCODE_CONFIG_CONTENT（若有），保留其它字段。 */
+export function withOpencodeMcpEnv(env = {}, mcp = null) {
+  if (!mcp) return env
+  const existing = text(env.OPENCODE_CONFIG_CONTENT)
+  let merged = { mcp }
+  if (existing) {
+    try {
+      const parsed = JSON.parse(existing)
+      if (parsed && typeof parsed === 'object') {
+        merged = { ...parsed, mcp: { ...(parsed.mcp || {}), ...mcp } }
+      }
+    } catch {
+      // 非 JSON 无法合并，直接用本次注入的 mcp 配置。
+    }
+  }
+  return { ...env, OPENCODE_CONFIG_CONTENT: JSON.stringify(merged) }
 }
 
 function normalizeEnv(raw) {
@@ -235,8 +281,13 @@ export function createGenericDispatcher({ ctx, config, ensureCommand, resolveCom
       ? Math.max(MIN_TIMEOUT_MS, Math.min(MAX_TIMEOUT_MS, timeoutMsRaw))
       : config.runTimeoutMs
     const mcpServers = normalizeMcpServers(params.mcpServers)
-    const env = normalizeEnv(params.env)
+    const agentName = text(params.agent) || config.agent
+    const env = withOpencodeMcpEnv(
+      normalizeEnv(params.env),
+      opencodeMcpConfig(mcpServers, agentName, command),
+    )
     const globs = normalizeGlobs(params.allowedWriteGlobs)
+    const ignoredGlobs = [...DEFAULT_IGNORED_WRITE_GLOBS, ...normalizeGlobs(params.ignoredWriteGlobs)]
     const label = text(params.label) || 'custom'
     const taskKey = text(params.taskKey) || `acp-dispatch::custom/${label}/${Date.now()}`
     const request = {
@@ -285,7 +336,7 @@ export function createGenericDispatcher({ ctx, config, ensureCommand, resolveCom
       startedAt: new Date().toISOString(),
       finishedAt: null,
       durationMs: null,
-      allowedWriteGlobs: { enforced: globs.length > 0, globs, violations: [] },
+      allowedWriteGlobs: { enforced: globs.length > 0, globs, ignoredGlobs, violations: [] },
       changedFiles: [],
       client: null,
       cancelRequested: false,
@@ -314,6 +365,7 @@ export function createGenericDispatcher({ ctx, config, ensureCommand, resolveCom
       permission: record.permission,
       runTimeoutMs: record.timeoutMs,
       idleTimeoutMs: config.idleTimeoutMs,
+      toolStallTimeoutMs: config.toolStallTimeoutMs,
       log: (level, message, fields) => ctx.log[level]?.(message, fields),
       onUpdate: () => {
         record.updates += 1
@@ -339,6 +391,9 @@ export function createGenericDispatcher({ ctx, config, ensureCommand, resolveCom
       if (client.timeoutReason === 'idle') {
         outcome = 'timeout'
         record.error = `idle 超时（${config.idleTimeoutMs}ms 无 session/update）`
+      } else if (client.timeoutReason === 'tool-stall') {
+        outcome = 'timeout'
+        record.error = `工具执行卡死（超过 ${client.toolStallTimeoutMs}ms 无结果）`
       } else if (client.timeoutReason === 'run') {
         outcome = 'timeout'
         record.error = `运行超时（${record.timeoutMs}ms）`
@@ -347,12 +402,18 @@ export function createGenericDispatcher({ ctx, config, ensureCommand, resolveCom
       }
     } catch (failure) {
       if (record.cancelRequested) outcome = 'cancelled'
-      else if (client.timeoutReason === 'idle' || client.timeoutReason === 'run') {
+      else if (
+        client.timeoutReason === 'idle' ||
+        client.timeoutReason === 'tool-stall' ||
+        client.timeoutReason === 'run'
+      ) {
         outcome = 'timeout'
         record.error =
           client.timeoutReason === 'idle'
             ? `idle 超时（${config.idleTimeoutMs}ms 无 session/update）`
-            : `运行超时（${record.timeoutMs}ms）`
+            : client.timeoutReason === 'tool-stall'
+              ? `工具执行卡死（超过 ${client.toolStallTimeoutMs}ms 无结果）`
+              : `运行超时（${record.timeoutMs}ms）`
       } else outcome = 'failed'
       if (!record.error) record.error = failure.message
     } finally {
@@ -369,8 +430,12 @@ export function createGenericDispatcher({ ctx, config, ensureCommand, resolveCom
         outcome = 'failed'
         record.error = `allowedWriteGlobs 校验失败：无法读取 git diff（${diff.error}）`
       } else {
-        record.changedFiles = diff.files
-        const violations = matchWriteGlobs(diff.files, record.allowedWriteGlobs.globs)
+        const ignoreRegexes = (record.allowedWriteGlobs.ignoredGlobs || []).map((g) => globToRegExp(g))
+        const filteredFiles = diff.files.filter(
+          (file) => !ignoreRegexes.some((regex) => regex.test(file)),
+        )
+        record.changedFiles = filteredFiles
+        const violations = matchWriteGlobs(filteredFiles, record.allowedWriteGlobs.globs)
         record.allowedWriteGlobs.violations = violations
         if (violations.length) {
           outcome = 'failed'

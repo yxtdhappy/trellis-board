@@ -4,7 +4,9 @@
  * 与 Generate 入口的区别：这里不调用 CLI pipeline、不生成 spec，只跑配置里
  * 已维护的 spec，per-case 结果来自 Playwright 的 JSON reporter。
  */
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { createRequire } from 'node:module'
 
@@ -73,11 +75,40 @@ export function resolvePlaywrightBin({ configured = '', specDir = '' } = {}) {
   return { bin: '', source: 'missing' }
 }
 
-export function playwrightConfigOf(specDir) {
+/** 对 seed / fixture 文件集合生成稳定的 16 位 SHA-256 指纹。 */
+export function computeSeedHash(files = []) {
+  const parts = []
+  const seen = new Set()
+  for (const candidate of files) {
+    const raw = String(candidate ?? '').trim()
+    if (!raw) continue
+    const file = path.resolve(raw)
+    if (seen.has(file) || !fs.existsSync(file)) continue
+    seen.add(file)
+    try {
+      if (!fs.statSync(file).isFile()) continue
+      parts.push(`${path.basename(file)}:${fs.readFileSync(file, 'utf8')}`)
+    } catch {
+      // 忽略不可读文件
+    }
+  }
+  if (!parts.length) return ''
+  return createHash('sha256').update(parts.join('\n')).digest('hex').slice(0, 16)
+}
+
+export function playwrightConfigOf(specDir, { maxDepth = 3 } = {}) {
   if (!specDir) return ''
-  for (const name of PLAYWRIGHT_CONFIGS) {
-    const file = path.join(path.resolve(specDir), name)
-    if (fs.existsSync(file)) return file
+  const tmpRoot = path.resolve(os.tmpdir())
+  let current = path.resolve(specDir)
+  for (let depth = 0; depth <= maxDepth; depth += 1) {
+    for (const name of PLAYWRIGHT_CONFIGS) {
+      const file = path.join(current, name)
+      if (fs.existsSync(file)) return file
+    }
+    if (current === tmpRoot) break
+    const parent = path.dirname(current)
+    if (parent === current || parent === tmpRoot) break
+    current = parent
   }
   return ''
 }
@@ -120,9 +151,17 @@ export function specEnvWarning(specDir, specs = []) {
   const hardcoded = contents.some((content) => HARDCODED_BASE.test(content) || HARDCODED_CREDENTIALS.test(content))
   // curated runner 不读取 fixtures.json、也不播种；fx() 依赖 MOM_FIXTURE_PREFIX。
   const fixtureDependent = contents.some((content) => /\bMOM_FIXTURE_PREFIX\b|\bfx\s*\(/.test(content))
+  // Playwright 默认 actionTimeout=0，被弹窗遮罩拦住的点击会无限重试，
+  // 把 playwright-test MCP 的 browser_click 调用卡到 Agent 会话超时才返回。
+  const configPath = specDir ? playwrightConfigOf(specDir) : ''
+  const config = configPath ? readText(configPath) : ''
+  const noActionTimeout = Boolean(config) && !/actionTimeout\s*:/.test(config)
   return [
     hardcoded ? 'curated spec 未参数化：目标地址与登录凭据写死在 spec 内，插件传入的 targetUrl 与账号不生效' : '',
     fixtureDependent ? 'curated spec 依赖 fixture registry（fx()/MOM_FIXTURE_PREFIX），但 curated runner 不播种；请改用 pipeline run 或提供不依赖 fixture 的回归 spec' : '',
+    noActionTimeout
+      ? `playwright 配置缺少 actionTimeout（${path.basename(configPath)}）：弹窗遮罩拦截点击时会无限重试，Agent 会话会卡到超时`
+      : '',
   ].filter(Boolean).join('；')
 }
 
@@ -242,7 +281,7 @@ export function curatedPreflight({
     problems.push({
       code: 'config-missing',
       target: specDir,
-      message: 'spec 目录缺少 playwright.config.ts',
+      message: 'spec 目录及上级目录缺少 playwright.config.ts',
     })
   }
 
@@ -262,10 +301,19 @@ export function curatedPreflight({
 function specStatusOf(spec) {
   const results = (spec?.tests || []).flatMap((test) => test?.results || [])
   const statuses = results.map((result) => result?.status).filter(Boolean)
+  // 必须先判 skipped：test.fixme / test.skip 的 spec 在 JSON reporter 里 `ok: true`
+  // 且 results[].status='skipped'，若先走 `spec.ok === true` 分支会被误报成 passed，
+  // 让 blocked/fixme 用例在 caseResults 里冒充通过（只剩 stats.skipped 能看出来）。
+  if (statuses.length && statuses.every((status) => status === 'skipped')) {
+    return 'skipped'
+  }
+  // 有 skipped 也有 passed（如 test.describe.skip 里部分跳过）按 skipped 记，不当作 passed。
+  if (statuses.includes('skipped') && !statuses.some((status) => status === 'failed')) {
+    return 'skipped'
+  }
   if (spec?.ok === true || (statuses.length && statuses.every((status) => status === 'passed'))) {
     return 'passed'
   }
-  if (statuses.length && statuses.every((status) => status === 'skipped')) return 'skipped'
   if (statuses.length) return 'failed'
   return spec?.ok === false ? 'failed' : 'skipped'
 }

@@ -136,6 +136,16 @@ test('校验文案正则：placeholder 兜底告警，证据给出真实文案�
   assert.equal(block.severity, 'block')
   assert.match(block.message, /应用名称不能为空/)
   assert.equal(withEvidence.blocked, true)
+
+  // T174452 探索观察里两个中文斜杠之间出现 input[placeholder="请输入..."] 不能误报成 JS 正则字面量
+  const proseWithSlashes = validateOutline({
+    content:
+      '# 大纲\n\n## 探索观察\n- 错误提示弹窗，来源为 预览/版本），其中 `input[placeholder="请输入模拟来源 IPv4"]` 同排；按钮文案为 加载中/重试。\n',
+  })
+  assert.equal(
+    proseWithSlashes.issues.some((item) => item.code === 'placeholder-copy-in-validation'),
+    false,
+  )
 })
 
 test('maxlength 截断：101 字符 + 超长文案告警/有约束时阻断，一致的断言不误报', () => {

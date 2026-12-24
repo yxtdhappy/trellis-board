@@ -225,3 +225,81 @@ test('acp.dispatch 修改运行前已有的脏文件仍被白名单拦截', asyn
     await context.cleanup()
   }
 })
+
+test('opencode MCP 注入：把 mcpServers 翻译成 OPENCODE_CONFIG_CONTENT 里的 mcp 段', async () => {
+  const { opencodeMcpConfig, withOpencodeMcpEnv } = await import(
+    '../server/services/generic-dispatch.js'
+  )
+  const servers = [
+    { name: 'playwright-test', command: 'npx', args: ['playwright', 'run-test-mcp-server'] },
+  ]
+  assert.equal(opencodeMcpConfig(servers, 'codex', 'codex'), null, '非 opencode 不注入')
+  assert.deepEqual(opencodeMcpConfig(servers, 'opencode', ''), {
+    'playwright-test': {
+      type: 'local',
+      command: ['npx', 'playwright', 'run-test-mcp-server'],
+      enabled: true,
+    },
+  })
+  const env = withOpencodeMcpEnv(
+    { OPENCODE_CONFIG_CONTENT: JSON.stringify({ model: 'm', mcp: { old: { type: 'local' } } }) },
+    opencodeMcpConfig(servers, 'opencode', ''),
+  )
+  const merged = JSON.parse(env.OPENCODE_CONFIG_CONTENT)
+  assert.equal(merged.model, 'm')
+  assert.deepEqual(Object.keys(merged.mcp).sort(), ['old', 'playwright-test'])
+  assert.equal(withOpencodeMcpEnv({ A: '1' }, null).A, '1')
+})
+
+test('acp.dispatch 工具长期 in_progress 时按 tool-stall 超时中止，而不是挂到 runTimeout', async () => {
+  const context = await setup({
+    env: { FAKE_ACP_HANG: '1', FAKE_ACP_TOOL_STATUS: 'in_progress' },
+    config: { idleTimeoutMs: 200, toolStallTimeoutMs: 400 },
+  })
+  try {
+    const started = await context.call('runs.start', {
+      cwd: context.cwd,
+      prompt: '生成 spec',
+      timeoutMs: 20_000,
+    })
+    const record = await context.waitDone(started.runId, 8000)
+    assert.equal(record.status, 'timeout')
+    assert.match(String(record.error), /工具执行卡死/)
+  } finally {
+    await context.cleanup()
+  }
+})
+
+test('acp.dispatch 自动忽略 .playwright-mcp 与 .auth 运行产物，仍拦截业务文件越界写', async () => {
+  const context = await setup()
+  try {
+    const okRun = await context.call('runs.start', {
+      cwd: context.cwd,
+      prompt: '生成 spec',
+      timeoutMs: 4000,
+      env: {
+        FAKE_ACP_EXTRA_WRITE_FILE: path.join(context.cwd, '.playwright-mcp/page-001.yml'),
+        FAKE_ACP_EXTRA_WRITE_CONTENT: 'snapshot',
+      },
+      allowedWriteGlobs: ['outlines/*.md'],
+    })
+    const okRecord = await context.waitDone(okRun.runId)
+    assert.equal(okRecord.status, 'succeeded', okRecord.error ?? '')
+    assert.deepEqual(okRecord.allowedWriteGlobs.violations, [])
+
+    const authRun = await context.call('runs.start', {
+      cwd: context.cwd,
+      prompt: '生成 spec',
+      timeoutMs: 4000,
+      env: {
+        FAKE_ACP_EXTRA_WRITE_FILE: path.join(context.cwd, 'tests/e2e/.auth/state.json'),
+        FAKE_ACP_EXTRA_WRITE_CONTENT: '{}',
+      },
+      allowedWriteGlobs: ['outlines/*.md'],
+    })
+    const authRecord = await context.waitDone(authRun.runId)
+    assert.equal(authRecord.status, 'succeeded', authRecord.error ?? '')
+  } finally {
+    await context.cleanup()
+  }
+})

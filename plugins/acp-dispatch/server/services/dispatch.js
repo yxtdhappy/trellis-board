@@ -20,6 +20,7 @@ const DEFAULTS = {
   },
   runTimeoutMs: 6 * 60 * 60_000,
   idleTimeoutMs: 30 * 60_000,
+  toolStallTimeoutMs: 0,
   sessionIdleMs: 10 * 60_000,
   maxSessions: 3,
   maxConcurrent: 1,
@@ -301,6 +302,7 @@ export async function startDispatch(ctx) {
         permission: config.permission,
         runTimeoutMs: config.runTimeoutMs,
         idleTimeoutMs: config.idleTimeoutMs,
+        toolStallTimeoutMs: config.toolStallTimeoutMs,
         log: (level, message, fields) => ctx.log[level]?.(message, fields),
         onUpdate,
       })
@@ -492,6 +494,9 @@ export async function startDispatch(ctx) {
         if (client.timeoutReason === 'idle') {
           record.status = 'timeout'
           record.error = `idle 超时（${config.idleTimeoutMs}ms 无 session/update）`
+        } else if (client.timeoutReason === 'tool-stall') {
+          record.status = 'timeout'
+          record.error = `工具执行卡死（超过 ${client.toolStallTimeoutMs}ms 无结果）`
         } else if (client.timeoutReason === 'run') {
           record.status = 'timeout'
           record.error = `运行超时（${config.runTimeoutMs}ms）`
@@ -502,12 +507,14 @@ export async function startDispatch(ctx) {
         }
       } catch (failure) {
         record.error = failure.message
-        if (client?.timeoutReason === 'idle' || client?.timeoutReason === 'run') {
+        if (client?.timeoutReason === 'idle' || client?.timeoutReason === 'run' || client?.timeoutReason === 'tool-stall') {
           record.status = 'timeout'
           record.error =
             client.timeoutReason === 'idle'
               ? `idle 超时（${config.idleTimeoutMs}ms 无 session/update）`
-              : `运行超时（${config.runTimeoutMs}ms）`
+              : client.timeoutReason === 'tool-stall'
+                ? `工具执行卡死（超过 ${client.toolStallTimeoutMs}ms 无结果）`
+                : `运行超时（${config.runTimeoutMs}ms）`
           client.cancel()
         } else if (client?.closed) {
           record.status = 'failed'
@@ -596,12 +603,14 @@ export async function startDispatch(ctx) {
         publish('session.ready', { taskKey: task.taskKey, runId, session: record.session })
         const result = await client.prompt(text)
         record.stopReason = result?.stopReason ?? null
-        if (client.timeoutReason === 'idle' || client.timeoutReason === 'run') {
+        if (client.timeoutReason === 'idle' || client.timeoutReason === 'run' || client.timeoutReason === 'tool-stall') {
           record.status = 'timeout'
           record.error =
             client.timeoutReason === 'idle'
               ? `idle 超时（${config.idleTimeoutMs}ms 无 session/update）`
-              : `运行超时（${config.runTimeoutMs}ms）`
+              : client.timeoutReason === 'tool-stall'
+                ? `工具执行卡死（超过 ${client.toolStallTimeoutMs}ms 无结果）`
+                : `运行超时（${config.runTimeoutMs}ms）`
         } else if (result?.stopReason === 'cancelled') {
           record.status = 'cancelled'
         } else {
@@ -610,12 +619,14 @@ export async function startDispatch(ctx) {
       } catch (failure) {
         record.status = 'failed'
         record.error = failure.message
-        if (client?.timeoutReason === 'idle' || client?.timeoutReason === 'run') {
+        if (client?.timeoutReason === 'idle' || client?.timeoutReason === 'run' || client?.timeoutReason === 'tool-stall') {
           record.status = 'timeout'
           record.error =
             client.timeoutReason === 'idle'
               ? `idle 超时（${config.idleTimeoutMs}ms 无 session/update）`
-              : `运行超时（${config.runTimeoutMs}ms）`
+              : client.timeoutReason === 'tool-stall'
+                ? `工具执行卡死（超过 ${client.toolStallTimeoutMs}ms 无结果）`
+                : `运行超时（${config.runTimeoutMs}ms）`
         }
       } finally {
         record.decisions = client?.decisions ?? []

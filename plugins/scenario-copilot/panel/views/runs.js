@@ -34,9 +34,15 @@ function renderRuns() {
                   textContent:
                     run.solidify.state === 'solidified'
                       ? '已固化'
-                      : run.solidify.state === 'failed'
-                        ? '固化失败'
-                        : '固化待定',
+                      : run.solidify.state === 'blocked'
+                        ? `固化已阻塞${
+                            Array.isArray(run.solidify.blockedCases) && run.solidify.blockedCases.length
+                              ? ` ${run.solidify.blockedCases.length}`
+                              : ''
+                          }`
+                        : run.solidify.state === 'failed'
+                          ? '固化失败'
+                          : '固化待定',
                 }),
               ]
             : []),
@@ -140,9 +146,15 @@ function renderDetail(run) {
             `${
               run.solidify.state === 'solidified'
                 ? '已固化（逐 CASE 跑绿并验收）'
-                : run.solidify.state === 'failed'
-                  ? '固化失败'
-                  : '固化待定'
+                : run.solidify.state === 'blocked'
+                  ? `固化已阻塞（${
+                      Array.isArray(run.solidify.blockedCases)
+                        ? run.solidify.blockedCases.join('、')
+                        : 'PRECONDITION_UNMET/PRODUCT_BUG'
+                    }）`
+                  : run.solidify.state === 'failed'
+                    ? '固化失败'
+                    : '固化待定'
             }${run.solidify.curatedRunId ? ` · curated ${run.solidify.curatedRunId}` : ''}`,
           ],
         ]
@@ -516,6 +528,7 @@ const CASE_PLAN_STATE = {
   generating: '生成中',
   generated: '已生成并落盘',
   reused: '已复用既有 spec',
+  blocked: '已阻塞（产品缺陷/前提不满足）',
   failed: '生成失败',
   manual: '手工（不生成）',
   unsupported: '不支持（不生成）',
