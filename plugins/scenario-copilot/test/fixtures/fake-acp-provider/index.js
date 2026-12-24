@@ -71,6 +71,37 @@ export default createPlugin({
               error = 'prompt 未指定大纲路径'
             }
           }
+        } else if (/批量固化/.test(prompt)) {
+          if (config.failGeneration) {
+            status = 'failed'
+            error = 'generator batch session failed'
+          } else {
+            const batchResults = []
+            const entryRe = /---\s*CASE\s+\d+:\s*(CASE-\d+)[^\n]*\n最终产物文件[:：]\s*(\S+)/gi
+            let entryMatch = entryRe.exec(prompt)
+            while (entryMatch) {
+              const caseId = entryMatch[1].toUpperCase()
+              const specFile = entryMatch[2]
+              const outcome = config.generatorOutcomeByCase?.[caseId] || 'generated'
+              if (outcome === 'product-bug' || outcome === 'precondition-unmet') {
+                batchResults.push({
+                  id: caseId,
+                  outcome,
+                  reason: `批量中 ${caseId} 提前退出（${outcome}）`,
+                })
+              } else {
+                fs.mkdirSync(path.dirname(specFile), { recursive: true })
+                fs.writeFileSync(
+                  specFile,
+                  `// fake batch spec for ${caseId}\nimport { test } from '@playwright/test'\ntest('${caseId} case', async () => {})\n`,
+                  'utf8',
+                )
+                batchResults.push({ id: caseId, outcome: 'generated', reason: '' })
+              }
+              entryMatch = entryRe.exec(prompt)
+            }
+            summary = JSON.stringify({ cases: batchResults })
+          }
         } else if (/最终产物文件：|最终产物文件:/.test(prompt)) {
           const match = /最终产物文件[:：]\s*(\S+)/.exec(prompt)
           if (config.failGeneration) {

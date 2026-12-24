@@ -16,13 +16,16 @@ import {
   resolvePlaywrightBin,
 } from '../curated.js'
 import {
+  buildBatchGeneratorPrompt,
   buildGeneratorPrompt,
   buildHealerPrompt,
   buildPlannerPrompt,
   checkPrdCoverage,
   createAgentMcpEngine,
+  groupCasesByAc,
   outlineExplorationNotes,
   outlineSeedNotes,
+  parseBatchGeneratorOutcome,
   parseGeneratorOutcome,
   parseHealOutcome,
   parsePlanCases,
@@ -488,7 +491,32 @@ export function createAgentRunner({
     run.activeAcpRunId = ''
     const rawConcurrency = Number(run.input?.caseConcurrency) || Number(config.agentCaseConcurrency) || 1
     const caseConcurrency = Math.max(1, Math.min(4, Math.round(rawConcurrency)))
+    const rawBatchSize = Number(run.input?.batchSize) || Number(config.agentBatchSize) || 1
+    const batchSize = Math.max(1, Math.min(6, Math.round(rawBatchSize)))
     const maxAttempts = Math.max(1, Number(config.agentMaxGenerateAttempts) || 1)
+
+    function applyBlockedOutcome(item, outcome, reasonText) {
+      const reason = reasonText || outcome
+      updateCasePlan(run, item.id, { state: 'blocked', error: reason })
+      if (outcome === 'product-bug') {
+        const list = Array.isArray(run.failures) ? run.failures : []
+        run.failures = [
+          ...list.filter((entry) => entry.stepId !== item.id),
+          {
+            testTitle: `${item.id} ${item.title}`.trim(),
+            category: 'PRODUCT_BUG',
+            owner: 'product',
+            reason,
+            stepId: item.id,
+            errorMessage: reason,
+            hasTrace: false,
+            hasErrorContext: false,
+            lastPass: '',
+          },
+        ]
+      }
+    }
+
     async function runOneCase(item) {
       if (run.cancelRequested) return
       let succeeded = false
@@ -554,25 +582,7 @@ export function createAgentRunner({
           }\n`,
         )
         if (isEarlyBlocked) {
-          const reason = genOutcome.reason || genOutcome.outcome
-          updateCasePlan(run, item.id, { state: 'blocked', error: reason })
-          if (genOutcome.outcome === 'product-bug') {
-            const list = Array.isArray(run.failures) ? run.failures : []
-            run.failures = [
-              ...list.filter((entry) => entry.stepId !== item.id),
-              {
-                testTitle: `${item.id} ${item.title}`.trim(),
-                category: 'PRODUCT_BUG',
-                owner: 'product',
-                reason,
-                stepId: item.id,
-                errorMessage: reason,
-                hasTrace: false,
-                hasErrorContext: false,
-                lastPass: '',
-              },
-            ]
-          }
+          applyBlockedOutcome(item, genOutcome.outcome, genOutcome.reason)
           break
         }
         if (record?.status === 'succeeded' && exists) {
@@ -590,13 +600,125 @@ export function createAgentRunner({
       }
       if (!succeeded && item.state !== 'blocked') updateCasePlan(run, item.id, { state: 'failed' })
     }
+    async function runCaseBatch(batch) {
+      if (run.cancelRequested) return
+      if (batch.cases.length === 1) {
+        await runOneCase(batch.cases[0])
+        return
+      }
+      for (const item of batch.cases) {
+        updateCasePlan(run, item.id, {
+          state: 'generating',
+          attempts: (item.attempts || 0) + 1,
+          error: '',
+        })
+        fs.mkdirSync(path.dirname(item.specPath), { recursive: true })
+      }
+      const relativeSpecs = batch.cases.map((item) => relativeGlob(repoRoot, item.specPath)).filter(Boolean)
+      const allowedWriteGlobs = glob
+        ? [...new Set([`${glob}/**`, ...relativeSpecs])]
+        : relativeSpecs
+      let startedAcpId = ''
+      let record = null
+      try {
+        const session = await engine.runSession({
+          label: `${run.id}:${batch.groupKey}:${batch.cases.map((c) => c.id).join(',')}`,
+          prompt: buildBatchGeneratorPrompt({
+            groupKey: batch.groupKey,
+            items: batch.cases.map((item) => ({
+              id: item.id,
+              title: item.title,
+              specPath: item.specPath,
+              caseBody: detailOf(item.id),
+            })),
+            targetUrl: plan.targetUrl,
+            seedPath,
+            e2eDir: glob || e2eDir,
+            seedNotes,
+            explorationNotes,
+          }),
+          cwd: repoRoot,
+          allowedWriteGlobs,
+          env: buildAgentEnv(plan.targetUrl),
+          configPath: pwConfigPath,
+          onRunStarted: ({ runId: acpRunId, label, cwd }) => {
+            startedAcpId = acpRunId
+            run.activeAcpRunId = acpRunId
+            if (!run.activeAcpRunIds.includes(acpRunId)) run.activeAcpRunIds.push(acpRunId)
+            run.agentRunIds.push(acpRunId)
+            ctx.log.info('scenario-copilot 启动批量 Agent 会话', {
+              runId: acpRunId,
+              label,
+              cwd,
+              count: batch.cases.length,
+            })
+          },
+        })
+        record = session.record
+      } finally {
+        if (startedAcpId) {
+          run.activeAcpRunIds = run.activeAcpRunIds.filter((id) => id !== startedAcpId)
+        }
+        run.activeAcpRunId = run.activeAcpRunIds[run.activeAcpRunIds.length - 1] || ''
+      }
+      if (run.cancelRequested) return
+
+      const outcomeMap = parseBatchGeneratorOutcome(record?.summary || '')
+      const missingForRetry = []
+      for (const item of batch.cases) {
+        const itemOutcome = outcomeMap.get(item.id.toUpperCase())
+        const isBlocked =
+          record?.status === 'succeeded' &&
+          itemOutcome &&
+          (itemOutcome.outcome === 'product-bug' || itemOutcome.outcome === 'precondition-unmet')
+        if (isBlocked) {
+          applyBlockedOutcome(item, itemOutcome.outcome, itemOutcome.reason)
+          appendLog(
+            run,
+            `\n[scenario-copilot] ${item.id} 批量提前退出（${itemOutcome.outcome}${
+              itemOutcome.reason ? ` · ${itemOutcome.reason}` : ''
+            }）\n`,
+          )
+          continue
+        }
+        const exists = fs.existsSync(item.specPath) && fs.statSync(item.specPath).size > 0
+        if (record?.status === 'succeeded' && exists) {
+          if (item.hash) {
+            caseHashes[item.id] = item.hash
+            writeCaseHashes(caseDir, caseHashes)
+          }
+          updateCasePlan(run, item.id, { state: 'generated', error: '' })
+          continue
+        }
+        updateCasePlan(run, item.id, {
+          error: text(record?.error) || text(record?.status) || '批量生成未落盘 spec',
+        })
+        missingForRetry.push(item)
+      }
+      // 批内未落盘的个别用例降级回单用例补跑（或无重试次数时标 failed）。
+      for (const item of missingForRetry) {
+        if (run.cancelRequested) return
+        if (maxAttempts > 1) {
+          await runOneCase(item)
+        } else {
+          updateCasePlan(run, item.id, { state: 'failed' })
+        }
+      }
+    }
+
     try {
+      const units =
+        batchSize > 1
+          ? groupCasesByAc(pendingCases, { maxGroupSize: batchSize }).map((batch) => () =>
+              runCaseBatch(batch),
+            )
+          : pendingCases.map((item) => () => runOneCase(item))
       let cursor = 0
-      const workers = Array.from({ length: Math.min(caseConcurrency, pendingCases.length) }, async () => {
-        while (cursor < pendingCases.length && !run.cancelRequested) {
+      const workers = Array.from({ length: Math.min(caseConcurrency, units.length) }, async () => {
+        while (cursor < units.length && !run.cancelRequested) {
           const currentIndex = cursor
           cursor += 1
-          await runOneCase(pendingCases[currentIndex])
+          await units[currentIndex]()
         }
       })
       await Promise.all(workers)

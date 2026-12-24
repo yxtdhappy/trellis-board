@@ -91,6 +91,7 @@ const DEFAULTS = {
   agentRunTimeoutMs: 30 * 60_000,
   agentMaxGenerateAttempts: 2,
   agentCaseConcurrency: 1,
+  agentBatchSize: 1,
   agentE2eDir: 'tests/e2e',
   agentSeedSpec: '',
   playwrightConfigPath: '',
@@ -198,6 +199,10 @@ function normalizeConfig(raw = {}) {
       Number.isFinite(Number(raw.agentCaseConcurrency)) && Number(raw.agentCaseConcurrency) > 0
         ? Math.max(1, Math.min(4, Math.round(Number(raw.agentCaseConcurrency))))
         : DEFAULTS.agentCaseConcurrency,
+    agentBatchSize:
+      Number.isFinite(Number(raw.agentBatchSize)) && Number(raw.agentBatchSize) > 0
+        ? Math.max(1, Math.min(6, Math.round(Number(raw.agentBatchSize))))
+        : DEFAULTS.agentBatchSize,
     agentMaxGenerateAttempts:
       Number.isFinite(Number(raw.agentMaxGenerateAttempts)) &&
       Number(raw.agentMaxGenerateAttempts) >= 0
@@ -2298,6 +2303,7 @@ export async function startScenario(ctx) {
       'agentRunTimeoutMs',
       'agentMaxGenerateAttempts',
       'agentCaseConcurrency',
+      'agentBatchSize',
       'playwrightConfigPath',
       'scenarioRoot',
       'workspaceDir',
@@ -2372,6 +2378,7 @@ export async function startScenario(ctx) {
           agentSeedSpec: text(config.agentSeedSpec),
           agentMaxGenerateAttempts: config.agentMaxGenerateAttempts,
           agentCaseConcurrency: config.agentCaseConcurrency,
+          agentBatchSize: config.agentBatchSize,
           scenarioRoot: text(config.scenarioRoot),
           outlinesDir: text(config.outlinesDir),
           workspaceDir: workspaceDir(),

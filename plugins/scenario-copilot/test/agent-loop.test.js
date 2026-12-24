@@ -1304,3 +1304,60 @@ test('agent-mcp 大纲用例正文变化时 .case-hashes.json 自动失效旧 sp
     await ctx.cleanup()
   }
 })
+
+test('agent-mcp batchSize=3 + caseConcurrency=2：5 用例按 AC 组压缩成 2 次 ACP 会话且独立处理 blocked', async () => {
+  const ctx = await boot({
+    acpConfig: { generatorOutcomeByCase: { 'CASE-004': 'precondition-unmet' } },
+    overrides: { agentBatchSize: 3, agentCaseConcurrency: 2, agentMaxGenerateAttempts: 1 },
+  })
+  try {
+    const batchOutline = [
+      '# 批量分组大纲',
+      '',
+      '### CASE-001 [AC1] 列表展示',
+      '- automatable',
+      '',
+      '### CASE-002 [AC1] 关键字查询',
+      '- automatable',
+      '',
+      '### CASE-003 [AC1] 重置按钮',
+      '- automatable',
+      '',
+      '### CASE-004 [AC2] 分页切换',
+      '- automatable',
+      '',
+      '### CASE-005 [AC2] 页码输入',
+      '- automatable',
+      '',
+    ].join('\n')
+    fs.writeFileSync(path.join(ctx.tree.outlinesDir, 'batch-ac.md'), batchOutline, 'utf8')
+
+    const res = await fetch(`${ctx.http.baseUrl}/api/plugins/${ID}/runs`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ...authedRun, outline: 'batch-ac.md', noRun: false }),
+    })
+    assert.equal(res.status, 202, await res.clone().text())
+    const { run } = await res.json()
+    const final = await ctx.waitRun(run.id)
+
+    const history = await ctx.history()
+    assert.equal(history.length, 2, 'AC1(3条) 与 AC2(2条) 应仅拉起 2 次批量 ACP 会话')
+
+    const states = Object.fromEntries(
+      (final.casePlan?.cases || []).map((item) => [item.id, item.state]),
+    )
+    assert.deepEqual(states, {
+      'CASE-001': 'generated',
+      'CASE-002': 'generated',
+      'CASE-003': 'generated',
+      'CASE-004': 'blocked',
+      'CASE-005': 'generated',
+    })
+    assert.equal(final.exitCode, 0)
+    assert.equal(final.solidify.state, 'blocked')
+    assert.deepEqual(final.solidify.blockedCases, ['CASE-004'])
+  } finally {
+    await ctx.cleanup()
+  }
+})

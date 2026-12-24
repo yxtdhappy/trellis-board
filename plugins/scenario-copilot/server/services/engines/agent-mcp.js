@@ -348,6 +348,107 @@ export function parseGeneratorOutcome(summary = '') {
   return { outcome: 'generated', reason: '' }
 }
 
+/**
+ * 按 `[ACx]` / `[Fx]` 将待生成用例聚合成同页/同模块批次；无编号时归入 `MISC` 顺序分片。
+ */
+export function groupCasesByAc(cases = [], { maxGroupSize = 4 } = {}) {
+  const limit = Math.max(1, Math.min(6, Math.round(Number(maxGroupSize) || 1)))
+  const list = Array.isArray(cases) ? cases : []
+  if (limit <= 1) {
+    return list.map((item) => ({ groupKey: item.id, cases: [item] }))
+  }
+  const byGroup = new Map()
+  for (const item of list) {
+    const match = /\[(AC|F)-?(\d+(?:\.\d+)?)\]/i.exec(String(item?.title || ''))
+    const key = match ? `${match[1].toUpperCase()}${match[2]}` : 'MISC'
+    if (!byGroup.has(key)) byGroup.set(key, [])
+    byGroup.get(key).push(item)
+  }
+  const batches = []
+  for (const [groupKey, groupItems] of byGroup.entries()) {
+    for (let i = 0; i < groupItems.length; i += limit) {
+      batches.push({ groupKey, cases: groupItems.slice(i, i + limit) })
+    }
+  }
+  return batches
+}
+
+/**
+ * 批量 Generator 提示词：同 AC 组多个关联 CASE 复用同一 Playwright 会话与登录上下文，
+ * 每个 CASE 仍写回各自独立的 `specPath`（`CASE-NNN.spec.ts`），单点阻塞互不拖累。
+ */
+export function buildBatchGeneratorPrompt({
+  groupKey = '',
+  items = [],
+  targetUrl = '',
+  seedPath = '',
+  e2eDir = DEFAULT_E2E_DIR,
+  seedNotes = '',
+  explorationNotes = '',
+} = {}) {
+  const caseSections = (Array.isArray(items) ? items : [])
+    .map((item, idx) =>
+      [
+        `--- CASE ${idx + 1}: ${item.id} ${item.title} ---`,
+        `最终产物文件：${item.specPath}`,
+        item.caseBody ? `CASE 步骤：\n${String(item.caseBody).slice(0, 4000)}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n'),
+    )
+    .join('\n\n')
+  return [
+    `你是 Playwright Test Generator。本次同一会话需批量固化 [${groupKey || 'BATCH'}] 组的 ${items.length} 个关联 CASE（共用一次 generator_setup_page 登录与页面探索）。`,
+    '流程：generator_setup_page → 依次在实时页面执行每个 CASE 并写盘各自独立 spec → 最后回复结构化汇总。',
+    '',
+    '硬约束：',
+    '1. 只能写入本批各 CASE 指定的 `最终产物文件` 路径；禁止修改业务源码、seed、playwright.config。',
+    '2. 每个文件内的 `test(...)` 标题必须以对应 `CASE-NNN` 开头（如 `test(\'CASE-001 ...\', ...)`）；禁止写死 URL 与账号。',
+    '3. 禁止使用 grep/搜索业务源码或翻查历史会话库，直接复用下面「页面探索观察」或通过 playwright-test MCP 现查实时页面。',
+    '4. 独立退出原则：若单个 CASE 遇到产品缺陷或前提不满足（如 maxlength 截断、权限缺失、数据不足两页且禁改 seed），不要反复重试耗尽超时——立即只在该 CASE 的 spec 写入 `test.fixme(\'PRODUCT_BUG: <原因>\', ...)` 或 `test.fixme(\'PRECONDITION_UNMET: <原因>\', ...)`，然后继续处理本批下一个 CASE。',
+    '5. 完成全部 CASE 后，回复末尾必须附一行 JSON 汇报每个 CASE 结果：',
+    '   {"cases":[{"id":"CASE-001","outcome":"generated|product-bug|precondition-unmet","reason":"..."}]}',
+    '',
+    `目标地址：${targetUrl || '（未提供）'}`,
+    `e2e 目录：${e2eDir}`,
+    seedPath ? `seed spec（进入起始状态）：${seedPath}` : '',
+    seedNotes ? `前置 seed 依赖：\n${seedNotes}` : '',
+    explorationNotes ? `页面探索观察（直接复用其中已验证的选择器）：\n${explorationNotes}` : '',
+    '',
+    caseSections,
+  ]
+    .filter(Boolean)
+    .join('\n')
+}
+
+/** 从批量 Generator 回复中提取按 CASE ID 映射的 outcome/reason（支持嵌套 JSON 行）。 */
+export function parseBatchGeneratorOutcome(summary = '') {
+  const result = new Map()
+  const lines = String(summary ?? '')
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line.startsWith('{') && line.includes('"cases"'))
+    .reverse()
+  for (const line of lines) {
+    try {
+      const parsed = JSON.parse(line)
+      if (!parsed || !Array.isArray(parsed.cases)) continue
+      for (const entry of parsed.cases) {
+        const id = text(entry?.id).toUpperCase()
+        if (!id) continue
+        const outcome = ['generated', 'product-bug', 'precondition-unmet'].includes(entry?.outcome)
+          ? entry.outcome
+          : 'generated'
+        result.set(id, { outcome, reason: text(entry?.reason) })
+      }
+      if (result.size > 0) return result
+    } catch {
+      // 忽略无效 JSON 行
+    }
+  }
+  return result
+}
+
 export function buildHealerPrompt({
   caseId,
   caseTitle,

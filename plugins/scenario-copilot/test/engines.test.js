@@ -13,6 +13,7 @@ import {
 } from '../server/services/engines/legacy-cli.js'
 import {
   DEFAULT_AGENT,
+  buildBatchGeneratorPrompt,
   buildGeneratorPrompt,
   buildHealerPrompt,
   buildPlannerPrompt,
@@ -21,8 +22,10 @@ import {
   createAgentMcpEngine,
   ensureActionTimeoutConfig,
   extractPrdCriteria,
+  groupCasesByAc,
   outlineExplorationNotes,
   outlineSeedNotes,
+  parseBatchGeneratorOutcome,
   parseGeneratorOutcome,
   parseHealOutcome,
   parsePlanCases,
@@ -277,6 +280,44 @@ test('agent-mcp：MCP server 与三类 Agent prompt 的关键约束', () => {
   } finally {
     fs.rmSync(tmpCfgDir, { recursive: true, force: true })
   }
+
+  // AC 组批量划分、批量提示词与结果解析
+  const grouped = groupCasesByAc(
+    [
+      { id: 'CASE-001', title: '[AC1] 列表' },
+      { id: 'CASE-002', title: '[AC1] 搜索' },
+      { id: 'CASE-003', title: '[AC1] 重置' },
+      { id: 'CASE-004', title: '[AC2] 新增' },
+    ],
+    { maxGroupSize: 2 },
+  )
+  assert.deepEqual(
+    grouped.map((g) => [g.groupKey, g.cases.map((c) => c.id)]),
+    [
+      ['AC1', ['CASE-001', 'CASE-002']],
+      ['AC1', ['CASE-003']],
+      ['AC2', ['CASE-004']],
+    ],
+  )
+  const batchPrompt = buildBatchGeneratorPrompt({
+    groupKey: 'AC1',
+    items: [
+      { id: 'CASE-001', title: '列表', specPath: '/e2e/CASE-001.spec.ts', caseBody: '1. 查看' },
+      { id: 'CASE-002', title: '搜索', specPath: '/e2e/CASE-002.spec.ts', caseBody: '1. 查询' },
+    ],
+    targetUrl: 'https://app.test',
+  })
+  assert.match(batchPrompt, /批量固化 \[AC1\] 组的 2 个关联 CASE/)
+  assert.match(batchPrompt, /最终产物文件：\/e2e\/CASE-001\.spec\.ts/)
+  assert.match(batchPrompt, /最终产物文件：\/e2e\/CASE-002\.spec\.ts/)
+  const parsedBatch = parseBatchGeneratorOutcome(
+    '已完成。\n{"cases":[{"id":"CASE-001","outcome":"generated"},{"id":"CASE-002","outcome":"precondition-unmet","reason":"缺第2页"}]}',
+  )
+  assert.equal(parsedBatch.get('CASE-001')?.outcome, 'generated')
+  assert.deepEqual(parsedBatch.get('CASE-002'), {
+    outcome: 'precondition-unmet',
+    reason: '缺第2页',
+  })
 
   const healer = buildHealerPrompt({
     caseId: 'CASE-001',
