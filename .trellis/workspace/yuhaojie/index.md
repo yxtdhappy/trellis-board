@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 1
-- **Last Active**: 2026-11-20
+- **Total Sessions**: 2
+- **Last Active**: 2026-12-27
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~32 | Active |
+| `journal-1.md` | ~70 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 2 | 2026-12-27 | 适配 Antigravity 2.0 模板、Hooks 与子代理分发 | `6d9e6f1a`, `b052de41` | `main` |
 | 1 | 2026-11-20 | 待归属任务支持直接指定分支归属 | `3f2d8b0`, `e8c071d`, `9ea2d70` | `main` |
 <!-- @@@/auto:session-history -->
 
