@@ -15,7 +15,7 @@ export const TRELLIS_AGENT_TOOLS = Object.freeze([
     id: 'antigravity',
     flag: '--antigravity',
     label: 'Antigravity',
-    presencePaths: ['.agent/workflows', '.agent/skills'],
+    presencePaths: ['.agents/hooks.json', '.agent/workflows', '.agent/skills'],
   },
   {
     id: 'devin',
@@ -91,7 +91,7 @@ export const TRELLIS_AGENT_SKILL_TARGETS = Object.freeze([
   {
     id: 'agents-shared',
     root: '.agents/skills',
-    agents: ['codex', 'pi', 'dsh'],
+    agents: ['codex', 'pi', 'dsh', 'antigravity'],
     presencePaths: ['.agents', '.codex', '.pi', '.dsh'],
   },
   {

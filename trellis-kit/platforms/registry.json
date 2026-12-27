@@ -96,17 +96,20 @@
     },
     "antigravity": {
       "name": "Antigravity",
-      "configDir": ".agent",
+      "configDir": ".agents",
+      "sharedSkills": ".agents/skills",
       "capabilities": {
-        "commands": true,
+        "commands": false,
         "skills": true,
-        "agents": false,
-        "hooks": false,
+        "agents": true,
+        "hooks": true,
         "settings": false
       },
       "paths": {
-        "commands": ".agent/workflows",
-        "skills": ".agent/skills"
+        "skills": ".agents/skills",
+        "agents": ".agents/agents",
+        "hooks": ".agents/hooks",
+        "hooksConfig": ".agents/hooks.json"
       },
       "commandPrefix": "/"
     },

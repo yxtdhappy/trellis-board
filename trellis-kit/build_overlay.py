@@ -26,23 +26,32 @@ def main() -> int:
     manifest = json.loads((KIT_ROOT / "manifest.json").read_text(encoding="utf-8"))
     overlay = KIT_ROOT / "overlay"
     copied = 0
+    preserved = 0
     for component in manifest.get("components", []):
-        if not component.get("source"):
+        rel_source = component.get("source")
+        if not rel_source:
             continue
-        src = source / component["source"]
-        dst = overlay / component["source"]
+        src = source / rel_source
+        dst = overlay / rel_source
+        is_platform_dir = rel_source.startswith((".claude/", ".codex/", ".opencode/", ".agents/"))
         if component.get("directory"):
             if not src.is_dir():
+                if is_platform_dir and dst.is_dir():
+                    preserved += sum(1 for path in dst.rglob("*") if path.is_file())
+                    continue
                 raise SystemExit(f"missing source directory: {src}")
             shutil.copytree(src, dst, dirs_exist_ok=True)
             copied += sum(1 for path in src.rglob("*") if path.is_file())
             continue
         if not src.is_file():
+            if is_platform_dir and dst.is_file():
+                preserved += 1
+                continue
             raise SystemExit(f"missing source: {src}")
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, dst)
         copied += 1
-    print(f"overlay: {copied} files synced from {source}")
+    print(f"overlay: {copied} files synced, {preserved} preserved from {source}")
     return 0
 
 

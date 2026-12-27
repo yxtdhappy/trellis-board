@@ -45,9 +45,13 @@ directories are not created.
 
 The directory skill `trellis-api-e2e` is installed as a complete 14-file skill
 under the selected platform's skill root (`.claude/skills`, `.opencode/skills`,
-`.omp/skills`, `.agent/skills`, or the shared `.agents/skills`). Backend code
-tasks are expected to run it before commit and write
-`{TASK_DIR}/api-e2e-report.md`; this is a workflow reminder, not a
+`.omp/skills`, or the shared `.agents/skills` used by Codex, Pi, DSH, and
+Antigravity 2.0). When `--platform antigravity` is passed, `apply.py` also
+installs `.agents/hooks.json`, `.agents/hooks/*.py`, and `.agents/agents/*.md`,
+migrates upstream `.agent/skills/trellis-*` files without overwriting existing
+files, and removes known Trellis 1.0 `.agent/` entries (preserving custom user
+files). Backend code tasks are expected to run `trellis-api-e2e` before commit
+and write `{TASK_DIR}/api-e2e-report.md`; this is a workflow reminder, not a
 `task.py verify` gate.
 
 Existing projects can be upgraded with:

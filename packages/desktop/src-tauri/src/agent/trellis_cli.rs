@@ -106,7 +106,7 @@ const AGENT_TOOLS: [AgentTool; 22] = [
     AgentTool {
         id: "antigravity",
         flag: "--antigravity",
-        presence_paths: &[".agent/workflows", ".agent/skills"],
+        presence_paths: &[".agents/hooks.json", ".agent/workflows", ".agent/skills"],
         gitignore_paths: &["/.agent/"],
         all_presence: false,
     },

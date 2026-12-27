@@ -309,6 +309,11 @@
   清理旧版本生成的 `.agents` 反忽略规则，不删除用户其它共享反忽略规则；本机状态规则按等价去重后统一
   追加到末节。不得改用 `git add -f`。
   不得改写 `.trellis/.gitignore`——它会被 `trellis update` 整份重写。
+- Antigravity 2.0 适配约束：`packages/shared/trellis-agent-tools.js` 与 `trellis_cli.rs` 的 `antigravity`
+  探测路径为 `.agents/hooks.json`、`.agent/workflows`、`.agent/skills`（禁止用裸 `.agents/skills` 误判）；
+  `TRELLIS_AGENT_SKILL_TARGETS` 将 `antigravity` 并入共享 `.agents/skills` 并保留 `.agent/skills` 兼容存量 1.0；
+  `trellis-kit/apply.py` 按「先应用 kit（`hooks.json` 渲染 `{{PYTHON_CMD}}`）→ 再无覆盖迁出上游 `.agent/skills/trellis-*`
+  → 最后保守清理 Trellis 1.0 `.agent/` 残留」执行，且拒绝穿越符号链接 `.agent/`。
 
 ## 7. 本地前端（环境门、登录页）与看板内同步确认弹窗
 

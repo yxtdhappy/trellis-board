@@ -166,6 +166,32 @@ test('技能根是符号链接时拒绝写入且不越出项目目录', async (t
   }
 })
 
+test('纯 AGY 2.0 仓库只写 .agents/skills，存量 AGY 1.0 仓库仍兼容 .agent/skills', async () => {
+  const v2 = fixture()
+  const v1 = fixture()
+  try {
+    fs.mkdirSync(path.join(v2.root, '.agents'), { recursive: true })
+    const resV2 = await v2.service().reconcile(bundle(), v2.state())
+    assert.equal(resV2.summary.installed, 1)
+    const installedV2 = resV2.results.filter((entry) => entry.status === 'installed')
+    assert.equal(installedV2.length, 1)
+    assert.equal(installedV2[0].root, '.agents/skills')
+    assert.ok(installedV2[0].agents.includes('antigravity'))
+    assert.equal(fs.existsSync(path.join(v2.root, '.agent')), false)
+
+    fs.mkdirSync(path.join(v1.root, '.agent'), { recursive: true })
+    const resV1 = await v1.service().reconcile(bundle(), v1.state())
+    assert.equal(resV1.summary.installed, 1)
+    const installedV1 = resV1.results.filter((entry) => entry.status === 'installed')
+    assert.equal(installedV1.length, 1)
+    assert.equal(installedV1[0].root, '.agent/skills')
+    assert.deepEqual(installedV1[0].agents, ['antigravity'])
+  } finally {
+    fs.rmSync(v2.root, { recursive: true, force: true })
+    fs.rmSync(v1.root, { recursive: true, force: true })
+  }
+})
+
 test('插件停止后 reconcile 不再写入技能文件', async () => {
   const f = fixture()
   try {

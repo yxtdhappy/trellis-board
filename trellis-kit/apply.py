@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -23,6 +24,212 @@ SNIPPET_PATH = KIT_ROOT / "snippets" / "agents-workflow-rules.md"
 BOARD_BLOCK_START = "<!-- TRELLIS-BOARD:START -->"
 BOARD_BLOCK_END = "<!-- TRELLIS-BOARD:END -->"
 WORKFLOW_RULES_HEADING = "## Trellis Workflow 优先规则"
+PYTHON_CMD_PLACEHOLDER = "{{PYTHON_CMD}}"
+LEGACY_ANTIGRAVITY_WORKFLOWS = ("start.md", "continue.md", "finish-work.md")
+LEGACY_ANTIGRAVITY_SKILLS = (
+    "trellis-before-dev",
+    "trellis-brainstorm",
+    "trellis-break-loop",
+    "trellis-check",
+    "trellis-update-spec",
+    "trellis-channel",
+    "trellis-meta",
+    "trellis-session-insight",
+    "trellis-spec-bootstrap",
+    "trellis-start",
+    "trellis-continue",
+    "trellis-finish-work",
+    "trellis-task-state",
+    "trellis-api-e2e",
+)
+
+
+def resolve_python_command() -> str:
+    """Resolve the python command written into rendered hooks.json."""
+    env_python = os.environ.get("TRELLIS_PYTHON", "").strip()
+    if env_python:
+        if any(ch.isspace() for ch in env_python) and not (
+            env_python.startswith('"') and env_python.endswith('"')
+        ):
+            return f'"{env_python}"'
+        return env_python
+    return "python" if os.name == "nt" else "python3"
+
+
+def _replace_python_cmd(value: object, python_cmd: str) -> object:
+    if isinstance(value, str):
+        return value.replace(PYTHON_CMD_PLACEHOLDER, python_cmd)
+    if isinstance(value, list):
+        return [_replace_python_cmd(item, python_cmd) for item in value]
+    if isinstance(value, dict):
+        return {k: _replace_python_cmd(v, python_cmd) for k, v in value.items()}
+    return value
+
+
+def render_json_python_cmd(raw_bytes: bytes, python_cmd: str) -> bytes:
+    """Render {{PYTHON_CMD}} placeholders inside JSON strings safely."""
+    data = json.loads(raw_bytes.decode("utf-8"))
+    rendered = _replace_python_cmd(data, python_cmd)
+    return (json.dumps(rendered, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+
+
+def _is_within_dir(candidate: Path, base: Path) -> bool:
+    try:
+        candidate.resolve().relative_to(base.resolve())
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def migrate_legacy_antigravity_skills(
+    target: Path,
+    *,
+    dry_run: bool,
+    skip_destinations: set[Path] | None = None,
+) -> tuple[int, int]:
+    """Copy known upstream `.agent/skills/trellis-*` files into `.agents/skills/`
+    without overwriting existing files so Board overrides stay authoritative."""
+    legacy_agent_dir = target / ".agent"
+    if not legacy_agent_dir.is_dir() or legacy_agent_dir.is_symlink():
+        return 0, 0
+    if not _is_within_dir(legacy_agent_dir, target):
+        return 0, 0
+    legacy_skills_root = legacy_agent_dir / "skills"
+    if not legacy_skills_root.is_dir() or legacy_skills_root.is_symlink():
+        return 0, 0
+    if not _is_within_dir(legacy_skills_root, target):
+        return 0, 0
+    copied = 0
+    skipped = 0
+    dest_root = target / ".agents" / "skills"
+    for skill_name in LEGACY_ANTIGRAVITY_SKILLS:
+        src_dir = legacy_skills_root / skill_name
+        if not src_dir.is_dir() or src_dir.is_symlink():
+            continue
+        if not _is_within_dir(src_dir, target):
+            continue
+        for src_file in sorted(p for p in src_dir.rglob("*") if p.is_file() and not p.is_symlink()):
+            if not _is_within_dir(src_file, target):
+                continue
+            rel = src_file.relative_to(src_dir)
+            dst_file = dest_root / skill_name / rel
+            if (skip_destinations and dst_file in skip_destinations) or dst_file.exists():
+                skipped += 1
+                continue
+            print(f"{'would migrate' if dry_run else 'migrate'}: {src_file} -> {dst_file}")
+            if not dry_run:
+                dst_file.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src_file, dst_file)
+            copied += 1
+    return copied, skipped
+
+
+def _remove_template_hash_entries(target: Path, removed_rel_paths: set[str], *, dry_run: bool) -> None:
+    if not removed_rel_paths:
+        return
+    manifest_path = target / ".trellis" / ".template-hashes.json"
+    if not manifest_path.is_file():
+        return
+    try:
+        raw = manifest_path.read_text(encoding="utf-8")
+        data = json.loads(raw)
+    except (OSError, json.JSONDecodeError) as exc:
+        print(f"warning: cannot read {manifest_path}: {exc}", file=sys.stderr)
+        return
+    if not isinstance(data, dict) or not isinstance(data.get("hashes"), dict):
+        return
+    hashes: dict = data["hashes"]
+    stale_keys = [
+        key
+        for key in hashes
+        if key.replace("\\", "/") in removed_rel_paths
+    ]
+    if not stale_keys:
+        return
+    if dry_run:
+        print(f"would prune {len(stale_keys)} hash(es) from {manifest_path}")
+        return
+    for key in stale_keys:
+        hashes.pop(key, None)
+    rendered = json.dumps(data, indent=2, ensure_ascii=False)
+    if raw.endswith("\n"):
+        rendered += "\n"
+    try:
+        manifest_path.write_text(rendered, encoding="utf-8", newline="\n")
+    except OSError as exc:
+        print(f"warning: cannot update {manifest_path}: {exc}", file=sys.stderr)
+
+
+def cleanup_legacy_antigravity_files(
+    target: Path,
+    *,
+    dry_run: bool,
+) -> None:
+    """Remove only known Trellis-managed AGY 1.0 files under `.agent/` and prune empty dirs."""
+    legacy_agent_dir = target / ".agent"
+    if not legacy_agent_dir.is_dir() or legacy_agent_dir.is_symlink():
+        return
+    if not _is_within_dir(legacy_agent_dir, target):
+        return
+
+    removed_rel_paths: set[str] = set()
+
+    workflows_root = legacy_agent_dir / "workflows"
+    if (
+        workflows_root.is_dir()
+        and not workflows_root.is_symlink()
+        and _is_within_dir(workflows_root, target)
+    ):
+        for filename in LEGACY_ANTIGRAVITY_WORKFLOWS:
+            wf_path = workflows_root / filename
+            if not wf_path.is_file() or wf_path.is_symlink():
+                continue
+            if not _is_within_dir(wf_path, target):
+                continue
+            print(f"{'would remove' if dry_run else 'remove'}: {wf_path}")
+            removed_rel_paths.add(f".agent/workflows/{filename}")
+            if not dry_run:
+                wf_path.unlink()
+
+    skills_root = legacy_agent_dir / "skills"
+    if (
+        skills_root.is_dir()
+        and not skills_root.is_symlink()
+        and _is_within_dir(skills_root, target)
+    ):
+        for skill_name in LEGACY_ANTIGRAVITY_SKILLS:
+            skill_dir = skills_root / skill_name
+            if not skill_dir.is_dir() or skill_dir.is_symlink():
+                continue
+            if not _is_within_dir(skill_dir, target):
+                continue
+            for file_path in skill_dir.rglob("*"):
+                if file_path.is_file() and not file_path.is_symlink():
+                    removed_rel_paths.add(
+                        file_path.relative_to(target).as_posix()
+                    )
+            print(f"{'would remove' if dry_run else 'remove'}: {skill_dir}")
+            if not dry_run:
+                shutil.rmtree(skill_dir)
+
+    for rel_dir in (".agent/workflows", ".agent/skills", ".agent"):
+        directory = target / rel_dir
+        if (
+            not directory.is_dir()
+            or directory.is_symlink()
+            or not _is_within_dir(directory, target)
+        ):
+            continue
+        try:
+            is_empty = not any(directory.iterdir())
+        except OSError:
+            continue
+        if is_empty:
+            print(f"{'would prune' if dry_run else 'prune'}: {directory}")
+            if not dry_run:
+                directory.rmdir()
+
+    _remove_template_hash_entries(target, removed_rel_paths, dry_run=dry_run)
 
 
 def sync_agents_workflow_rules(
@@ -204,13 +411,37 @@ def main() -> int:
     copied = skipped = 0
     written: set[Path] = set()
 
-    def copy_file(src: Path, dst: Path) -> int:
+    def copy_file(src: Path, dst: Path, *, render_python_cmd: bool = False) -> int:
         nonlocal copied, skipped
         if dst in written:
             return 0
         if not src.is_file():
             print(f"missing source: {src}", file=sys.stderr)
             return 1
+        if render_python_cmd:
+            try:
+                desired = render_json_python_cmd(src.read_bytes(), resolve_python_command())
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                print(f"render failed: {src}: {exc}", file=sys.stderr)
+                return 1
+            if dst.exists() and not args.force and dst.read_bytes() == desired:
+                skipped += 1
+                written.add(dst)
+                return 0
+            if dst.exists() and not args.force:
+                print(f"conflict: {dst} differs; re-run with --force", file=sys.stderr)
+                return 1
+            print(f"{'would copy' if args.dry_run else 'copy'}: {src} -> {dst}")
+            if not args.dry_run:
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                try:
+                    dst.write_bytes(desired)
+                except OSError as exc:
+                    print(f"copy failed: {src} -> {dst}: {exc}", file=sys.stderr)
+                    return 1
+            copied += 1
+            written.add(dst)
+            return 0
         if dst.exists() and not args.force and dst.read_bytes() == src.read_bytes():
             skipped += 1
             written.add(dst)
@@ -240,6 +471,7 @@ def main() -> int:
                 return rc
         return 0
 
+    migrate_antigravity = "antigravity" in platforms
     shared_skills = any(
         platform_configs.get(platform_id, {}).get("sharedSkills") == ".agents/skills"
         for platform_id in platforms
@@ -259,7 +491,11 @@ def main() -> int:
         if component.get("directory"):
             rc = copy_tree(source / component["source"], target / component["target"])
         else:
-            rc = copy_file(source / component["source"], target / component["target"])
+            rc = copy_file(
+                source / component["source"],
+                target / component["target"],
+                render_python_cmd=bool(component.get("renderPythonCmd")),
+            )
         if rc:
             return rc
 
@@ -296,6 +532,16 @@ def main() -> int:
                 rc = copy_tree(source / component["source"], target / skill_root / name)
                 if rc:
                     return rc
+
+    if migrate_antigravity:
+        migrated_copied, migrated_skipped = migrate_legacy_antigravity_skills(
+            target,
+            dry_run=args.dry_run,
+            skip_destinations=written,
+        )
+        copied += migrated_copied
+        skipped += migrated_skipped
+        cleanup_legacy_antigravity_files(target, dry_run=args.dry_run)
 
     delta_copied, delta_skipped, rc = sync_agents_workflow_rules(
         target,

@@ -1,0 +1,5 @@
+{"file": ".trellis/spec/backend/desktop-agent-runtime.md", "reason": "桌面端 Agent 初始化、trellis-kit 内嵌与 gitignore 契约"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "后端代码质量与错误处理规范"}
+{"file": ".trellis/spec/guides/task-state-contract.md", "reason": "任务状态证据闭环契约"}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "跨层一致性检查指南"}
+{"file": ".trellis/tasks/12-27-adapt-antigravity-v2/research/agy-v2-adaptation-research.md", "reason": "AGY 2.0 规范与本仓库现状调研"}

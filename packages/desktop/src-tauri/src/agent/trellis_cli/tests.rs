@@ -411,7 +411,37 @@ async fn detects_tools_from_repository_markers() {
         detect_agent_tools(&root).await,
         vec!["cursor".to_string(), "pi".to_string()]
     );
+    std::fs::create_dir_all(root.join(".agents").join("skills").join("trellis-start")).unwrap();
+    std::fs::write(
+        root.join(".agents")
+            .join("skills")
+            .join("trellis-start")
+            .join("SKILL.md"),
+        "",
+    )
+    .unwrap();
+    assert_eq!(
+        detect_agent_tools(&root).await,
+        vec!["cursor".to_string(), "pi".to_string()]
+    );
+    std::fs::write(root.join(".agents").join("hooks.json"), "{}").unwrap();
+    assert_eq!(
+        detect_agent_tools(&root).await,
+        vec![
+            "cursor".to_string(),
+            "antigravity".to_string(),
+            "pi".to_string()
+        ]
+    );
     std::fs::remove_dir_all(&root).unwrap();
+
+    let legacy = std::env::temp_dir().join(format!("trellis-cli-agy1-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(legacy.join(".agent").join("workflows")).unwrap();
+    assert_eq!(
+        detect_agent_tools(&legacy).await,
+        vec!["antigravity".to_string()]
+    );
+    std::fs::remove_dir_all(&legacy).unwrap();
 }
 
 fn temp_repo(label: &str) -> PathBuf {

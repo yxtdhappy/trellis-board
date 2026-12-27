@@ -30,6 +30,18 @@
       "target": ".trellis/scripts/common/session_context.py"
     },
     {
+      "id": "common-active-task",
+      "kind": "core",
+      "source": ".trellis/scripts/common/active_task.py",
+      "target": ".trellis/scripts/common/active_task.py"
+    },
+    {
+      "id": "common-cli-adapter",
+      "kind": "core",
+      "source": ".trellis/scripts/common/cli_adapter.py",
+      "target": ".trellis/scripts/common/cli_adapter.py"
+    },
+    {
       "id": "task-cli",
       "kind": "core",
       "source": ".trellis/scripts/task.py",
@@ -179,6 +191,63 @@
       "platform": "opencode",
       "source": ".opencode/plugins/inject-subagent-context.js",
       "target": ".opencode/plugins/inject-subagent-context.js"
+    },
+    {
+      "id": "antigravity-hooks-config",
+      "kind": "platform",
+      "platform": "antigravity",
+      "source": ".agents/hooks.json",
+      "target": ".agents/hooks.json",
+      "renderPythonCmd": true
+    },
+    {
+      "id": "antigravity-hook-session-start",
+      "kind": "platform",
+      "platform": "antigravity",
+      "source": ".agents/hooks/session-start.py",
+      "target": ".agents/hooks/session-start.py"
+    },
+    {
+      "id": "antigravity-hook-workflow-state",
+      "kind": "platform",
+      "platform": "antigravity",
+      "source": ".agents/hooks/inject-workflow-state.py",
+      "target": ".agents/hooks/inject-workflow-state.py"
+    },
+    {
+      "id": "antigravity-hook-subagent-context",
+      "kind": "platform",
+      "platform": "antigravity",
+      "source": ".agents/hooks/inject-subagent-context.py",
+      "target": ".agents/hooks/inject-subagent-context.py"
+    },
+    {
+      "id": "antigravity-hook-shell-session",
+      "kind": "platform",
+      "platform": "antigravity",
+      "source": ".agents/hooks/inject-shell-session-context.py",
+      "target": ".agents/hooks/inject-shell-session-context.py"
+    },
+    {
+      "id": "antigravity-agent-implement",
+      "kind": "platform",
+      "platform": "antigravity",
+      "source": ".agents/agents/trellis-implement.md",
+      "target": ".agents/agents/trellis-implement.md"
+    },
+    {
+      "id": "antigravity-agent-check",
+      "kind": "platform",
+      "platform": "antigravity",
+      "source": ".agents/agents/trellis-check.md",
+      "target": ".agents/agents/trellis-check.md"
+    },
+    {
+      "id": "antigravity-agent-research",
+      "kind": "platform",
+      "platform": "antigravity",
+      "source": ".agents/agents/trellis-research.md",
+      "target": ".agents/agents/trellis-research.md"
     },
     {
       "id": "company-spec",

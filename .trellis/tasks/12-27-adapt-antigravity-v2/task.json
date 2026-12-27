@@ -1,0 +1,32 @@
+{
+  "id": "adapt-antigravity-v2",
+  "uid": "01a2b666-6ce1-7509-a88f-4d7667f1db33",
+  "name": "adapt-antigravity-v2",
+  "title": "适配 Antigravity 2.0 模板、Hooks 与子代理分发",
+  "description": "将 Antigravity 平台从 AGY 1.0（.agent/workflows + .agent/skills，无 hook / inline）全量升级适配至 AGY 2.0（.agents/skills、.agents/hooks.json、.agents/agents/*.md、sub-agent 分发与 1.0 残留清理兼容）",
+  "status": "in_progress",
+  "dev_type": null,
+  "task_type": "complex",
+  "work_type": "fullstack",
+  "scope": null,
+  "package": "server",
+  "priority": "P2",
+  "creator": "yuhaojie",
+  "assignee": "yuhaojie",
+  "createdAt": "2026-12-27",
+  "completedAt": null,
+  "branch": "main",
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "label_source": "user-explicit",
+    "task_type_updated_at": "2026-12-27T15:29:02"
+  }
+}

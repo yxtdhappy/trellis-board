@@ -491,3 +491,402 @@ test('portable package stays single-file and build.rs embeds trellis-kit', (t) =
     )
   })
 })
+
+function runHookJson(hookPath, payload, cwd, envOverrides = {}) {
+  const stdout = execFileSync(PYTHON, [hookPath], {
+    cwd,
+    input: JSON.stringify(payload),
+    encoding: 'utf8',
+    env: { ...process.env, PYTHONUTF8: '1', ...envOverrides },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  })
+  return JSON.parse(stdout.trim())
+}
+
+test('antigravity 2.0 apply migrates upstream 1.0 skills, renders hooks.json, and safely prunes', () => {
+  withTempDir('trellis-agy-v2-migrate-', (repo) => {
+    const write = (rel, content) => {
+      const full = path.join(repo, rel)
+      fs.mkdirSync(path.dirname(full), { recursive: true })
+      fs.writeFileSync(full, content, 'utf8')
+    }
+    write('.agent/workflows/start.md', '# old start\n')
+    write('.agent/workflows/continue.md', '# old continue\n')
+    write('.agent/workflows/finish-work.md', '# old finish\n')
+    write('.agent/workflows/my-custom.md', '# custom workflow\n')
+    write('.agent/skills/trellis-before-dev/SKILL.md', '# upstream before-dev\n')
+    write('.agent/skills/trellis-channel/references/forum.md', '# upstream forum\n')
+    write('.agent/skills/trellis-brainstorm/SKILL.md', '# upstream brainstorm\n')
+    write('.agent/skills/my-skill/SKILL.md', '# custom skill\n')
+    write(
+      '.trellis/.template-hashes.json',
+      JSON.stringify(
+        {
+          __version: 2,
+          hashes: {
+            '.agent/workflows/start.md': 'h1',
+            '.agent/skills/trellis-before-dev/SKILL.md': 'h2',
+            '.agent\\skills\\trellis-brainstorm\\SKILL.md': 'h3',
+            '.agent/workflows/my-custom.md': 'keep-custom',
+            '.trellis/workflow.md': 'keep-core',
+          },
+        },
+        null,
+        2,
+      ) + '\n',
+    )
+
+    runPython([APPLY_PY, '--target', repo, '--force', '--dry-run', '--platform', 'antigravity'])
+    assert.equal(fs.existsSync(path.join(repo, '.agent/workflows/start.md')), true)
+    assert.equal(fs.existsSync(path.join(repo, '.agents/hooks.json')), false)
+
+    runPython([APPLY_PY, '--target', repo, '--force', '--platform', 'antigravity'])
+
+    // Migrated upstream non-override skills
+    assert.equal(
+      fs.readFileSync(path.join(repo, '.agents/skills/trellis-before-dev/SKILL.md'), 'utf8'),
+      '# upstream before-dev\n',
+    )
+    assert.equal(
+      fs.readFileSync(
+        path.join(repo, '.agents/skills/trellis-channel/references/forum.md'),
+        'utf8',
+      ),
+      '# upstream forum\n',
+    )
+
+    // Board overlay overrides win over upstream copies
+    for (const rel of [
+      '.agents/skills/trellis-brainstorm/SKILL.md',
+      '.agents/skills/trellis-start/SKILL.md',
+      '.agents/skills/trellis-api-e2e/SKILL.md',
+    ]) {
+      assert.equal(
+        fs.readFileSync(path.join(repo, rel)).equals(fs.readFileSync(path.join(KIT_DIR, 'overlay', rel))),
+        true,
+        rel,
+      )
+    }
+
+    // Rendered hooks.json + idempotent re-run without --force
+    const hooksRaw = fs.readFileSync(path.join(repo, '.agents/hooks.json'), 'utf8')
+    assert.doesNotMatch(hooksRaw, /\{\{PYTHON_CMD\}\}/)
+    const hooksConfig = JSON.parse(hooksRaw)
+    assert.ok(hooksConfig['trellis-workflow'])
+    runPython([APPLY_PY, '--target', repo, '--platform', 'antigravity'])
+
+    // All 4 hooks and 3 agents exist
+    for (const rel of [
+      '.agents/hooks/session-start.py',
+      '.agents/hooks/inject-workflow-state.py',
+      '.agents/hooks/inject-subagent-context.py',
+      '.agents/hooks/inject-shell-session-context.py',
+      '.agents/agents/trellis-implement.md',
+      '.agents/agents/trellis-check.md',
+      '.agents/agents/trellis-research.md',
+    ]) {
+      assert.equal(fs.existsSync(path.join(repo, rel)), true, rel)
+    }
+
+    // Known Trellis 1.0 entries removed; custom user files kept
+    assert.equal(fs.existsSync(path.join(repo, '.agent/workflows/start.md')), false)
+    assert.equal(fs.existsSync(path.join(repo, '.agent/workflows/continue.md')), false)
+    assert.equal(fs.existsSync(path.join(repo, '.agent/workflows/finish-work.md')), false)
+    assert.equal(fs.existsSync(path.join(repo, '.agent/skills/trellis-before-dev')), false)
+    assert.equal(fs.existsSync(path.join(repo, '.agent/skills/trellis-brainstorm')), false)
+    assert.equal(
+      fs.readFileSync(path.join(repo, '.agent/workflows/my-custom.md'), 'utf8'),
+      '# custom workflow\n',
+    )
+    assert.equal(
+      fs.readFileSync(path.join(repo, '.agent/skills/my-skill/SKILL.md'), 'utf8'),
+      '# custom skill\n',
+    )
+
+    // Template hashes pruned only deleted keys
+    const hashes = JSON.parse(
+      fs.readFileSync(path.join(repo, '.trellis/.template-hashes.json'), 'utf8'),
+    ).hashes
+    assert.equal('.agent/workflows/start.md' in hashes, false)
+    assert.equal('.agent/skills/trellis-before-dev/SKILL.md' in hashes, false)
+    assert.equal('.agent\\skills\\trellis-brainstorm\\SKILL.md' in hashes, false)
+    assert.equal(hashes['.agent/workflows/my-custom.md'], 'keep-custom')
+    assert.equal(hashes['.trellis/workflow.md'], 'keep-core')
+  })
+
+  withTempDir('trellis-agy-v2-clean-', (repo) => {
+    const wf = path.join(repo, '.agent/workflows/start.md')
+    fs.mkdirSync(path.dirname(wf), { recursive: true })
+    fs.writeFileSync(wf, '# old start\n', 'utf8')
+    runPython([APPLY_PY, '--target', repo, '--force', '--platform', 'antigravity'])
+    assert.equal(fs.existsSync(path.join(repo, '.agent')), false)
+  })
+
+  // Upgrading a 1.0 repo without --force must not self-conflict on Board-managed skills
+  withTempDir('trellis-agy-v2-no-force-', (repo) => {
+    const upstreamBrainstorm = path.join(repo, '.agent/skills/trellis-brainstorm/SKILL.md')
+    fs.mkdirSync(path.dirname(upstreamBrainstorm), { recursive: true })
+    fs.writeFileSync(upstreamBrainstorm, '# upstream brainstorm\n', 'utf8')
+    runPython([APPLY_PY, '--target', repo, '--platform', 'antigravity'])
+    assert.equal(
+      fs
+        .readFileSync(path.join(repo, '.agents/skills/trellis-brainstorm/SKILL.md'))
+        .equals(fs.readFileSync(path.join(KIT_DIR, 'overlay/.agents/skills/trellis-brainstorm/SKILL.md'))),
+      true,
+    )
+    assert.equal(fs.existsSync(path.join(repo, '.agent')), false)
+  })
+
+  // Symlinked .agent/ must never be traversed or deleted outside target
+  withTempDir('trellis-agy-v2-symlink-', (repo) => {
+    withTempDir('trellis-agy-v2-outside-', (outside) => {
+      const outsideWf = path.join(outside, 'workflows/start.md')
+      const outsideSkill = path.join(outside, 'skills/trellis-before-dev/SKILL.md')
+      fs.mkdirSync(path.dirname(outsideWf), { recursive: true })
+      fs.mkdirSync(path.dirname(outsideSkill), { recursive: true })
+      fs.writeFileSync(outsideWf, '# outside start\n', 'utf8')
+      fs.writeFileSync(outsideSkill, '# outside skill\n', 'utf8')
+      try {
+        fs.symlinkSync(outside, path.join(repo, '.agent'), 'junction')
+      } catch {
+        return
+      }
+      try {
+        runPython([APPLY_PY, '--target', repo, '--force', '--platform', 'antigravity'])
+        assert.equal(fs.existsSync(outsideWf), true)
+        assert.equal(fs.existsSync(outsideSkill), true)
+        assert.equal(
+          fs.existsSync(path.join(repo, '.agents/skills/trellis-before-dev/SKILL.md')),
+          false,
+        )
+      } finally {
+        try {
+          fs.unlinkSync(path.join(repo, '.agent'))
+        } catch {
+          // ignore
+        }
+      }
+    })
+  })
+})
+
+test('antigravity 2.0 hooks follow strict protojson and support subagent + ticket bridge', () => {
+  withTempDir('trellis-agy-hooks-', (repo) => {
+    initTempGitRepo(repo)
+    runPython([APPLY_PY, '--target', repo, '--force', '--platform', 'antigravity'], ROOT_DIR)
+
+    const hooksDir = path.join(repo, '.agents')
+    const hook = (name) => path.join(hooksDir, 'hooks', name)
+    const convId = 'conv-agy-2-001'
+    const basePayload = {
+      conversationId: convId,
+      workspacePaths: [repo],
+      cwd: repo,
+      lastUserInput: 'implement feature',
+    }
+
+    // 1. SessionStart
+    const ss = runHookJson(hook('session-start.py'), {
+      ...basePayload,
+      hookEventName: 'SessionStart',
+    }, hooksDir)
+    assert.deepEqual(Object.keys(ss), ['injectSteps'])
+    assert.match(ss.injectSteps[0].systemMessage.systemMessage, /<session-context>/)
+    assert.deepEqual(
+      runHookJson(hook('session-start.py'), {
+        ...basePayload,
+        lastUserInput: '<!-- trellis-hook-injected -->\n# Implement Agent Task',
+      }, hooksDir),
+      {},
+    )
+
+    // 2. PreInvocation
+    const pi0 = runHookJson(hook('inject-workflow-state.py'), {
+      ...basePayload,
+      hookEventName: 'PreInvocation',
+      invocationNum: 0,
+    }, hooksDir)
+    assert.deepEqual(Object.keys(pi0), ['injectSteps'])
+    assert.match(pi0.injectSteps[0].systemMessage.systemMessage, /<workflow-state>/)
+    assert.deepEqual(
+      runHookJson(hook('inject-workflow-state.py'), {
+        ...basePayload,
+        invocationNum: 1,
+      }, hooksDir),
+      {},
+    )
+    assert.deepEqual(
+      runHookJson(hook('inject-workflow-state.py'), {
+        ...basePayload,
+        invocationNum: 0,
+        lastUserInput: 'quick tweak no-trellis',
+      }, hooksDir),
+      {},
+    )
+    assert.deepEqual(
+      runHookJson(hook('inject-workflow-state.py'), {
+        ...basePayload,
+        invocationNum: 0,
+        lastUserInput: '<!-- trellis-hook-injected -->\n# Check Agent Task',
+      }, hooksDir),
+      {},
+    )
+
+    // 3. Shell ticket bridge for create/start/current/finish
+    assert.deepEqual(
+      runHookJson(hook('inject-shell-session-context.py'), {
+        ...basePayload,
+        toolCall: { name: 'run_command', args: { CommandLine: 'ls -la' } },
+      }, hooksDir),
+      {},
+    )
+    assert.equal(fs.existsSync(path.join(repo, '.trellis/.runtime/shell-tickets')), false)
+
+    const taskPy = path.join(repo, '.trellis/scripts/task.py')
+    assert.deepEqual(
+      runHookJson(hook('inject-shell-session-context.py'), {
+        ...basePayload,
+        toolCall: {
+          name: 'run_command',
+          args: { CommandLine: 'python ./.trellis/scripts/task.py create "AGY Task"' },
+        },
+      }, hooksDir),
+      {},
+    )
+    const ticketDir = path.join(repo, '.trellis/.runtime/shell-tickets')
+    const tickets = fs.readdirSync(ticketDir).filter((f) => f.endsWith('.json'))
+    assert.equal(tickets.length, 1)
+    const ticket = JSON.parse(fs.readFileSync(path.join(ticketDir, tickets[0]), 'utf8'))
+    assert.equal(ticket.context_key, `antigravity_${convId}`)
+    assert.equal(ticket.subcommands[0].name, 'create')
+
+    // Create task & verify AGY 2.0 creates empty implement.jsonl/check.jsonl AND ticket resolves task
+    const created = runPython(
+      [
+        taskPy,
+        'create',
+        'AGY Task',
+        '--slug',
+        'agy-hook-task',
+        '--description',
+        'test agy hooks',
+        '--work-type',
+        'fullstack',
+        '--task-type',
+        'simple',
+        '--base-branch',
+        'main',
+        '--no-start',
+      ],
+      repo,
+    ).trim()
+    assert.equal(fs.existsSync(path.join(repo, created, 'implement.jsonl')), true)
+    assert.equal(fs.existsSync(path.join(repo, created, 'check.jsonl')), true)
+    fs.writeFileSync(path.join(repo, 'docs-spec.md'), '# Spec Rule\n', 'utf8')
+    runPython([taskPy, 'add-context', created, 'implement', 'docs-spec.md', 'spec'], repo)
+    runPython([taskPy, 'add-context', created, 'check', 'docs-spec.md', 'spec'], repo)
+
+    // Bind session via ticket on `task.py start` (without TRELLIS_CONTEXT_ID env)
+    const envNoCtx = { ...process.env, PYTHONUTF8: '1' }
+    delete envNoCtx.TRELLIS_CONTEXT_ID
+    assert.deepEqual(
+      runHookJson(hook('inject-shell-session-context.py'), {
+        ...basePayload,
+        toolCall: {
+          name: 'run_command',
+          args: { CommandLine: `python ./.trellis/scripts/task.py start ${created}` },
+        },
+      }, hooksDir),
+      {},
+    )
+    execFileSync(PYTHON, [taskPy, 'start', created], { cwd: repo, env: envNoCtx, encoding: 'utf8' })
+    assert.deepEqual(
+      runHookJson(hook('inject-shell-session-context.py'), {
+        ...basePayload,
+        toolCall: {
+          name: 'run_command',
+          args: { CommandLine: 'python ./.trellis/scripts/task.py current --source' },
+        },
+      }, hooksDir),
+      {},
+    )
+    const currentOut = execFileSync(PYTHON, [taskPy, 'current', '--source'], {
+      cwd: repo,
+      env: envNoCtx,
+      encoding: 'utf8',
+    })
+    assert.match(currentOut, new RegExp(`session:antigravity_${convId}`))
+
+    // 4. PreToolUse(invoke_subagent)
+    for (const typeName of ['trellis-implement', 'trellis-check', 'trellis-research']) {
+      const injected = runHookJson(hook('inject-subagent-context.py'), {
+        ...basePayload,
+        toolCall: {
+          name: 'invoke_subagent',
+          args: {
+            TypeName: typeName,
+            Prompt: `Active task: ${created}\nExecute ${typeName}`,
+          },
+        },
+      }, hooksDir)
+      assert.deepEqual(Object.keys(injected).sort(), ['decision', 'overwrite'])
+      assert.equal(injected.decision, 'allow')
+      assert.match(injected.overwrite.Prompt, /<!-- trellis-hook-injected -->/)
+      if (typeName !== 'trellis-research') {
+        assert.match(injected.overwrite.Prompt, /# Spec Rule/)
+      }
+      // Idempotent guard
+      assert.deepEqual(
+        runHookJson(hook('inject-subagent-context.py'), {
+          ...basePayload,
+          toolCall: {
+            name: 'invoke_subagent',
+            args: { TypeName: typeName, Prompt: injected.overwrite.Prompt },
+          },
+        }, hooksDir),
+        {},
+      )
+    }
+
+    assert.deepEqual(
+      runHookJson(hook('inject-subagent-context.py'), {
+        ...basePayload,
+        toolCall: {
+          name: 'invoke_subagent',
+          args: { TypeName: 'browser', Prompt: 'open page' },
+        },
+      }, hooksDir),
+      {},
+    )
+  })
+})
+
+test('bare .agents/skills does not trigger subagent jsonl creation', () => {
+  withTempDir('trellis-bare-agents-skills-', (repo) => {
+    initTempGitRepo(repo)
+    const skillPath = path.join(repo, '.agents/skills/trellis-start/SKILL.md')
+    fs.mkdirSync(path.dirname(skillPath), { recursive: true })
+    fs.writeFileSync(skillPath, '# start\n', 'utf8')
+    const created = runPython(
+      [
+        path.join(repo, '.trellis/scripts/task.py'),
+        'create',
+        'Inline Task',
+        '--slug',
+        'inline-task',
+        '--description',
+        'bare skills dir',
+        '--work-type',
+        'docs',
+        '--task-type',
+        'simple',
+        '--base-branch',
+        'main',
+        '--no-start',
+      ],
+      repo,
+    ).trim()
+    assert.equal(fs.existsSync(path.join(repo, created, 'implement.jsonl')), false)
+    assert.equal(fs.existsSync(path.join(repo, created, 'check.jsonl')), false)
+  })
+})

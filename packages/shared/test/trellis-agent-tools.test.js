@@ -60,7 +60,7 @@ test('7 个已支持 Agent 的技能根映射完整且共享根只出现一次',
   assert.equal(new Set(TRELLIS_AGENT_SKILL_TARGETS.map((target) => target.root)).size, 6)
   assert.deepEqual(
     TRELLIS_AGENT_SKILL_TARGETS.find((target) => target.root === '.agents/skills')?.agents,
-    ['codex', 'pi', 'dsh'],
+    ['codex', 'pi', 'dsh', 'antigravity'],
   )
   for (const target of TRELLIS_AGENT_SKILL_TARGETS) {
     assert.doesNotMatch(target.root, /^(?:\/|\.{1,2}(?:\/|$))/)
@@ -86,6 +86,15 @@ test('按当前分支 tree 路径识别已有 Agent，排除共享目录和非�
   assert.deepEqual(detectTrellisAgentTools(['../.codex/config.toml', '/.codex/config.toml']), [])
   assert.deepEqual(detectTrellisAgentTools(null), [])
   assert.deepEqual(detectTrellisAgentTools([42, '']), [])
+})
+
+test('Antigravity 2.0 探测识别 .agents/hooks.json 与存量 .agent/，不误判裸 .agents/skills', () => {
+  assert.deepEqual(detectTrellisAgentTools(['.agents/hooks.json']), ['antigravity'])
+  assert.deepEqual(detectTrellisAgentTools(['.agent/workflows/start.md']), ['antigravity'])
+  assert.deepEqual(detectTrellisAgentTools(['.agent/skills/trellis-check/SKILL.md']), [
+    'antigravity',
+  ])
+  assert.deepEqual(detectTrellisAgentTools(['.agents/skills/trellis-start/SKILL.md']), [])
 })
 
 test('Pi 只有在扩展和 settings 两个完成标记都存在时才识别为已安装', () => {
