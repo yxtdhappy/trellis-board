@@ -18,7 +18,7 @@
   "branch": "main",
   "base_branch": "main",
   "worktree_path": null,
-  "commit": null,
+  "commit": "6d9e6f1a942e1402062df4e6dab23d55d1837fad",
   "pr_url": null,
   "subtasks": [],
   "children": [],
@@ -27,6 +27,36 @@
   "notes": "",
   "meta": {
     "label_source": "user-explicit",
-    "task_type_updated_at": "2026-12-27T15:29:02"
+    "task_type_updated_at": "2026-12-27T15:29:02",
+    "check_binding": {
+      "commit": "6d9e6f1a942e1402062df4e6dab23d55d1837fad",
+      "base": "06ce7bca867692bb3fc6124f8333ab7621c6d5aa",
+      "scope": [
+        ".trellis/scripts/common/active_task.py",
+        ".trellis/scripts/common/cli_adapter.py",
+        ".trellis/scripts/common/task_store.py",
+        ".trellis/workflow.md",
+        ".trellis/spec/backend/desktop-agent-runtime.md",
+        "trellis-kit/README.md",
+        "trellis-kit/apply.py",
+        "trellis-kit/build_overlay.py",
+        "trellis-kit/manifest.json",
+        "trellis-kit/platforms/registry.json",
+        "trellis-kit/overlay/.agents",
+        "trellis-kit/overlay/.trellis",
+        "packages/shared/trellis-agent-tools.js",
+        "packages/shared/test/trellis-agent-tools.test.js",
+        "packages/server/test/agent-skill-service.test.js",
+        "packages/desktop/src-tauri/src/agent/trellis_cli.rs",
+        "packages/desktop/src-tauri/src/agent/trellis_cli/tests.rs",
+        "scripts/test/trellis-kit.test.js"
+      ],
+      "diff": "sha256:ebadcdef4242ccf774c701087c250750a571438a6fa16a4de9bde46c924b4e48",
+      "report_sha256": "0fcce4b6700a0cf2d834d91882076baad6675d3465a5f813c20ca3cb2159c6b8"
+    },
+    "commits": [
+      "6d9e6f1a942e1402062df4e6dab23d55d1837fad"
+    ],
+    "commit_set_at": "2026-12-27T16:04:54"
   }
 }
