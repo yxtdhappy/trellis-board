@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-2.md`
-- **Total Sessions**: 95
-- **Last Active**: 2026-12-02
+- **Total Sessions**: 96
+- **Last Active**: 2026-12-28
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-2.md` | ~417 | Active |
+| `journal-2.md` | ~457 | Active |
 | `journal-1.md` | ~1963 | Archived |
 <!-- @@@/auto:active-documents -->
 
@@ -30,6 +30,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 96 | 2026-12-28 | 完整适配 OpenCode 2.0 插件、ACP 派发与模板 | `543ae317e617ba1f71a55efdcb077f5f53f341a2` | `main` |
 | 95 | 2026-12-02 | 展示任务根目录 Markdown 产物 | `00807a58`, `6b195f40`, `d9f6bca1` | `main` |
 | 94 | 2026-12-01 | WitOps Agent 审计与 0.5.27 实机验收 | `673ad3c664a2467efd1eb77844fc1cb602cc4ca0`, `4f9858a8a79cc9d577fee1c7aafc2515edc7fc68`, `9bbd3330c7977189fb387ec6e47fedb0e799afbb`, `8c613cc02d35eb0efa16a88997916a9a8fa2b7b6` | `main` |
 | 93 | 2026-11-29 | 完成分支选择与本地任务自动归属 | `ffb8bb1d`, `beffcf31`, `7834e029` | `main` |

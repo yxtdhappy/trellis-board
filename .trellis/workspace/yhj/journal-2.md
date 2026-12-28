@@ -415,3 +415,43 @@ Board 创建任务始终显示分支下拉并自动匹配当前 Git 分支；未
 ### Status
 
 [OK] **Completed**
+
+
+## Session 96: 完整适配 OpenCode 2.0 插件、ACP 派发与模板
+<!-- trellis-session: v=2 fp=f31b585bf12baa14 -->
+
+**Date**: 2026-12-28
+**Task**: 完整适配 OpenCode 2.0 插件、ACP 派发与模板
+**Package**: server
+**Branch**: `main`
+
+### Summary
+
+对照 OpenCode 2.0 官方手册与 v2.6.7 实测，完成 trellis-kit OpenCode V2 插件/子代理/原生 OPENCODE_SESSION_ID 会话识别、acp-dispatch 零配置 opencode acp、cli_adapter V2 参数与 workspace-template.zip (0.6.16-template-3) 同步
+
+### Main Changes
+
+- 修复 inject-subagent-context.js 支持 V2 shell/subagent(agent) 与防重入并保留 V1 兼容
+- active_task.py 与 trellis-context.js 统一接入 OPENCODE_SESSION_ID；更新 cli_adapter.py opencode run V2 参数
+- trellis-kit 纳入 V2 .opencode/agents/*.md 与 package.json，更新 registry.json 与命令前缀 /trellis/
+- acp-dispatch dispatch.js 复用 resolveCommandArgs 修复零配置 opencode acp 启动参数
+- 重建服务端 workspace-template.zip (0.6.16-template-3) 并更新 manifest.json 与 spec 约束
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `543ae317e617ba1f71a55efdcb077f5f53f341a2` | feat(opencode): complete OpenCode 2.0 adaptation for plugins, ACP dispatch, and templates |
+
+### Testing
+
+- [OK] OpenCode v2.6.7 真机冒烟加载 3 插件与 3 V2 subagent 通过
+- [OK] node --test scripts/test/trellis-kit.test.js 新增 OpenCode 2.0 用例通过（环境缺 node_modules，yarn test 待安装依赖后补跑）
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- 在已安装 node_modules 的环境补跑 yarn test 验证 acp-dispatch 与 team-workspace-template 集成测试
