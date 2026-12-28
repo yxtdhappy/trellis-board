@@ -1111,11 +1111,15 @@ test('opencode OPENCODE_SESSION_ID, cli_adapter v2 flags, apply assets, and regi
       '.opencode/agents/trellis-implement.md',
       '.opencode/agents/trellis-check.md',
       '.opencode/agents/trellis-research.md',
+      '.opencode/commands/trellis/start.md',
       '.opencode/package.json',
       '.opencode/skills/trellis-task-state/SKILL.md',
     ]) {
       assert.equal(fs.existsSync(path.join(repo, rel)), true, `missing ${rel}`)
     }
+    const startCmd = fs.readFileSync(path.join(repo, '.opencode/commands/trellis/start.md'), 'utf8')
+    assert.match(startCmd, /OpenCode 2\.0 loads SessionStart context automatically/)
+    assert.doesNotMatch(startCmd, /This platform has no session-start hook/)
     const pkg = JSON.parse(fs.readFileSync(path.join(repo, '.opencode/package.json'), 'utf8'))
     assert.ok(pkg.dependencies?.['@opencode/plugin'])
     assert.equal(pkg.dependencies?.['@opencode-ai/plugin'], undefined)

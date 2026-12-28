@@ -221,6 +221,13 @@
       "target": ".opencode/agents/trellis-research.md"
     },
     {
+      "id": "opencode-command-start",
+      "kind": "platform",
+      "platform": "opencode",
+      "source": ".opencode/commands/trellis/start.md",
+      "target": ".opencode/commands/trellis/start.md"
+    },
+    {
       "id": "antigravity-hooks-config",
       "kind": "platform",
       "platform": "antigravity",
