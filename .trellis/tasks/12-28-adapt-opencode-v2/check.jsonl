@@ -1,0 +1,6 @@
+{"file": ".trellis/spec/backend/plugin-runtime.md", "reason": "核查 acp-dispatch 零配置与插件测试契约"}
+{"file": ".trellis/spec/backend/desktop-agent-runtime.md", "reason": "核查 trellis-kit 内嵌、平台适配与打包契约"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "核查后端代码质量与错误处理规范"}
+{"file": ".trellis/spec/guides/task-state-contract.md", "reason": "核查任务状态与会话上下文契约"}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "核查跨层一致性"}
+{"file": ".trellis/tasks/12-28-adapt-opencode-v2/research/opencode-v2-audit.md", "reason": "OpenCode 2.0 官方手册与 v2.6.7 实测依据"}

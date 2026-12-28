@@ -314,6 +314,11 @@
   `TRELLIS_AGENT_SKILL_TARGETS` 将 `antigravity` 并入共享 `.agents/skills` 并保留 `.agent/skills` 兼容存量 1.0；
   `trellis-kit/apply.py` 按「先应用 kit（`hooks.json` 渲染 `{{PYTHON_CMD}}`）→ 再无覆盖迁出上游 `.agent/skills/trellis-*`
   → 最后保守清理 Trellis 1.0 `.agent/` 残留」执行，且拒绝穿越符号链接 `.agent/`。
+- OpenCode 2.0 适配约束：`trellis-kit/overlay/.opencode/plugins/inject-subagent-context.js` 拦截 V2 的
+  `shell` / `subagent`（`args.agent`）工具并保留 V1 `bash` / `task`（`args.subagent_type`）兼容与幂等防重入保护；
+  `active_task.py` 与 `trellis-context.js` 统一识别 V2 原生 `OPENCODE_SESSION_ID`（键格式 `opencode_<id>`，
+  且 `dsh` 保持在 `_ENV_SESSION_KEYS` 首位）；`trellis-kit` 托管原生 V2 `.opencode/agents/trellis-*.md` 与
+  `@opencode/plugin` 的 `.opencode/package.json`；嵌套命令前缀为 `/trellis/`。
 
 ## 7. 本地前端（环境门、登录页）与看板内同步确认弹窗
 

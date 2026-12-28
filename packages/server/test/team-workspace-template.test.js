@@ -10,6 +10,7 @@ import { createUser } from '../team/auth.js'
 import { createTeamRuntime } from '../team/http.js'
 import { setUserTeams } from '../team/teams.js'
 import { readWorkspaceTemplate } from '../team/workspace-templates.js'
+import { readZipEntries } from '@trellis-board/shared/zip.js'
 import { buildZip } from '@trellis-board/test-support/zip-builder.js'
 
 const PUBLIC_ORIGIN = 'http://127.0.0.1:4317'
@@ -161,10 +162,10 @@ test('团队成员通过会话下载模板，返回哈希、版本、ETag 与 30
     assert.equal(first.headers['content-type'], 'application/zip')
     assert.match(
       first.headers['content-disposition'],
-      /workspace-template-0\.6\.16-template-2\.zip/,
+      /workspace-template-0\.6\.16-template-3\.zip/,
     )
     assert.match(first.headers['x-template-sha256'], /^[a-f0-9]{64}$/)
-    assert.equal(first.headers['x-template-version'], '0.6.16-template-2')
+    assert.equal(first.headers['x-template-version'], '0.6.16-template-3')
     assert.equal(first.headers['x-template-sha256'], sha256(first.body))
     assert.equal(first.headers.etag, `"${sha256(first.body)}"`)
     assert.equal(first.headers['cache-control'], 'private, max-age=0, must-revalidate')
@@ -216,7 +217,7 @@ test('模板清单路由返回版本、默认/可选工具和文件哈希', asyn
     const cookie = cookieOf(await login(runtime, 'alice'))
     const response = await request(runtime, '/api/teams/t1/workspace-template/manifest', { cookie })
     assert.equal(response.status, 200)
-    assert.equal(response.json.version, '0.6.16-template-2')
+    assert.equal(response.json.version, '0.6.16-template-3')
     assert.equal(response.json.templateVersion, '0.6.16')
     assert.equal(response.json.projectVersion, '0.6.16')
     assert.deepEqual(response.json.defaultTools, ['.opencode', '.agents'])
@@ -269,7 +270,7 @@ test('Agent Bearer 可下载其所属团队模板', async () => {
       agentCredential: enrolled.json.credential,
     })
     assert.equal(response.status, 200)
-    assert.equal(response.headers['x-template-version'], '0.6.16-template-2')
+    assert.equal(response.headers['x-template-version'], '0.6.16-template-3')
   })
 })
 
@@ -432,4 +433,45 @@ test('加载期拒绝未知 schemaVersion', () => {
   } finally {
     fs.rmSync(root, { recursive: true, force: true })
   }
+})
+
+test('归档内 .opencode 资产符合 OpenCode 2.0 规范', () => {
+  const template = readWorkspaceTemplate()
+  assert.equal(template.manifest.version, '0.6.16-template-3')
+  const byName = new Map(
+    readZipEntries(template.archive)
+      .filter((entry) => !entry.isDirectory)
+      .map((entry) => [entry.name, entry.data.toString('utf8')]),
+  )
+
+  for (const name of [
+    '.opencode/plugins/session-start.js',
+    '.opencode/plugins/inject-workflow-state.js',
+    '.opencode/plugins/inject-subagent-context.js',
+  ]) {
+    const text = byName.get(name)
+    assert.ok(text, `缺少 ${name}`)
+    assert.match(text, /export default \{ id: "[^"]+", setup: server \}/)
+  }
+  const subagent = byName.get('.opencode/plugins/inject-subagent-context.js')
+  assert.match(subagent, /toolName === "shell"/)
+  assert.match(subagent, /toolName !== "subagent"/)
+
+  for (const name of [
+    '.opencode/agents/trellis-implement.md',
+    '.opencode/agents/trellis-check.md',
+    '.opencode/agents/trellis-research.md',
+  ]) {
+    const text = byName.get(name)
+    assert.ok(text, `缺少 ${name}`)
+    assert.match(text, /^permissions:/m)
+    assert.doesNotMatch(text, /^permission:/m)
+  }
+
+  const pkg = JSON.parse(byName.get('.opencode/package.json'))
+  assert.ok(pkg.dependencies?.['@opencode/plugin'])
+  assert.equal(pkg.dependencies?.['@opencode-ai/plugin'], undefined)
+
+  const startCmd = byName.get('.opencode/commands/trellis/start.md')
+  assert.doesNotMatch(startCmd, /This platform has no session-start hook/)
 })

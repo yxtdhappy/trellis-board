@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { AcpClient } from './acp-client.js'
-import { createGenericDispatcher } from './generic-dispatch.js'
+import { createGenericDispatcher, resolveCommandArgs } from './generic-dispatch.js'
 
 const PLUGIN_ID = 'acp-dispatch'
 const PANEL_DIR = path.join(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..'), 'panel')
@@ -155,6 +155,7 @@ import { registerRoutes } from '../routes/index.js'
 
 export async function startDispatch(ctx) {
     const config = normalizeConfig(ctx.config)
+    const explicitCommand = Boolean(config.command)
 
     function ensureCommand() {
       if (config.command) return true
@@ -290,7 +291,11 @@ export async function startDispatch(ctx) {
       const cwd = config.cwd || task.projectPath || process.cwd()
       return new AcpClient({
         command: config.command,
-        args: config.args,
+        args: resolveCommandArgs({
+          configArgs: config.args,
+          agent: config.agent,
+          explicitCommand,
+        }),
         cwd,
         env: config.env,
         permission: config.permission,

@@ -388,7 +388,7 @@ class CLIAdapter:
         Args:
             agent: Agent name (will be mapped if needed)
             prompt: Prompt to send to the agent
-            session_id: Optional session ID (Claude Code only for creation)
+            session_id: Optional session ID (Claude Code / OpenCode 2.0 for creation)
             skip_permissions: Whether to skip permission prompts
             verbose: Whether to enable verbose output
             json_output: Whether to use JSON output format
@@ -402,18 +402,23 @@ class CLIAdapter:
             cmd = ["opencode", "run"]
             cmd.extend(["--agent", mapped_agent])
 
-            # Note: OpenCode 'run' mode is non-interactive by default
-            # No equivalent to Claude Code's --dangerously-skip-permissions
-            # See: https://github.com/anomalyco/opencode/issues/9070
+            # OpenCode 2.0 auto-approves permissions that are not explicitly denied
+            # via `--auto`.
+            if skip_permissions:
+                cmd.append("--auto")
+
+            # OpenCode 2.0 `--session` continues an existing session or creates one
+            # with the provided ID if it does not exist.
+            if session_id:
+                cmd.extend(["--session", session_id])
 
             if json_output:
                 cmd.extend(["--format", "json"])
 
             if verbose:
-                cmd.extend(["--log-level", "DEBUG", "--print-logs"])
-
-            # Note: OpenCode doesn't support --session-id on creation
-            # Session ID must be extracted from logs after startup
+                # OpenCode 2.0 expects lowercase log levels and requires
+                # `--standalone` for server logs with `--print-logs`.
+                cmd.extend(["--log-level", "debug", "--print-logs", "--standalone"])
 
             cmd.append(prompt)
 
@@ -665,10 +670,10 @@ class CLIAdapter:
         """Check if platform supports specifying session ID on creation.
 
         Claude Code: Yes (--session-id)
-        OpenCode: No (auto-generated, extract from logs)
+        OpenCode: Yes (2.0 --session creates if it does not exist)
         iFlow: No (no session ID support)
         """
-        return self.platform == "claude"
+        return self.platform in ("claude", "opencode")
 
     def extract_session_id_from_log(self, log_content: str) -> str | None:
         """Extract session ID from log output (OpenCode only).

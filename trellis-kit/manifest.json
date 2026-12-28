@@ -193,6 +193,34 @@
       "target": ".opencode/plugins/inject-subagent-context.js"
     },
     {
+      "id": "opencode-package-json",
+      "kind": "platform",
+      "platform": "opencode",
+      "source": ".opencode/package.json",
+      "target": ".opencode/package.json"
+    },
+    {
+      "id": "opencode-agent-implement",
+      "kind": "platform",
+      "platform": "opencode",
+      "source": ".opencode/agents/trellis-implement.md",
+      "target": ".opencode/agents/trellis-implement.md"
+    },
+    {
+      "id": "opencode-agent-check",
+      "kind": "platform",
+      "platform": "opencode",
+      "source": ".opencode/agents/trellis-check.md",
+      "target": ".opencode/agents/trellis-check.md"
+    },
+    {
+      "id": "opencode-agent-research",
+      "kind": "platform",
+      "platform": "opencode",
+      "source": ".opencode/agents/trellis-research.md",
+      "target": ".opencode/agents/trellis-research.md"
+    },
+    {
       "id": "antigravity-hooks-config",
       "kind": "platform",
       "platform": "antigravity",

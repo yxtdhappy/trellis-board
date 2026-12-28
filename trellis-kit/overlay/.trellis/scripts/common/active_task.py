@@ -76,6 +76,9 @@ _ENV_SESSION_KEYS: tuple[tuple[str, tuple[str, ...]], ...] = (
     # DSH_SESSION_ID is the only name here no other vendor sets, so first place
     # is safe: it cannot mis-claim a non-DSH session.
     ("dsh", ("DSH_SESSION_ID",)),
+    # REAL (verified 2026-12-28 against OpenCode v2.6.7 live shell tool schema:
+    # "The current session ID is available in the OPENCODE_SESSION_ID environment variable.")
+    ("opencode", ("OPENCODE_SESSION_ID",)),
     # REAL, undocumented (verified 2026-08-05 in a live Claude Code 2.1.221 bash
     # child; absent from code.claude.com/docs/en/env-vars). CLAUDE_SESSION_ID
     # was removed here — verified absent from that same live environment.

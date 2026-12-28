@@ -13,7 +13,7 @@ import { createHash } from "crypto"
 import { Buffer, isUtf8 } from "buffer"
 import process from "process"
 
-const PYTHON_CMD = platform() === "win32" ? "python" : "python"
+const PYTHON_CMD = platform() === "win32" ? "python" : "python3"
 // Debug logging
 const DEBUG_LOG = "/tmp/trellis-plugin-debug.log"
 
@@ -330,13 +330,10 @@ export class TrellisContext {
     return existsSync(join(this.directory, ".trellis"))
   }
 
-  // OpenCode exports no session identity into the environment: no OPENCODE_*
-  // name in the 1.17.18 binary or the 1.18.13 source carries one. The plugin
-  // hook input is the only source, and the `export TRELLIS_CONTEXT_ID=` prefix
-  // this plugin adds to Bash commands is the only way that identity reaches a
-  // child process. TRELLIS_CONTEXT_ID is honored here so a nested Trellis run
-  // inherits its parent's key; do not add platform-native env names next to it
-  // without evidence a vendor sets them.
+  // OpenCode 2.x exports OPENCODE_SESSION_ID into shell children (verified
+  // 2026-12-28 against OpenCode v2.6.7 live shell tool schema).
+  // TRELLIS_CONTEXT_ID remains the highest-priority explicit override for
+  // nested runs and legacy V1 compatibility.
   getContextKey(platformInput = null) {
     const override = stringValue(process.env.TRELLIS_CONTEXT_ID)
     if (override) {
@@ -344,16 +341,19 @@ export class TrellisContext {
     }
 
     const input = platformInput && typeof platformInput === "object" ? platformInput : null
-    if (!input) return null
+    if (input) {
+      const sessionID = lookupString(input, ["session_id", "sessionId", "sessionID"])
+      if (sessionID) return buildContextKey("opencode", "session", sessionID)
 
-    const sessionID = lookupString(input, ["session_id", "sessionId", "sessionID"])
-    if (sessionID) return buildContextKey("opencode", "session", sessionID)
+      const conversationID = lookupString(input, ["conversation_id", "conversationId", "conversationID"])
+      if (conversationID) return buildContextKey("opencode", "conversation", conversationID)
 
-    const conversationID = lookupString(input, ["conversation_id", "conversationId", "conversationID"])
-    if (conversationID) return buildContextKey("opencode", "conversation", conversationID)
+      const transcriptPath = lookupString(input, ["transcript_path", "transcriptPath", "transcript"])
+      if (transcriptPath) return buildContextKey("opencode", "transcript", transcriptPath)
+    }
 
-    const transcriptPath = lookupString(input, ["transcript_path", "transcriptPath", "transcript"])
-    if (transcriptPath) return buildContextKey("opencode", "transcript", transcriptPath)
+    const opencodeSessionID = stringValue(process.env.OPENCODE_SESSION_ID)
+    if (opencodeSessionID) return buildContextKey("opencode", "session", opencodeSessionID)
 
     return null
   }

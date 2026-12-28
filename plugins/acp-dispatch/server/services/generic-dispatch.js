@@ -154,7 +154,7 @@ async function computeDeltaFiles(cwd, baseline) {
   return { ok: true, files: [...delta].sort() }
 }
 
-function resolveCommandArgs({ paramsArgs, configArgs, agent, explicitCommand }) {
+export function resolveCommandArgs({ paramsArgs, configArgs, agent, explicitCommand }) {
   if (Array.isArray(paramsArgs)) return paramsArgs.map(String)
   if (Array.isArray(configArgs) && configArgs.length > 0) return configArgs
   // 零配置自动发现 opencode 时必须以 `opencode acp` 启动 ACP 服务端。

@@ -402,10 +402,9 @@ function commandStartsWithTrellisContext(command) {
 }
 
 /**
- * OpenCode exposes no session identity to Bash at all — it sets no session env
- * var in any process. The plugin hook does receive it, so inject it into Bash
- * commands before execution; that prefix is the only channel by which an
- * AI-run `task.py` sees the OpenCode session.
+ * OpenCode 2.0 exports OPENCODE_SESSION_ID to shell children, while older V1
+ * releases do not. Still inject TRELLIS_CONTEXT_ID as a prefix when absent so
+ * explicit context overrides and legacy V1 sessions continue to reach `task.py`.
  */
 function injectTrellisContextIntoBash(ctx, input, output, hostPlatform, env) {
   const args = output?.args
@@ -442,29 +441,34 @@ async function server(api) {
           debugLog("inject", "tool.execute.before called, tool:", input?.tool)
 
           const toolName = input?.tool?.toLowerCase()
-          if (toolName === "bash") {
+          if (toolName === "shell" || toolName === "bash") {
             if (injectTrellisContextIntoBash(ctx, input, output, hostPlatform, env)) {
-              debugLog("inject", "Injected TRELLIS_CONTEXT_ID into Bash command")
+              debugLog("inject", "Injected TRELLIS_CONTEXT_ID into shell command")
             }
             return
           }
 
-          if (toolName !== "task") {
+          if (toolName !== "subagent" && toolName !== "task") {
             return
           }
 
           const args = output?.args
           if (!args) return
 
-          const rawSubagentType = args.subagent_type
+          const rawSubagentType = args.agent || args.subagent_type || ""
           // Strip "trellis-" prefix added by v0.5.0-beta.5 agent rename migration
           const subagentType = (rawSubagentType || "").replace(/^trellis-/, "")
           const originalPrompt = args.prompt || ""
 
-          debugLog("inject", "Task tool called, subagent_type:", rawSubagentType)
+          debugLog("inject", "Subagent tool called, agent:", rawSubagentType)
 
           if (!AGENTS_ALL.includes(subagentType)) {
-            debugLog("inject", "Skipping - unsupported subagent_type")
+            debugLog("inject", "Skipping - unsupported subagent type")
+            return
+          }
+
+          if (typeof originalPrompt === "string" && originalPrompt.includes("<!-- trellis-hook-injected -->")) {
+            debugLog("inject", "Skipping - prompt already has trellis-hook-injected marker")
             return
           }
 

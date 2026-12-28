@@ -127,7 +127,7 @@ plugins/<id>/
   - `trellis.projects` 返回 `branch` 与 `developerId`（读 `<repo>/.trellis/.developer`），供插件推导 cwd/负责人；
   - `scenario-copilot` 自动探测 `MOM_SCENARIO_ROOT`、项目内 `packages/scenario-copilot` 或
     `node_modules/@mom-cli/scenario-copilot`，工作区取关联项目，outlines 落 `<项目>/.trellis/scenario-outlines`；
-  - `acp-dispatch` 未配置 `command` 时按 `PATH`/`PATHEXT` 自动发现 `opencode`/`codex`/`claude` 等 CLI；
+  - `acp-dispatch` 未配置 `command` 时按 `PATH`/`PATHEXT` 自动发现 `opencode`/`codex`/`claude` 等 CLI；零配置发现 `opencode` 时，`dispatch.js` 与 `generic-dispatch.js` 统一复用 `resolveCommandArgs` 自动附加 `['acp']` 参数（显式配置 `args` 或自定义命令保持原样）；
   - `a2a-intake` 首次启动生成 24 字节本地 Token 并存入 `ctx.store`，`/a2a` 由插件自身校验 Bearer；
     桌面宿主在 loopback 根路径暴露 `/a2a` 与 well-known 卡片，卡片地址由 `x-trellis-base` 推导。
 

@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
+import { pathToFileURL } from 'node:url'
 
 const ROOT_DIR = path.resolve(import.meta.dirname, '../..')
 const KIT_DIR = path.join(ROOT_DIR, 'trellis-kit')
@@ -888,5 +889,250 @@ test('bare .agents/skills does not trigger subagent jsonl creation', () => {
     ).trim()
     assert.equal(fs.existsSync(path.join(repo, created, 'implement.jsonl')), false)
     assert.equal(fs.existsSync(path.join(repo, created, 'check.jsonl')), false)
+  })
+})
+
+test('opencode 2.0 plugins support shell/subagent hooks, session.context, and idempotency', async () => {
+  const ocRoot = path.join(KIT_DIR, 'overlay/.opencode')
+  const { default: subagentPlugin } = await import(
+    pathToFileURL(path.join(ocRoot, 'plugins/inject-subagent-context.js')).href
+  )
+  const { default: sessionStartPlugin } = await import(
+    pathToFileURL(path.join(ocRoot, 'plugins/session-start.js')).href
+  )
+  const { default: workflowStatePlugin } = await import(
+    pathToFileURL(path.join(ocRoot, 'plugins/inject-workflow-state.js')).href
+  )
+  const { prependEphemeralText } = await import(
+    pathToFileURL(path.join(ocRoot, 'lib/context-visibility.js')).href
+  )
+
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'trellis-oc-v2-hooks-'))
+  try {
+    initTempGitRepo(repo)
+    runPython([APPLY_PY, '--target', repo, '--force', '--platform', 'opencode'], ROOT_DIR)
+
+    const taskPy = path.join(repo, '.trellis/scripts/task.py')
+    const created = runPython(
+      [
+        taskPy,
+        'create',
+        'OC V2 Task',
+        '--slug',
+        'oc-v2-task',
+        '--description',
+        'test opencode v2 hooks',
+        '--work-type',
+        'backend',
+        '--task-type',
+        'simple',
+        '--base-branch',
+        'main',
+        '--no-start',
+      ],
+      repo,
+    ).trim()
+    fs.writeFileSync(path.join(repo, 'oc-spec.md'), '# OC V2 Spec\n', 'utf8')
+    runPython([taskPy, 'add-context', created, 'implement', 'oc-spec.md', 'spec'], repo)
+    runPython([taskPy, 'add-context', created, 'check', 'oc-spec.md', 'spec'], repo)
+
+    const sessionId = 'ses_ocv2hook'
+    const envWithOc = { ...process.env, PYTHONUTF8: '1', OPENCODE_SESSION_ID: sessionId }
+    delete envWithOc.TRELLIS_CONTEXT_ID
+    execFileSync(PYTHON, [taskPy, 'start', created], { cwd: repo, env: envWithOc, encoding: 'utf8' })
+
+    const toolHooks = []
+    const sessionHooks = []
+    const makeApi = (hooks) => ({
+      location: { directory: repo },
+      tool: { hook: async (name, fn) => hooks.push({ name, fn }) },
+      session: { hook: async (name, fn) => hooks.push({ name, fn }) },
+    })
+
+    await subagentPlugin.setup(makeApi(toolHooks))
+    const execBefore = toolHooks.find((h) => h.name === 'execute.before')?.fn
+    assert.ok(execBefore)
+
+    // V2 shell injects TRELLIS_CONTEXT_ID
+    const shellEvent = { tool: 'shell', sessionID: sessionId, input: { command: 'echo hi' } }
+    execBefore(shellEvent)
+    assert.match(shellEvent.input.command, /TRELLIS_CONTEXT_ID/)
+    assert.match(shellEvent.input.command, new RegExp(`opencode_${sessionId}`))
+
+    // V1 bash compat
+    const bashEvent = { tool: 'bash', sessionID: sessionId, input: { command: 'echo v1' } }
+    execBefore(bashEvent)
+    assert.match(bashEvent.input.command, new RegExp(`opencode_${sessionId}`))
+
+    // V2 subagent with agent field + idempotency
+    for (const agent of ['trellis-implement', 'trellis-check', 'trellis-research']) {
+      const subEvent = {
+        tool: 'subagent',
+        sessionID: sessionId,
+        input: { agent, prompt: `Active task: ${created}\nRun ${agent}` },
+      }
+      execBefore(subEvent)
+      assert.match(subEvent.input.prompt, /<!-- trellis-hook-injected -->/)
+      if (agent !== 'trellis-research') {
+        assert.match(subEvent.input.prompt, /# OC V2 Spec/)
+      }
+      const once = subEvent.input.prompt
+      execBefore(subEvent)
+      assert.equal(subEvent.input.prompt, once)
+    }
+
+    // V1 task + subagent_type compat
+    const taskEvent = {
+      tool: 'task',
+      sessionID: sessionId,
+      input: { subagent_type: 'trellis-implement', prompt: `Active task: ${created}\nLegacy` },
+    }
+    execBefore(taskEvent)
+    assert.match(taskEvent.input.prompt, /<!-- trellis-hook-injected -->/)
+    assert.match(taskEvent.input.prompt, /# OC V2 Spec/)
+
+    // V2 session.context plugins push into event.system
+    await sessionStartPlugin.setup(makeApi(sessionHooks))
+    await workflowStatePlugin.setup(makeApi(sessionHooks))
+    const prevNonInt = process.env.OPENCODE_NON_INTERACTIVE
+    delete process.env.OPENCODE_NON_INTERACTIVE
+    try {
+      const ctxEvent = {
+        sessionID: sessionId,
+        agent: 'build',
+        system: [],
+        messages: [{ role: 'user', content: [{ type: 'text', text: 'continue work' }] }],
+      }
+      for (const h of sessionHooks) {
+        if (h.name === 'context') h.fn(ctxEvent)
+      }
+      const joined = ctxEvent.system.map((item) => item.text).join('\n')
+      assert.match(joined, /<session-context>/)
+      assert.match(joined, /<workflow-state>/)
+    } finally {
+      if (prevNonInt !== undefined) process.env.OPENCODE_NON_INTERACTIVE = prevNonInt
+    }
+
+    // prependEphemeralText V2 {role, content} clones without mutating original
+    const origContent = [{ type: 'text', text: 'hello' }]
+    const origMsg = { role: 'user', content: origContent }
+    const msgs = [origMsg]
+    assert.equal(prependEphemeralText(msgs, 'ephemeral'), true)
+    assert.equal(origContent.length, 1)
+    assert.equal(origMsg.content.length, 1)
+    assert.equal(msgs[0].content.length, 2)
+    assert.deepEqual(msgs[0].content[0], { type: 'text', text: 'ephemeral' })
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true })
+  }
+})
+
+test('opencode OPENCODE_SESSION_ID, cli_adapter v2 flags, apply assets, and registry match', async () => {
+  const { TrellisContext } = await import(
+    pathToFileURL(path.join(KIT_DIR, 'overlay/.opencode/lib/trellis-context.js')).href
+  )
+
+  withTempDir('trellis-oc-env-', (repo) => {
+    initTempGitRepo(repo)
+    const taskPy = path.join(repo, '.trellis/scripts/task.py')
+    const created = runPython(
+      [
+        taskPy,
+        'create',
+        'Env Session Task',
+        '--slug',
+        'env-session-task',
+        '--description',
+        'test OPENCODE_SESSION_ID',
+        '--work-type',
+        'backend',
+        '--task-type',
+        'simple',
+        '--base-branch',
+        'main',
+        '--no-start',
+      ],
+      repo,
+    ).trim()
+
+    const sessionId = 'ses_test123'
+    const envWithOc = { ...process.env, PYTHONUTF8: '1', OPENCODE_SESSION_ID: sessionId }
+    delete envWithOc.TRELLIS_CONTEXT_ID
+
+    execFileSync(PYTHON, [taskPy, 'start', created], { cwd: repo, env: envWithOc, encoding: 'utf8' })
+    const currentOut = execFileSync(PYTHON, [taskPy, 'current', '--source'], {
+      cwd: repo,
+      env: envWithOc,
+      encoding: 'utf8',
+    })
+    assert.match(currentOut, new RegExp(`session:opencode_${sessionId}`))
+
+    const prevCtx = process.env.TRELLIS_CONTEXT_ID
+    const prevOc = process.env.OPENCODE_SESSION_ID
+    delete process.env.TRELLIS_CONTEXT_ID
+    process.env.OPENCODE_SESSION_ID = sessionId
+    try {
+      const ctx = new TrellisContext(repo)
+      assert.equal(ctx.getContextKey(), `opencode_${sessionId}`)
+      assert.equal(ctx.getActiveTask().taskPath, created)
+    } finally {
+      if (prevCtx !== undefined) process.env.TRELLIS_CONTEXT_ID = prevCtx
+      if (prevOc === undefined) delete process.env.OPENCODE_SESSION_ID
+      else process.env.OPENCODE_SESSION_ID = prevOc
+    }
+
+    // cli_adapter opencode v2 flags
+    const adapterOut = runPython(
+      [
+        '-c',
+        `import json, sys; sys.path.insert(0, ${JSON.stringify(path.join(ROOT_DIR, '.trellis/scripts'))}); from common.cli_adapter import CLIAdapter; a = CLIAdapter("opencode"); print(json.dumps({"cmd": a.build_run_command("plan", "hi", session_id="ses_1", skip_permissions=True, verbose=True), "supportsCreate": a.supports_session_id_on_create}))`,
+      ],
+      ROOT_DIR,
+    )
+    const adapterInfo = JSON.parse(adapterOut)
+    assert.equal(adapterInfo.supportsCreate, true)
+    assert.ok(adapterInfo.cmd.includes('--auto'))
+    assert.ok(adapterInfo.cmd.includes('--session'))
+    assert.ok(adapterInfo.cmd.includes('ses_1'))
+    assert.ok(adapterInfo.cmd.includes('--log-level'))
+    assert.ok(adapterInfo.cmd.includes('debug'))
+    assert.ok(adapterInfo.cmd.includes('--print-logs'))
+    assert.ok(adapterInfo.cmd.includes('--standalone'))
+
+    // apply.py --platform opencode installs all V2 assets + registry metadata
+    runPython([APPLY_PY, '--target', repo, '--force', '--platform', 'opencode'], ROOT_DIR)
+    for (const rel of [
+      '.opencode/plugins/session-start.js',
+      '.opencode/plugins/inject-workflow-state.js',
+      '.opencode/plugins/inject-subagent-context.js',
+      '.opencode/lib/context-visibility.js',
+      '.opencode/lib/session-utils.js',
+      '.opencode/lib/trellis-context.js',
+      '.opencode/agents/trellis-implement.md',
+      '.opencode/agents/trellis-check.md',
+      '.opencode/agents/trellis-research.md',
+      '.opencode/package.json',
+      '.opencode/skills/trellis-task-state/SKILL.md',
+    ]) {
+      assert.equal(fs.existsSync(path.join(repo, rel)), true, `missing ${rel}`)
+    }
+    const pkg = JSON.parse(fs.readFileSync(path.join(repo, '.opencode/package.json'), 'utf8'))
+    assert.ok(pkg.dependencies?.['@opencode/plugin'])
+    assert.equal(pkg.dependencies?.['@opencode-ai/plugin'], undefined)
+    for (const name of ['trellis-implement.md', 'trellis-check.md', 'trellis-research.md']) {
+      const text = fs.readFileSync(path.join(repo, '.opencode/agents', name), 'utf8')
+      assert.match(text, /^permissions:/m)
+      assert.doesNotMatch(text, /^permission:/m)
+    }
+
+    const registry = JSON.parse(
+      fs.readFileSync(path.join(KIT_DIR, 'platforms/registry.json'), 'utf8'),
+    )
+    const oc = registry.platforms.opencode
+    assert.equal(oc.capabilities.agents, true)
+    assert.equal(oc.capabilities.hooks, true)
+    assert.equal(oc.commandPrefix, '/trellis/')
+    assert.equal(oc.paths.agents, '.opencode/agents')
+    assert.equal(oc.paths.plugins, '.opencode/plugins')
   })
 })

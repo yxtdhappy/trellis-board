@@ -46,15 +46,17 @@
       "capabilities": {
         "commands": true,
         "skills": true,
-        "agents": false,
-        "hooks": false,
+        "agents": true,
+        "hooks": true,
         "settings": false
       },
       "paths": {
         "commands": ".opencode/commands/trellis",
-        "skills": ".opencode/skills"
+        "skills": ".opencode/skills",
+        "agents": ".opencode/agents",
+        "plugins": ".opencode/plugins"
       },
-      "commandPrefix": "/trellis:"
+      "commandPrefix": "/trellis/"
     },
     "pi": {
       "name": "Pi",

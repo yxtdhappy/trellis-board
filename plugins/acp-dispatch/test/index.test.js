@@ -584,3 +584,89 @@ test('运行事件以公开事件发布', async () => {
     await context.cleanup()
   }
 })
+
+test('零配置从 PATH 自动发现 opencode 时自动附加 acp 参数，显式 args 按配置透传', async () => {
+  const repo = createTaskRepository()
+  const binDir = path.join(repo.root, 'fake-bin')
+  const argvLog = path.join(repo.root, 'opencode-argv.jsonl')
+  fs.mkdirSync(binDir, { recursive: true })
+  const wrapperScript = path.join(repo.root, 'fake-opencode.mjs')
+  fs.writeFileSync(
+    wrapperScript,
+    [
+      'import fs from "node:fs"',
+      'import { pathToFileURL } from "node:url"',
+      'fs.appendFileSync(process.env.FAKE_OC_ARGV_LOG, JSON.stringify(process.argv.slice(2)) + "\\n")',
+      'await import(pathToFileURL(process.env.FAKE_AGENT_PATH).href)',
+    ].join('\n'),
+    'utf8',
+  )
+  if (process.platform === 'win32') {
+    fs.writeFileSync(
+      path.join(binDir, 'opencode.cmd'),
+      `@"${process.execPath}" "${wrapperScript}" %*\r\n`,
+      'utf8',
+    )
+  } else {
+    const shPath = path.join(binDir, 'opencode')
+    fs.writeFileSync(shPath, `#!/bin/sh\nexec "${process.execPath}" "${wrapperScript}" "$@"\n`, {
+      mode: 0o755,
+    })
+  }
+
+  const prevPath = process.env.PATH
+  process.env.PATH = `${binDir}${path.delimiter}${prevPath || ''}`
+  try {
+    // 1. 零配置：command='', args=[]
+    const autoCtx = await setup({
+      config: {
+        agent: 'opencode',
+        command: '',
+        args: [],
+        env: { FAKE_OC_ARGV_LOG: argvLog, FAKE_AGENT_PATH: FAKE_AGENT },
+      },
+    })
+    try {
+      autoCtx.harness.runtime.publish('scan.completed', {})
+      const run = await autoCtx.waitForRun(autoCtx.taskKeys[0])
+      assert.equal(run.status, 'succeeded')
+    } finally {
+      await autoCtx.cleanup()
+    }
+
+    const autoArgvs = fs
+      .readFileSync(argvLog, 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line))
+    assert.deepEqual(autoArgvs[0], ['acp'])
+
+    // 2. 显式 args：按配置传参，不被强制改写为 ['acp']
+    fs.writeFileSync(argvLog, '', 'utf8')
+    const explicitCtx = await setup({
+      config: {
+        agent: 'opencode',
+        command: '',
+        args: ['--custom-flag'],
+        env: { FAKE_OC_ARGV_LOG: argvLog, FAKE_AGENT_PATH: FAKE_AGENT },
+      },
+    })
+    try {
+      explicitCtx.harness.runtime.publish('scan.completed', {})
+      const run = await explicitCtx.waitForRun(explicitCtx.taskKeys[0])
+      assert.equal(run.status, 'succeeded')
+    } finally {
+      await explicitCtx.cleanup()
+    }
+
+    const explicitArgvs = fs
+      .readFileSync(argvLog, 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line))
+    assert.deepEqual(explicitArgvs[0], ['--custom-flag'])
+  } finally {
+    process.env.PATH = prevPath
+    fs.rmSync(repo.root, { recursive: true, force: true })
+  }
+})

@@ -22,7 +22,7 @@ empty `.trellis/tasks/` directory so clients never receive interpreter caches.
   archive, so the template keeps the older scaffold version and the client
   records it in `.trellis/.template-hashes.json` instead of pretending the
   result matches `0.6.17`.
-- `version` (`0.6.16-template-2`) is the board template revision. It changes for
+- `version` (`0.6.16-template-3`) is the board template revision. It changes for
   every archive rewrite, even when the upstream Trellis version does not.
 
 ## Updating
