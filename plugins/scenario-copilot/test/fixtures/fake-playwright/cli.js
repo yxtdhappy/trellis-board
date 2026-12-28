@@ -19,6 +19,11 @@ const specs = process.argv
   .slice(2)
   .filter((arg) => arg.endsWith('.spec.ts') || arg.endsWith('.spec.js'))
 const failed = control.fail === true
+// skipped: 模拟 Generator 落盘 test.fixme 后，Playwright 对 skipped spec 仍报 ok=true。
+// skipFiles 可按文件名只跳过部分 spec（覆盖「passed + skipped 混合」场景）。
+const skipFiles = new Set(
+  (Array.isArray(control.skipFiles) ? control.skipFiles : []).map((name) => String(name)),
+)
 
 if (control.traceFile) {
   fs.appendFileSync(
@@ -27,26 +32,41 @@ if (control.traceFile) {
   )
 }
 
-const suites = specs.map((spec) => ({
-  title: path.basename(spec),
-  file: spec,
-  specs: [
-    {
-      title: 'run-001 示例列表',
-      ok: !failed,
-      tests: [{ results: [{ status: failed ? 'failed' : 'passed', duration: 1200 }] }],
-    },
-    {
-      title: 'run-004 示例日志',
-      ok: true,
-      tests: [{ results: [{ status: 'passed', duration: 800 }] }],
-    },
-  ],
-}))
+const suites = specs.map((spec) => {
+  // test.fixme 是以整个 spec 文件为单位的：跳过时文件里每条用例都 skipped。
+  const skipped = control.skipped === true || skipFiles.has(path.basename(spec))
+  const statusOf = (failedHere) =>
+    skipped ? 'skipped' : failed && failedHere ? 'failed' : 'passed'
+  const durationOf = (failedHere) => (skipped ? 0 : failed && failedHere ? 1200 : 800)
+  return {
+    title: path.basename(spec),
+    file: spec,
+    specs: [
+      {
+        title: 'run-001 示例列表',
+        ok: !(failed && !skipped),
+        tests: [{ results: [{ status: statusOf(true), duration: durationOf(true) }] }],
+      },
+      {
+        title: 'run-004 示例日志',
+        ok: true,
+        tests: [{ results: [{ status: statusOf(false), duration: durationOf(false) }] }],
+      },
+    ],
+  }
+})
+
+const skippedSpecs = specs.filter(
+  (spec) => control.skipped === true || skipFiles.has(path.basename(spec)),
+).length
 
 const report = {
   suites,
-  stats: { expected: specs.length * 2, unexpected: failed ? 1 : 0, skipped: 0 },
+  stats: {
+    expected: specs.length * 2 - skippedSpecs * 2,
+    unexpected: failed ? skippedSpecs === specs.length ? 0 : specs.length : 0,
+    skipped: skippedSpecs * 2,
+  },
 }
 
 process.stdout.write(JSON.stringify(report))

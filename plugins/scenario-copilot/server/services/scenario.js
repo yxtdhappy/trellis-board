@@ -82,14 +82,16 @@ const DEFAULTS = {
   curatedSeedScripts: [],
   playwrightBin: '',
   // 生成队列：并发与插件级 429 重试（CLI provider 内部另有 MOM_LLM_RETRIES）。
-  // 引擎：legacy-cli = mom-cli 离线盲生成 CLI（Phase 1 保留默认）；agent-mcp = Playwright
-  // Test Agents（Planner/Generator/Healer）+ Playwright MCP 活浏览器闭环。
-  engine: 'legacy-cli',
+  // 引擎：agent-mcp = Playwright Test Agents（Planner/Generator/Healer）+ Playwright MCP 闭环（默认）；
+  // legacy-cli = mom-cli 离线盲生成 CLI（已冻结，仅作兼容回退或显式指定）。
+  engine: 'agent-mcp',
   // agent-mcp 载体：经 acp-dispatch 派发的 Agent 命令（默认 opencode）。
   agentLabel: '',
   agentPollIntervalMs: 300,
   agentRunTimeoutMs: 30 * 60_000,
   agentMaxGenerateAttempts: 2,
+  // 是否把静态校验命中当作「生成不合格」打回重生成（默认关，只报 warn）。
+  specAuditRegenerate: false,
   agentCaseConcurrency: 1,
   agentBatchSize: 1,
   agentE2eDir: 'tests/e2e',
@@ -208,6 +210,7 @@ function normalizeConfig(raw = {}) {
       Number(raw.agentMaxGenerateAttempts) >= 0
         ? Math.max(1, Math.min(5, Math.round(Number(raw.agentMaxGenerateAttempts))))
         : DEFAULTS.agentMaxGenerateAttempts,
+    specAuditRegenerate: raw.specAuditRegenerate === true,
     ...gateConfigFields(raw),
   }
 }
@@ -349,15 +352,15 @@ export function readTaskOutlineFiles(projectPath, relativeDir, task = {}) {
 
 const OUTLINE_MANIFEST = 'outlines.manifest.json'
 
-/** 引擎名归一化：未知值回落到 legacy-cli，保证老配置与老测试行为不变。 */
+/** 引擎名归一化：默认 agent-mcp，仅显式传 legacy-cli 时切回冻结旧引擎。 */
 export function normalizeEngineName(value) {
   const name = text(value)
-  return name === 'agent-mcp' ? 'agent-mcp' : 'legacy-cli'
+  return name === 'legacy-cli' ? 'legacy-cli' : 'agent-mcp'
 }
 
 /**
- * 判断一次运行由哪个引擎执行。agent-mcp 只在显式开启（配置或输入）时启用；
- * legacy-cli 永远是默认，输入里的 engine 可用于单次运行切换（面板/测试）。
+ * 判断一次运行由哪个引擎执行。默认优先 agent-mcp；若显式指定则按输入切换；
+ * 若默认 agent-mcp 但 ACP 未就绪且本地有 CLI，自动回退 legacy-cli 保持可用。
  */
 function engineOf(config, input) {
   return normalizeEngineName(text(input?.engine) || config.engine)
@@ -517,6 +520,8 @@ function summaryOf(run) {
     // 大纲一致性校验结果（P8）：warnings 是字符串列表，issues 带 code/severity/line。
     outlineWarnings: run.outlineWarnings || [],
     outlineIssues: run.outlineIssues || [],
+    // 生成 spec 的静态校验命中（四类缺陷）：供面板/门禁用，不返回时面板拿不到。
+    specAudit: run.specAudit || [],
     // curated 的 Playwright stats（expected/unexpected/skipped/flaky）是 curated N/N 门禁的原始输入。
     stats: run.stats || null,
     fixtures: run.fixtures || null,
@@ -1131,6 +1136,7 @@ export async function startScenario(ctx) {
         assertionCount: run.assertionCount,
         hollowCases: run.hollowCases,
         selectorWarnings: run.selectorWarnings,
+        specAudit: run.specAudit,
         failedTests: run.failedTests,
         caseResults: run.caseResults,
         paused: run.paused,
@@ -1642,9 +1648,7 @@ export async function startScenario(ctx) {
       const noRun =
         input.noRun === true ||
         (input.noRun !== false && !username && !password && !config.storageState)
-      const needAcpProbe =
-        !text(input.engine) && normalizeEngineName(config.engine) !== 'agent-mcp' && !cliEntry()
-      const hasAcp = needAcpProbe ? await probeAcpDispatch() : false
+      const hasAcp = !text(input.engine) ? await probeAcpDispatch() : false
       const engineName = resolveEffectiveEngine(input, hasAcp)
       if (engineName === 'agent-mcp') {
         return startAgentRun({
@@ -2259,12 +2263,13 @@ export async function startScenario(ctx) {
       return acpProbe.ok
     }
 
-    /** 运行、大纲生成与面板设置共用一套引擎判定：CLI 缺失且 ACP 在线时自动回退到 agent-mcp。 */
+    /** 运行、大纲生成与面板设置共用一套引擎判定：默认 agent-mcp（ACP 未就绪且有 CLI 时回退 legacy-cli）。 */
     function resolveEffectiveEngine(input = {}, hasAcp = false) {
       if (text(input?.engine)) return engineOf(config, input)
-      if (normalizeEngineName(config.engine) === 'agent-mcp') return 'agent-mcp'
-      if (!cliEntry() && hasAcp) return 'agent-mcp'
-      return 'legacy-cli'
+      if (normalizeEngineName(config.engine) === 'legacy-cli') {
+        return !cliEntry() && hasAcp ? 'agent-mcp' : 'legacy-cli'
+      }
+      return hasAcp ? 'agent-mcp' : cliEntry() ? 'legacy-cli' : 'agent-mcp'
     }
 
     async function defaultsResult() {
@@ -2302,6 +2307,7 @@ export async function startScenario(ctx) {
       'agentPollIntervalMs',
       'agentRunTimeoutMs',
       'agentMaxGenerateAttempts',
+      'specAuditRegenerate',
       'agentCaseConcurrency',
       'agentBatchSize',
       'playwrightConfigPath',
@@ -2377,6 +2383,7 @@ export async function startScenario(ctx) {
           agentE2eDir: text(config.agentE2eDir),
           agentSeedSpec: text(config.agentSeedSpec),
           agentMaxGenerateAttempts: config.agentMaxGenerateAttempts,
+          specAuditRegenerate: config.specAuditRegenerate === true,
           agentCaseConcurrency: config.agentCaseConcurrency,
           agentBatchSize: config.agentBatchSize,
           scenarioRoot: text(config.scenarioRoot),
@@ -2673,11 +2680,7 @@ export async function startScenario(ctx) {
           }
         }
       }
-      const needAcpProbe =
-        !text(mergedInput.engine) &&
-        normalizeEngineName(config.engine) !== 'agent-mcp' &&
-        !cliEntry()
-      const hasAcp = needAcpProbe ? await probeAcpDispatch() : false
+      const hasAcp = !text(mergedInput.engine) ? await probeAcpDispatch() : false
       if (resolveEffectiveEngine(mergedInput, hasAcp) === 'agent-mcp') {
         return generateAgentOutline(mergedInput)
       }

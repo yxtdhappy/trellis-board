@@ -285,6 +285,33 @@ test('空壳用例是硬门槛：按失败计不得算 passed，占位步骤与�
   )
 })
 
+test('spec 静态校验命中作为 warn 进入 quality.reasons，不改变 gate 结论', () => {
+  const report = buildQuality({
+    kind: 'generated',
+    coverage: { available: true, ratio: 1, passed: true, source: 'state' },
+    specAudit: [
+      { file: 'CASE-001.spec.ts', rule: 'filter-scope', line: 12 },
+      { file: 'CASE-002.spec.ts', rule: 'row-text-snapshot', line: 4 },
+    ],
+  })
+  const auditReason = report.reasons.find((item) => item.code === 'spec-audit')
+  assert.ok(auditReason, '命中静态校验时应产出 spec-audit reason')
+  assert.equal(auditReason.severity, 'warn')
+  assert.match(auditReason.message, /2 条静态校验命中/)
+  assert.match(auditReason.message, /filter-scope@CASE-001\.spec\.ts:12/)
+  // 静态校验只是告警，不单独阻断门禁。
+  assert.equal(report.gate, 'passed')
+})
+
+test('无 spec 静态校验命中时不产生 spec-audit reason', () => {
+  const report = buildQuality({
+    kind: 'generated',
+    coverage: { available: true, ratio: 1, passed: true, source: 'state' },
+    specAudit: [],
+  })
+  assert.ok(!report.reasons.some((item) => item.code === 'spec-audit'))
+})
+
 test('结构化质量阻断：qualityBlock 抬成 block 原因，状态判 failed 而非实验态', () => {
   const block = {
     code: 'SYNTAX_ERROR',

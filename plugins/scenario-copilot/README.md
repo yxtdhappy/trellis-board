@@ -7,12 +7,12 @@
 - **回归（curated）**：直接执行已配置的 curated spec，不生成 spec，结果按用例统计。
 - **生成（实验态）**：按大纲让 Agent 或 CLI 生成/修复 spec 再执行，质量未达标时运行状态是 `experimental`。
 
-生成有两个引擎（`engine` 配置 / 单次运行 `engine` 入参，默认 `legacy-cli`）：
+生成有两个引擎（`engine` 配置 / 单次运行 `engine` 入参，默认 `agent-mcp`）：
 
 | 引擎 | 行为 | 状态 |
 | --- | --- | --- |
-| `legacy-cli` | 直接 spawn mom-cli `pipeline`（离线盲生成整份 spec + normalizer 修补） | 默认值，已冻结（见 `mom-cli` 的 FROZEN 标注） |
-| `agent-mcp` | 经 `acp.dispatch` 拉起 Playwright Test Planner / Generator / Healer，注入 `playwright-test` MCP，逐 CASE 一用例一会话生成并验收 | Phase 2 全闭环 |
+| `agent-mcp` | 经 `acp.dispatch` 拉起 Playwright Test Planner / Generator / Healer，注入 `playwright-test` MCP，逐 CASE（或按 AC 分组）生成并验收 | 默认值；`acp.dispatch` 未就绪且本地有 CLI 时自动回退 `legacy-cli` |
+| `legacy-cli` | 直接 spawn mom-cli `pipeline`（离线盲生成整份 spec + normalizer 修补） | 已冻结兼容引擎（见 `mom-cli` 的 FROZEN 标注） |
 
 ## 命名
 
@@ -67,7 +67,7 @@
 | `curatedSpecDir` | curated spec 所在目录；为空时用 `<outputRoot>/scripts` |
 | `curatedSeedScripts` | 可选；curated 回归前按顺序执行的幂等初始化脚本（相对路径按 `curatedSpecDir` 解析，绝对路径原样使用）。预检只校验存在且非空，执行发生在队列启动、Playwright 之前；`noRun: true` 跳过 |
 | `playwrightBin` | Playwright CLI 入口；为空时从 `curatedSpecDir` 解析 `@playwright/test/cli` |
-| `engine` | 生成引擎：`legacy-cli`（默认）或 `agent-mcp`；单次运行可用 `runs.start` 的 `engine` 入参覆盖 |
+| `engine` | 生成引擎：`agent-mcp`（默认）或 `legacy-cli`；单次运行可用 `runs.start` 的 `engine` 入参覆盖 |
 | `agentLabel` | agent-mcp 的 Agent 载体名（经 `acp.dispatch` 派发），默认 `opencode` |
 | `agentE2eDir` | agent-mcp 的 e2e 目录，相对 `workspaceDir`，默认 `tests/e2e`；必须落在 `workspaceDir` 内 |
 | `agentSeedSpec` | Project 的 `seed.spec.ts` 路径；为空时探测 `<agentE2eDir>/seed.spec.ts` |
@@ -80,7 +80,7 @@
 | `generationRetryBaseMs` | 指数退避基数，默认 5000ms（1000–60000），带 ±20% 抖动 |
 | `llmRetries` | 透传给 CLI 的 `MOM_LLM_RETRIES`，默认 4；两层重试相乘，按 LLM 配额调整 |
 | `canonicalPack` | 生成 env 的 canonical pack。**默认空 = 有意关闭**：保持升级前 worktree 的生成行为（`MOM_CANONICAL_HELPERS=none`，且把 `MOM_CANONICAL_PACK` 钉到 `core`，防止宿主继承的示例应用 pack 泄漏）。需要通用 core helper 时填 `core`；需要示例应用 helper 与文案改写时填 `sample-app`。非空值原样透传为 `MOM_CANONICAL_PACK` 并置 `MOM_CANONICAL_HELPERS=canonical`，插件不静默回退。pipeline 与 `outline` 两个 spawn 入口都走同一套 `canonicalEnv` |
-| `gateGeneratedRatio` | 门禁：生成覆盖率绝对阈值，默认 `0.70`（0–1） |
+| `gateGeneratedRatio` | 门禁：生成覆盖率绝对阈值，默认 `0.70`（0–1），同时用于 `agent-mcp` 验收覆盖率达标判定 |
 | `gateGeneratedDelta` | 门禁：较上次稳定基线的增量要求，默认 `0.30`（+30pp）；仅在 scriptHash 未变时可比 |
 | `curatedGateMinCases` | 门禁：curated 最少用例数，默认 `10`；实际用例少于该值时 `stable` 被拦（`curated-below-min-cases`） |
 | `gateEvidenceTtlHours` | 门禁：证据有效期（小时），默认 `72`，超时后 `stable` 需重新跑 |
@@ -136,8 +136,29 @@ manifest `provides` 发布 `scenario.copilot` v1.5.0：
 ### 面板
 
 - 设置弹窗：生成引擎选择（`cfg-engine`）、Agent 载体（`cfg-agent-label`）、e2e 目录（`cfg-agent-e2e-dir`）、seed 路径、轮询间隔、单会话超时、最大尝试次数、playwright config 路径。
-- 运行列表：引擎徽标（`legacy-cli` / `agent-mcp` / `curated`）与固化状态徽标（已固化 / 固化失败 / 固化待定）。
+- 运行列表：引擎徽标（`legacy-cli` / `agent-mcp` / `curated`）与固化状态徽标（已固化 / 固化失败 / 固化已阻塞 / 固化待定）。
 - 运行详情：引擎来源行、固化状态行、`CASE 级进度` 区块（标注统计 + 逐 CASE 状态/尝试次数/错误）与「唤起 Healer」按钮（对失败运行可见，调用 `POST /runs/heal`）。
+
+### 生成 spec 静态校验（`spec-audit.js`）
+
+Generator 每次落盘 spec 后立刻跑一遍静态校验（`server/services/spec-audit.js`），结果写到 `run.specAudit[]`，并压成一条 `warn` 级 `quality.reasons` 原因（`code: 'spec-audit'`）。命中的规则：
+
+| 规则 | 命中条件 | 为什么 |
+| --- | --- | --- |
+| `filter-scope` | `filter({ has: <非 page>.locator(...) })` | `has` 的内层 locator 相对外层候选元素查询，带根节点的 locator 永远匹配不到 |
+| `static-unique-literal` | 独立固定字面量 `repeat`（已拼接动态变量/时间戳的豁免），或跨 spec 复用同一非只读搜索/非 `sharedSeeds` 的 `E2E_`/`AUTO_` 字面量 | 重复运行会撞唯一校验 |
+| `no-cleanup-hook` | 调了通用写接口（`save`/`create`/`update`/`delete`/`enable`/`disable` 等）、点击确认保存按钮或填充 `AUTO_`/`E2E_TMP_` 临时数据（剥离注释），却没有 `finally` / `afterEach` / `cleanup*` | 会污染共享测试环境 |
+| `row-text-snapshot` | 对 `tr` 整行取 `textContent` 做快照 | 操作列是异步渲染的，整行文本会飘 |
+
+- 默认只告警不阻断；把 `specAuditRegenerate` 设为 `true` 时命中即打回重生成并消耗一次 attempt。
+- 同一批约束也以人话写进 Generator / 批量 Generator 的 prompt（`SPEC_AUDIT_PROMPT_RULES`），先防再查。
+
+### 测试数据清理约定
+
+- Generator 产出的 spec 若会写数据（保存分类、新建等），必须在 `finally` 里删掉自己造的数据；`cleanup-*`/`afterEach`/`delete` 任一形式都算清理钩子。
+- 唯一性字段必须带 `Date.now()` 等唯一后缀（如 `E2E_<task>_<ts>`），禁止固定字面量，禁止多个 spec 共用同一字面量。
+- 项目侧可配置 `curatedSeedScripts` 在 curated 回归**前**做幂等准备（只读 seed 补齐），用于把共享环境拉回用例期望的起始状态。
+- 项目侧也可自备清理脚本（如按 `E2E_`/`AUTO_` 前缀摘除残留分类）并在整改环境时一次性执行：脚本只按约定前缀删除，绝不按「看起来像测试数据」猜；被引用（存在接口草稿/历史版本引用）的节点按产品规则会被拒绝删除，需要先处理引用方。
 
 ## 大纲关联与解析
 

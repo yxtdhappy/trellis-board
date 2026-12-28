@@ -10,7 +10,7 @@ import {
   startHttpServer,
   waitFor,
 } from '@trellis-board/test-support/plugin-runtime.js'
-import { appConfig, writeAppTree } from './fixtures/app-fixtures.js'
+import { appConfig, writeAppTree, writePlaywrightControl } from './fixtures/app-fixtures.js'
 import { readTaskOutlineFiles, taskRequirementRef } from '../server/services/scenario.js'
 
 const ID = 'scenario-copilot'
@@ -1359,5 +1359,349 @@ test('agent-mcp batchSize=3 + caseConcurrency=2：5 用例按 AC 组压缩成 2 
     assert.deepEqual(final.solidify.blockedCases, ['CASE-004'])
   } finally {
     await ctx.cleanup()
+  }
+})
+
+test('agent-mcp run 级 caseConcurrency/batchSize 入参不会被丢弃，落盘进 run.input 并生效', async () => {
+  const ctx = await boot({ overrides: { agentMaxGenerateAttempts: 1 } })
+  try {
+    // 大纲只有一条 AC 组，但带 4 个 CASE —— 只有真的按 run 级 batchSize=4 打包，
+    // ACP 会话数才会是 1（默认 batchSize=1 时为 4）。
+    fs.writeFileSync(
+      path.join(ctx.tree.outlinesDir, 'run-level.md'),
+      [
+        '# run 级入参大纲',
+        '',
+        '### CASE-001 [AC1] 列表',
+        '- automatable',
+        '',
+        '### CASE-002 [AC1] 搜索',
+        '- automatable',
+        '',
+        '### CASE-003 [AC1] 重置',
+        '- automatable',
+        '',
+        '### CASE-004 [AC1] 分页',
+        '- automatable',
+        '',
+      ].join('\n'),
+      'utf8',
+    )
+
+    const res = await fetch(`${ctx.http.baseUrl}/api/plugins/${ID}/runs`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ...authedRun, outline: 'run-level.md', batchSize: 4, caseConcurrency: 2 }),
+    })
+    assert.equal(res.status, 202, await res.clone().text())
+    const { run } = await res.json()
+    const final = await ctx.waitRun(run.id)
+
+    const history = await ctx.history()
+    assert.equal(history.length, 1, 'run 级 batchSize=4 应把 4 个 AC1 用例压成 1 次 ACP 会话')
+    assert.equal(history[0].prompt.includes('CASE-004'), true, '批量提示词应包含最后一个 CASE')
+
+    const states = Object.fromEntries((final.casePlan?.cases || []).map((c) => [c.id, c.state]))
+    assert.deepEqual(states, {
+      'CASE-001': 'generated',
+      'CASE-002': 'generated',
+      'CASE-003': 'generated',
+      'CASE-004': 'generated',
+    })
+    assert.equal(final.exitCode, 0)
+    assert.equal(final.solidify.state, 'solidified')
+  } finally {
+    await ctx.cleanup()
+  }
+})
+
+test('agent-mcp 验收：test.fixme 的 spec 记 skipped，不拉低覆盖率（覆盖率分母排除 skipped）', async () => {
+  const ctx = await boot({ overrides: { agentMaxGenerateAttempts: 1 } })
+  try {
+    const outline = [
+      '# 验收覆盖率大纲',
+      '',
+      '### CASE-001 列表展示',
+      '- automatable',
+      '',
+      '### CASE-002 名称重复按字段提示',
+      '- automatable',
+      '',
+    ].join('\n')
+    fs.writeFileSync(path.join(ctx.tree.outlinesDir, 'cov.md'), outline, 'utf8')
+    // CASE-002 的 spec 落盘为 test.fixme（模拟 Generator 取证后固化），Playwright 对它报 skipped。
+    writePlaywrightControl(path.join(ctx.repo, 'tests', 'e2e'), {
+      skipFiles: ['CASE-002.spec.ts'],
+    })
+    const res = await fetch(`${ctx.http.baseUrl}/api/plugins/${ID}/runs`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ...authedRun, outline: 'cov.md', noRun: false }),
+    })
+    assert.equal(res.status, 202, await res.clone().text())
+    const { run } = await res.json()
+    const final = await ctx.waitRun(run.id)
+    // 静态校验结果应挂到 run 上，而不是只打一行日志。
+    assert.ok(Array.isArray(final.specAudit), 'run 应带 specAudit 数组')
+
+    // caseResults 里 fixme 的 spec 必须记 skipped，而不是 ok:true 冒充 passed。
+    const byFile = Object.fromEntries(
+      (final.caseResults || []).map((item) => [path.basename(item.file || ''), item.status]),
+    )
+    assert.equal(byFile['CASE-002.spec.ts'], 'skipped')
+    assert.equal(byFile['CASE-001.spec.ts'], 'passed')
+
+    // 覆盖率分母排除 skipped：只剩 CASE-001 参与统计，因此 100% 且 passed=true。
+    const statePath = final.statePath
+    assert.ok(statePath, '实际执行后应写出 coverage 状态文件')
+    const state = JSON.parse(fs.readFileSync(statePath, 'utf8'))
+    assert.equal(state.coverage.ratio, 1)
+    assert.equal(state.coverage.passed, true)
+    // 每个 spec 文件有 2 条用例（假 Playwright 固定输出），CASE-002 跳过 → skipped=2。
+    assert.equal(state.coverage.skipped, 2)
+    assert.ok(
+      !(final.quality?.reasons || []).some((item) => item.code === 'coverage-below-threshold'),
+      'skipped 不应被当成覆盖率不达标',
+    )
+  } finally {
+    await ctx.cleanup()
+  }
+})
+
+test('agent-mcp resume 复用 spec 时从 test.fixme 恢复 blocked 状态与 PRODUCT_BUG 证据', async () => {
+  const ctx = await boot({ overrides: { agentMaxGenerateAttempts: 1 } })
+  try {
+    const outline = [
+      '# resume 证据恢复大纲',
+      '',
+      '### CASE-001 列表展示',
+      '- automatable',
+      '',
+      '### CASE-002 名称重复按字段提示',
+      '- automatable',
+      '',
+    ].join('\n')
+    fs.writeFileSync(path.join(ctx.tree.outlinesDir, 'revive.md'), outline, 'utf8')
+    const first = await fetch(`${ctx.http.baseUrl}/api/plugins/${ID}/runs`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ...authedRun, outline: 'revive.md', noRun: true }),
+    }).then((r) => r.json())
+    const f1 = await ctx.waitRun(first.run.id)
+    const caseDir = path.dirname(
+      f1.casePlan.cases.find((item) => item.id === 'CASE-002').specPath,
+    )
+    // 模拟上一轮把 CASE-002 固化成 test.fixme(PRODUCT_BUG: ...) 后中断（无 hash 记录）。
+    fs.writeFileSync(
+      path.join(caseDir, 'CASE-002.spec.ts'),
+      [
+        "import { test } from '@playwright/test'",
+        "test.fixme('CASE-002 名称重复 - PRODUCT_BUG: 重复提示仅全局 toast，无字段级错误', async () => {})",
+        '',
+      ].join('\n'),
+      'utf8',
+    )
+    const hashesPath = path.join(caseDir, '.case-hashes.json')
+    if (fs.existsSync(hashesPath)) {
+      const hashes = JSON.parse(fs.readFileSync(hashesPath, 'utf8'))
+      delete hashes['CASE-002']
+      fs.writeFileSync(hashesPath, JSON.stringify(hashes, null, 2), 'utf8')
+    }
+    writePlaywrightControl(path.join(ctx.repo, 'tests', 'e2e'), {
+      skipFiles: ['CASE-002.spec.ts'],
+    })
+
+    const second = await fetch(`${ctx.http.baseUrl}/api/plugins/${ID}/runs`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ...authedRun, outline: 'revive.md', noRun: false, resume: true }),
+    }).then((r) => r.json())
+    const f2 = await ctx.waitRun(second.run.id)
+
+    assert.equal(f2.casePlan.cases.find((item) => item.id === 'CASE-002').state, 'blocked')
+    assert.match(f2.casePlan.cases.find((item) => item.id === 'CASE-002').error, /重复提示仅全局 toast/)
+    const bug = (f2.failures || []).find(
+      (item) => item.category === 'PRODUCT_BUG' && item.stepId === 'CASE-002',
+    )
+    assert.ok(bug, 'RESUME 后 PRODUCT_BUG 证据不能丢')
+    assert.match(bug.reason, /重复提示仅全局 toast/)
+    assert.equal(f2.solidify.state, 'blocked')
+    assert.deepEqual(f2.solidify.blockedCases, ['CASE-002'])
+  } finally {
+    await ctx.cleanup()
+  }
+})
+
+test('agent-mcp 生成 spec 命中静态校验时作为 spec-audit 告警透出到 run 与 quality', async () => {
+  const badSpec = [
+    "import { test } from '@playwright/test'",
+    'test(\'CASE-001 分类保存\', async ({ page }) => {',
+    "  const dialog = page.locator('#weint-dialog-right')",
+    "  const item = dialog.locator('.ant-form-item').filter({ has: dialog.locator('input') })",
+    "  await page.locator('input').fill('E2E_AUDIT_LITERAL')",
+    '})',
+  ].join('\n')
+  const ctx = await boot({
+    acpConfig: { generatorSpecSource: badSpec },
+    overrides: { agentMaxGenerateAttempts: 1 },
+  })
+  try {
+    const outline = ['# 静态校验大纲', '', '### CASE-001 分类保存', '- automatable', ''].join('\n')
+    fs.writeFileSync(path.join(ctx.tree.outlinesDir, 'audit.md'), outline, 'utf8')
+    writePlaywrightControl(path.join(ctx.repo, 'tests', 'e2e'), {})
+    const res = await fetch(`${ctx.http.baseUrl}/api/plugins/${ID}/runs`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ...authedRun, outline: 'audit.md', noRun: false }),
+    })
+    assert.equal(res.status, 202, await res.clone().text())
+    const { run } = await res.json()
+    const final = await ctx.waitRun(run.id)
+
+    const found = final.specAudit || []
+    assert.ok(
+      found.some((item) => item.rule === 'filter-scope'),
+      `应命中 filter-scope: ${JSON.stringify(found)}`,
+    )
+    assert.ok(
+      (final.quality?.reasons || []).some((item) => item.code === 'spec-audit'),
+      'quality.reasons 应包含 spec-audit warn',
+    )
+    assert.match(final.logs, /spec 静态校验命中/)
+  } finally {
+    await ctx.cleanup()
+  }
+})
+
+test('specAuditRegenerate=true：命中静态校验的 spec 被打回重生成并消耗全部 attempt', async () => {
+  const badSpec = [
+    "import { test } from '@playwright/test'",
+    "test('CASE-001 分类保存', async ({ page }) => {",
+    "  const dialog = page.locator('#weint-dialog-right')",
+    "  const item = dialog.locator('.ant-form-item').filter({ has: dialog.locator('input') })",
+    '})',
+  ].join('\n')
+  const ctx = await boot({
+    acpConfig: { generatorSpecSource: badSpec },
+    overrides: { agentMaxGenerateAttempts: 2, specAuditRegenerate: true },
+  })
+  try {
+    const outline = ['# 打回大纲', '', '### CASE-001 分类保存', '- automatable', ''].join('\n')
+    fs.writeFileSync(path.join(ctx.tree.outlinesDir, 'regen.md'), outline, 'utf8')
+    writePlaywrightControl(path.join(ctx.repo, 'tests', 'e2e'), {})
+    const res = await fetch(`${ctx.http.baseUrl}/api/plugins/${ID}/runs`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ...authedRun, outline: 'regen.md', noRun: true }),
+    }).then((r) => r.json())
+    const final = await ctx.waitRun(res.run.id)
+
+    // 每次 attempt 都被静态校验打回：共 2 次会话，用例最终 failed 并带回校验摘要。
+    assert.equal((await ctx.history()).length, 2, '两次 attempt 都应尝试生成')
+    const planCase = final.casePlan.cases[0]
+    assert.equal(planCase.state, 'failed')
+    assert.match(planCase.error, /filter-scope/)
+  } finally {
+    await ctx.cleanup()
+  }
+})
+
+test('默认引擎已切为 agent-mcp：不传 engine 时 defaults/settings/runs 自动走 agent-mcp', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'scenario-default-engine-'))
+  const tree = writeAppTree(dir)
+  fs.writeFileSync(path.join(tree.outlinesDir, 'outline-a.md'), OUTLINE, 'utf8')
+  const repo = path.join(dir, 'ws')
+  fs.mkdirSync(path.join(repo, 'tests', 'e2e'), { recursive: true })
+  const harness = await createHarness({
+    plugins: [
+      { id: 'fake-acp-provider', module: FAKE_ACP, enabled: true, config: {} },
+      {
+        id: ID,
+        module: MODULE,
+        enabled: true,
+        config: appConfig({
+          dir,
+          ...tree,
+          overrides: { workspaceDir: repo, agentPollIntervalMs: 1, agentRunTimeoutMs: 30_000 },
+        }),
+      },
+    ],
+    hostVersion: '0.2.0',
+  })
+  const http = await startHttpServer(harness.runtime)
+  try {
+    const defaults = await fetch(`${http.baseUrl}/api/plugins/${ID}/defaults`).then((r) => r.json())
+    assert.equal(defaults.engine, 'agent-mcp')
+    const settings = await fetch(`${http.baseUrl}/api/plugins/${ID}/settings`).then((r) => r.json())
+    assert.equal(settings.values.engine, 'agent-mcp')
+    assert.equal(settings.effective.engine, 'agent-mcp')
+
+    const runRes = await fetch(`${http.baseUrl}/api/plugins/${ID}/runs`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        requirementId: '101',
+        title: '默认引擎验证',
+        outline: 'outline-a.md',
+        targetUrl: 'https://app.example.test/#/',
+        noRun: true,
+      }),
+    })
+    assert.equal(runRes.status, 202)
+    const { run } = await runRes.json()
+    assert.equal(run.engine, 'agent-mcp')
+  } finally {
+    await http.close()
+    await harness.cleanup()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('agent-mcp 覆盖率阈值可配：按 gateGeneratedRatio 判定 passed 与 coverage-below-threshold', async () => {
+  // fake-playwright 对 fail:true 的每个 spec 产出 1 passed + 1 failed（ratio = 0.5）。
+  // 当 gateGeneratedRatio=0.7 时 0.5 不通过；当 gateGeneratedRatio=0.5 时 0.5 达标。
+  const outline = ['# 阈值测试大纲', '', '### CASE-001 列表展示', '- automatable', ''].join('\n')
+
+  const ctxStrict = await boot({ overrides: { gateGeneratedRatio: 0.7, agentMaxGenerateAttempts: 1 } })
+  try {
+    fs.writeFileSync(path.join(ctxStrict.tree.outlinesDir, 'ratio-strict.md'), outline, 'utf8')
+    writePlaywrightControl(path.join(ctxStrict.repo, 'tests', 'e2e'), { fail: true })
+    const r1 = await fetch(`${ctxStrict.http.baseUrl}/api/plugins/${ID}/runs`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ...authedRun, outline: 'ratio-strict.md', noRun: false }),
+    }).then((r) => r.json())
+    const f1 = await ctxStrict.waitRun(r1.run.id)
+    const state1 = JSON.parse(fs.readFileSync(f1.statePath, 'utf8'))
+    assert.equal(state1.coverage.ratio, 0.5)
+    assert.equal(state1.coverage.threshold, 0.7)
+    assert.equal(state1.coverage.passed, false)
+    const reason1 = (f1.quality?.reasons || []).find((x) => x.code === 'coverage-below-threshold')
+    assert.ok(reason1, '0.5 < 0.7 时应报 coverage-below-threshold')
+    assert.match(reason1.message, /70\.0%/)
+  } finally {
+    await ctxStrict.cleanup()
+  }
+
+  const ctxRelaxed = await boot({ overrides: { gateGeneratedRatio: 0.5, agentMaxGenerateAttempts: 1 } })
+  try {
+    fs.writeFileSync(path.join(ctxRelaxed.tree.outlinesDir, 'ratio-relaxed.md'), outline, 'utf8')
+    writePlaywrightControl(path.join(ctxRelaxed.repo, 'tests', 'e2e'), { fail: true })
+    const r2 = await fetch(`${ctxRelaxed.http.baseUrl}/api/plugins/${ID}/runs`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ...authedRun, outline: 'ratio-relaxed.md', noRun: false }),
+    }).then((r) => r.json())
+    const f2 = await ctxRelaxed.waitRun(r2.run.id)
+    const state2 = JSON.parse(fs.readFileSync(f2.statePath, 'utf8'))
+    assert.equal(state2.coverage.ratio, 0.5)
+    assert.equal(state2.coverage.threshold, 0.5)
+    assert.equal(state2.coverage.passed, true)
+    assert.ok(
+      !(f2.quality?.reasons || []).some((x) => x.code === 'coverage-below-threshold'),
+      '0.5 >= 0.5 时不应再报 coverage-below-threshold',
+    )
+  } finally {
+    await ctxRelaxed.cleanup()
   }
 })

@@ -17,6 +17,14 @@ import path from 'node:path'
 // 默认使用支持 ACP 协议的 opencode（`opencode acp`）；可按需配置其他 ACP 兼容 CLI。
 const DEFAULT_AGENT = 'opencode'
 const DEFAULT_E2E_DIR = 'tests/e2e'
+// 静态校验提示：这四条直接来自多轮真实项目验证里反复遇到的四类生成缺陷，
+// 与 spec-audit.js 的规则一一对应（改规则时必须同步改这里）。
+const SPEC_AUDIT_PROMPT_RULES = [
+  '· 不得写 `filter({ has: dialog.locator(...) })`：`has` 的内层 locator 相对外层候选元素查询，会被永远匹配不到；内层必须用 `page.locator(...)`。',
+  '· 唯一性字段（分类名称/编码等）必须带 `Date.now()` 等唯一后缀，禁止用固定字面量（如 `\'a\'.repeat(101)`）或跨 spec 复用的 `E2E_`/`AUTO_` 字面量。',
+  '· 只会产出数据的用例必须在 finally 里清理自己创建的数据（自建分类要 delete），否则会污染共享环境。',
+  '· 欢迎比对表格时只比对数据列（`td[col-key=...]`），禁止拿整行 `tr.textContent` 做快照断言 —— 操作列是异步渲染的。',
+]
 const POLL_INTERVAL_MS = 300
 const CAPABILITY_TIMEOUT_MS = 30_000
 
@@ -306,6 +314,7 @@ export function buildGeneratorPrompt({
     '3. 写完立即用 playwright 运行该文件确认跑绿；不绿不算完成。',
     '4. 破坏性操作只在隔离 fixture 上执行，并做清理。',
     '5. 禁止使用 grep/搜索业务源码或翻查历史会话库，直接复用下面「页面探索观察」或通过 playwright-test MCP 现查实时页面。',
+    ...SPEC_AUDIT_PROMPT_RULES,
     '6. 提前退出出口（禁止无意义重试耗尽超时）：不要改动断言强弱来迁就失败；若现场验证确认是产品缺陷/与 PRD 冲突（如输入框 maxlength 截断导致无法触发超长报错）或前置数据无法满足（如不足两页且禁止改共享 seed），立即写入 `test.fixme(\'PRODUCT_BUG: <原因>\', ...)` 或 `test.fixme(\'PRECONDITION_UNMET: <原因>\', ...)` 到 spec，并在回复末尾输出一行 JSON 后立即结束：',
     '   {"outcome":"product-bug|precondition-unmet","reason":"..."}',
     '',
@@ -406,6 +415,7 @@ export function buildBatchGeneratorPrompt({
     '2. 每个文件内的 `test(...)` 标题必须以对应 `CASE-NNN` 开头（如 `test(\'CASE-001 ...\', ...)`）；禁止写死 URL 与账号。',
     '3. 禁止使用 grep/搜索业务源码或翻查历史会话库，直接复用下面「页面探索观察」或通过 playwright-test MCP 现查实时页面。',
     '4. 独立退出原则：若单个 CASE 遇到产品缺陷或前提不满足（如 maxlength 截断、权限缺失、数据不足两页且禁改 seed），不要反复重试耗尽超时——立即只在该 CASE 的 spec 写入 `test.fixme(\'PRODUCT_BUG: <原因>\', ...)` 或 `test.fixme(\'PRECONDITION_UNMET: <原因>\', ...)`，然后继续处理本批下一个 CASE。',
+    ...SPEC_AUDIT_PROMPT_RULES,
     '5. 完成全部 CASE 后，回复末尾必须附一行 JSON 汇报每个 CASE 结果：',
     '   {"cases":[{"id":"CASE-001","outcome":"generated|product-bug|precondition-unmet","reason":"..."}]}',
     '',

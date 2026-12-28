@@ -32,11 +32,11 @@ import {
 } from '../server/services/engines/agent-mcp.js'
 import { normalizeEngineName } from '../server/services/scenario.js'
 
-test('引擎名归一化：默认 legacy-cli，未知值回落', () => {
-  assert.equal(normalizeEngineName(''), 'legacy-cli')
+test('引擎名归一化：默认 agent-mcp，未知值回落，legacy-cli 显式保留', () => {
+  assert.equal(normalizeEngineName(''), 'agent-mcp')
   assert.equal(normalizeEngineName('legacy-cli'), 'legacy-cli')
   assert.equal(normalizeEngineName('agent-mcp'), 'agent-mcp')
-  assert.equal(normalizeEngineName('mom-cli'), 'legacy-cli')
+  assert.equal(normalizeEngineName('mom-cli'), 'agent-mcp')
 })
 
 test('legacy-cli：pipeline argv 保持既有契约（--no-run / --resume / --fixtures / --workers）', () => {

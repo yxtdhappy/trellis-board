@@ -30,6 +30,7 @@ import {
   parseHealOutcome,
   parsePlanCases,
 } from './agent-mcp.js'
+import { auditSpecSource, auditSpecSources, summarizeSpecAudit } from '../spec-audit.js'
 
 /** 从 CASE-NNN 提取序号，未知格式时回落到在完整大纲中的 1-based 顺序。 */
 function caseNumberOf(caseId, fallbackIndex) {
@@ -46,6 +47,29 @@ function caseFingerprint(item) {
     .update(`${String(item?.id || '')}\n${String(item?.title || '')}\n${String(item?.body || '')}`)
     .digest('hex')
     .slice(0, 12)
+}
+
+/**
+ * 从已固化的 spec 文件识别 blocked 终态（PRODUCT_BUG / PRECONDITION_UNMET）。
+ * RESUME 复用 spec 时若不回读，blocked 状态与 PRODUCT_BUG 证据会从 run.failures 里丢失，
+ * gate 就只能看到「覆盖率未达阈值」，看不到真正的 open-product-bug。
+ */
+function blockedOutcomeOfSpec(specPath) {
+  try {
+    const source = fs.readFileSync(specPath, 'utf8')
+    const call = /test\.fixme\(\s*(['"`])([\s\S]*?)\1/.exec(source)
+    if (!call) return null
+    const title = call[2]
+    const bug = /PRODUCT_BUG:?\s*([^'"`\n]*)/i.exec(title)
+    if (bug) return { outcome: 'product-bug', reason: String(bug[1] || '').trim() || 'PRODUCT_BUG' }
+    const pre = /PRECONDITION_UNMET:?\s*([^'"`\n]*)/i.exec(title)
+    if (pre) {
+      return { outcome: 'precondition-unmet', reason: String(pre[1] || '').trim() || 'PRECONDITION_UNMET' }
+    }
+    return null
+  } catch {
+    return null
+  }
 }
 
 function caseHashesPath(caseDir) {
@@ -241,6 +265,9 @@ export function createAgentRunner({
     }
     const savedHashes = readCaseHashes(caseDir)
     const reuseOnly = Boolean(input.resume && stage === 'execute' && !onlyCasesSet && !input.onlyFailed)
+    // 复用的 spec 若已按 test.fixme(PRODUCT_BUG/PRECONDITION_UNMET) 固化，必须恢复 blocked 状态与失败证据，
+    // 否则 run.failures 为空，gate 会误报「覆盖率未达阈值」而不是 open-product-bug。
+    const recoveredFailures = []
     const casePlan = cases.map((item, idx) => {
       const specPath =
         item.status === 'automatable' ? path.join(caseDir, `${slugify(item.id)}.spec.ts`) : ''
@@ -251,6 +278,7 @@ export function createAgentRunner({
           : item.status === 'manual'
             ? 'manual'
             : 'unsupported'
+      let error = ''
       if (item.status === 'automatable') {
         const specExists = fs.existsSync(specPath) && fs.statSync(specPath).size > 0
         const recordedHash = text(savedHashes[item.id])
@@ -264,7 +292,28 @@ export function createAgentRunner({
         } else if (failedIdsSet) {
           shouldGenerate = failedIdsSet.has(item.id.toUpperCase()) || !specFresh
         }
-        if (!shouldGenerate) state = 'reused'
+        if (!shouldGenerate) {
+          const blocked = blockedOutcomeOfSpec(specPath)
+          if (blocked) {
+            state = 'blocked'
+            error = blocked.reason
+            if (blocked.outcome === 'product-bug') {
+              recoveredFailures.push({
+                testTitle: `${item.id} ${item.title}`.trim(),
+                category: 'PRODUCT_BUG',
+                owner: 'product',
+                reason: blocked.reason,
+                stepId: item.id,
+                errorMessage: blocked.reason,
+                hasTrace: false,
+                hasErrorContext: false,
+                lastPass: '',
+              })
+            }
+          } else {
+            state = 'reused'
+          }
+        }
       }
       return {
         id: item.id,
@@ -274,7 +323,7 @@ export function createAgentRunner({
         specPath,
         hash,
         attempts: 0,
-        error: '',
+        error,
       }
     })
     const id = `sc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
@@ -303,6 +352,7 @@ export function createAgentRunner({
       resumed: false,
       failedTests: [],
       caseResults: [],
+      failures: recoveredFailures,
       outlineWarnings: outlineValidation.warnings,
       outlineIssues: outlineValidation.issues,
       fixtures: null,
@@ -317,6 +367,15 @@ export function createAgentRunner({
         orgName: text(input.orgName) || config.orgName,
         noRun,
         engine: 'agent-mcp',
+        // run 级并发/批量参数必须随 input 落盘：launchAgentRun 读的是 run.input，
+        // 不记录的话 POST /runs 传 caseConcurrency/batchSize 会被静默丢弃。
+        ...(Number(input.caseConcurrency) > 0
+          ? { caseConcurrency: Math.max(1, Math.min(4, Math.round(Number(input.caseConcurrency)))) }
+          : {}),
+        ...(Number(input.batchSize) > 0
+          ? { batchSize: Math.max(1, Math.min(6, Math.round(Number(input.batchSize)))) }
+          : {}),
+        ...(Array.isArray(input.onlyCases) && input.onlyCases.length ? { onlyCases: input.onlyCases } : {}),
         fixturesPath: text(config.fixturesPath) ? path.resolve(config.fixturesPath) : '',
       },
       targetUrl,
@@ -377,8 +436,14 @@ export function createAgentRunner({
     persist()
   }
 
-  function writeAgentState(run, { totalCases, passedCases }) {
-    const ratio = totalCases > 0 ? passedCases / totalCases : 0
+  function writeAgentState(run, { totalCases, passedCases, skippedCases = 0 }) {
+    // skipped 来自 Generator 已取证并落 test.fixme 的 blocked 用例（PRODUCT_BUG / PRECONDITION_UNMET）：
+    // 它们不是「未覆盖的验收点」，不该拉低覆盖率；真正的阻断由 gate 的 open-product-bug 原因给出。
+    const skipped = Math.max(0, Math.min(Number(skippedCases) || 0, Number(totalCases) || 0))
+    const effectiveTotal = Math.max(0, (Number(totalCases) || 0) - skipped)
+    const ratio = effectiveTotal > 0 ? passedCases / effectiveTotal : 0
+    const rawThreshold = Number(config.gateGeneratedRatio)
+    const threshold = Number.isFinite(rawThreshold) ? Math.max(0, Math.min(1, rawThreshold)) : 0.7
     const file = path.join(outputRoot(), `agent-state-${run.id}.json`)
     try {
       fs.mkdirSync(path.dirname(file), { recursive: true })
@@ -390,10 +455,12 @@ export function createAgentRunner({
             engine: 'agent-mcp',
             coverage: {
               ratio,
-              passed: totalCases > 0 && passedCases === totalCases,
+              threshold,
+              passed: effectiveTotal > 0 && ratio + 1e-9 >= threshold,
               matched: passedCases,
               partial: 0,
-              missing: Math.max(0, totalCases - passedCases),
+              missing: Math.max(0, effectiveTotal - passedCases),
+              skipped,
               placeholder: 0,
               assertions: passedCases,
             },
@@ -434,10 +501,15 @@ export function createAgentRunner({
         stdio: ['ignore', 'pipe', 'pipe'],
       })
       children.set(run.id, child)
+      const baseTimeout = Number(config.timeoutMs) || 300_000
+      const acceptTimeoutMs = Math.min(
+        60 * 60_000,
+        Math.max(baseTimeout, (Array.isArray(specs) ? specs.length : 0) * 45_000),
+      )
       const timer = setTimeout(() => {
-        appendLog(run, `\n[scenario-copilot] 验收执行超时 ${config.timeoutMs}ms，终止进程\n`)
+        appendLog(run, `\n[scenario-copilot] 验收执行超时 ${acceptTimeoutMs}ms，终止进程\n`)
         child.kill('SIGTERM')
-      }, config.timeoutMs)
+      }, acceptTimeoutMs)
       timer.unref?.()
       let stdout = ''
       child.stdout.setEncoding('utf8')
@@ -586,6 +658,20 @@ export function createAgentRunner({
           break
         }
         if (record?.status === 'succeeded' && exists) {
+          // 可配置的静态校验打回：spec 命中四类缺陷时不计为完成，直接进下一次 attempt 重生成。
+          if (config.specAuditRegenerate === true) {
+            const singleAudit = auditSpecSource(fs.readFileSync(item.specPath, 'utf8'), {
+              file: path.basename(item.specPath),
+            })
+            if (singleAudit.length) {
+              appendLog(
+                run,
+                `\n[scenario-copilot] ${item.id} 静态校验命中 ${singleAudit.length} 条，打回重生成：${summarizeSpecAudit(singleAudit)}\n`,
+              )
+              updateCasePlan(run, item.id, { error: summarizeSpecAudit(singleAudit) })
+              continue
+            }
+          }
           succeeded = true
           if (item.hash) {
             caseHashes[item.id] = item.hash
@@ -778,11 +864,13 @@ export function createAgentRunner({
               }))
       run.caseResults = caseResults
       const passedCases = caseResults.filter((item) => item.status === 'passed').length
+      const skippedCases = caseResults.filter((item) => item.status === 'skipped').length
       // 未实际跑过 Playwright 时不写状态文件，避免把未执行伪报成「覆盖率 0% 未达阈值」。
       if (actuallyExecuted) {
         const stateFile = writeAgentState(run, {
           totalCases: caseResults.length,
           passedCases,
+          skippedCases,
         })
         if (stateFile) run.statePath = stateFile
       } else {
@@ -810,6 +898,22 @@ export function createAgentRunner({
         )
         .digest('hex')
         .slice(0, 16)
+      // 落盘后立即做静态校验：把 Generator 反复踩的 4 类缺陷（filter 作用域、
+      // 固定唯一字面量、缺清理钩子、整行快照）在验收之前就标出来。
+      run.specAudit = auditSpecSources(
+        generated.map((item) => {
+          let source = ''
+          try {
+            source = fs.readFileSync(item.specPath, 'utf8')
+          } catch {
+            source = ''
+          }
+          return { file: path.basename(item.specPath), source }
+        }),
+      )
+      if (run.specAudit.length) {
+        appendLog(run, `\n[scenario-copilot] ${summarizeSpecAudit(run.specAudit)}\n`)
+      }
       // blocked（product-bug / precondition-unmet）是合法终态：Generator 已给出取证结论并落盘
       // test.fixme spec，不算失败。只要求「所有 automatable 用例都落地成 generated/reused/blocked」，
       // 且实际执行的结果里没有 failed（skipped 只来自 blocked 的 fixme 用例）。
@@ -1027,9 +1131,13 @@ export function createAgentRunner({
           const passedCases = result.parsed.caseResults.filter(
             (item) => item.status === 'passed',
           ).length
+          const skippedCases = result.parsed.caseResults.filter(
+            (item) => item.status === 'skipped',
+          ).length
           const stateFile = writeAgentState(run, {
             totalCases: result.parsed.caseResults.length,
             passedCases,
+            skippedCases,
           })
           if (stateFile) run.statePath = stateFile
           run.scriptHash = createHash('sha256')

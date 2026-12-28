@@ -115,11 +115,11 @@ export default createPlugin({
             summary = '{"outcome":"precondition-unmet","reason":"测试数据不足两页且禁止改 seed"}'
           } else if (match) {
             fs.mkdirSync(path.dirname(match[1]), { recursive: true })
-            fs.writeFileSync(
-              match[1],
-              `// fake spec for ${label}\nimport { test } from '@playwright/test'\ntest('case', async () => {})\n`,
-              'utf8',
-            )
+            const body =
+              typeof config.generatorSpecSource === 'string'
+                ? config.generatorSpecSource
+                : `// fake spec for ${label}\nimport { test } from '@playwright/test'\ntest('case', async () => {})\n`
+            fs.writeFileSync(match[1], body, 'utf8')
           }
         }
         // hang：runs.get 一直返回 running，直到 runs.cancel 把它改成 cancelled（测取消链路）。

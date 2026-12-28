@@ -299,6 +299,20 @@ test('acp.dispatch 自动忽略 .playwright-mcp 与 .auth 运行产物，仍拦�
     })
     const authRecord = await context.waitDone(authRun.runId)
     assert.equal(authRecord.status, 'succeeded', authRecord.error ?? '')
+
+    const traceRun = await context.call('runs.start', {
+      cwd: context.cwd,
+      prompt: '生成 spec',
+      timeoutMs: 4000,
+      env: {
+        FAKE_ACP_EXTRA_WRITE_FILE: path.join(context.cwd, 'trace52/0-trace.stacks'),
+        FAKE_ACP_EXTRA_WRITE_CONTENT: 'trace',
+      },
+      allowedWriteGlobs: ['outlines/*.md'],
+    })
+    const traceRecord = await context.waitDone(traceRun.runId)
+    assert.equal(traceRecord.status, 'succeeded', traceRecord.error ?? '')
+    assert.deepEqual(traceRecord.allowedWriteGlobs.violations, [])
   } finally {
     await context.cleanup()
   }

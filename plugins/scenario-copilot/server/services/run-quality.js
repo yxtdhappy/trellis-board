@@ -20,6 +20,7 @@ export function emptyCoverage() {
   return {
     available: false,
     ratio: null,
+    threshold: null,
     passed: null,
     matched: null,
     partial: null,
@@ -47,11 +48,17 @@ export function normalizeCoverage(coverage) {
   if (!coverage || typeof coverage !== 'object') return emptyCoverage()
   const ratio = Number(coverage.ratio)
   const hasRatio = coverage.ratio !== null && coverage.ratio !== undefined && Number.isFinite(ratio)
+  const rawThreshold = Number(coverage.threshold)
+  const hasThreshold =
+    coverage.threshold !== null &&
+    coverage.threshold !== undefined &&
+    Number.isFinite(rawThreshold)
   const passed = typeof coverage.passed === 'boolean' ? coverage.passed : null
   if (coverage.available === false || (!hasRatio && passed === null)) return emptyCoverage()
   return {
     available: true,
     ratio: hasRatio ? Math.max(0, Math.min(1, ratio)) : null,
+    threshold: hasThreshold ? Math.max(0, Math.min(1, rawThreshold)) : null,
     passed,
     matched: toInt(coverage.matched),
     partial: toInt(coverage.partial),
@@ -302,6 +309,7 @@ export function buildQuality({
   assertionCount = 0,
   hollowCases = [],
   selectorWarnings = [],
+  specAudit = [],
   failedTests = [],
   caseResults = [],
   paused = false,
@@ -312,6 +320,7 @@ export function buildQuality({
   const normalized = normalizeCoverage(coverage)
   const hollow = Array.isArray(hollowCases) ? hollowCases : []
   const warnings = Array.isArray(selectorWarnings) ? selectorWarnings : []
+  const audit = Array.isArray(specAudit) ? specAudit : []
   const failed = Array.isArray(failedTests) ? failedTests : []
   const cases = reconcileHollowCaseResults(caseResults, hollow)
   const placeholders = toInt(placeholderSteps) ?? 0
@@ -334,13 +343,15 @@ export function buildQuality({
         message: '未检测到覆盖率结论（状态文件/日志/结果行均不可用）',
       })
     } else if (normalized.passed === false) {
+      const thresholdText =
+        normalized.threshold !== null ? `（${formatRatio(normalized.threshold)}）` : ''
       reasons.push({
         code: 'coverage-below-threshold',
         severity: 'block',
         message:
           normalized.ratio === null
-            ? '覆盖率未达阈值（未检测到数值）'
-            : `覆盖率 ${formatRatio(normalized.ratio)}，未达阈值`,
+            ? `覆盖率未达阈值${thresholdText}（未检测到数值）`
+            : `覆盖率 ${formatRatio(normalized.ratio)}，未达阈值${thresholdText}`,
       })
     }
   }
@@ -369,6 +380,18 @@ export function buildQuality({
       code: 'selector-warnings',
       severity: 'warn',
       message: `选择器契约告警 ${warnings.length} 条`,
+    })
+  }
+  // 生成 spec 的静态校验（filter 作用域 / 固定唯一字面量 / 缺清理钩子 / 整行快照）：
+  // 只作为可读告警展示，不默认阻断；需要硬拦时由 qualityBlock 或配置开关决定。
+  if (audit.length > 0) {
+    reasons.push({
+      code: 'spec-audit',
+      severity: 'warn',
+      message: `${audit.length} 条静态校验命中：${audit
+        .slice(0, 3)
+        .map((item) => `${item.rule}@${item.file || '?'}${item.line ? `:${item.line}` : ''}`)
+        .join('；')}${audit.length > 3 ? ' …' : ''}`,
     })
   }
 

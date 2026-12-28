@@ -14,7 +14,17 @@ import { AcpClient } from './acp-client.js'
 const MAX_RECORDS = 200
 const MIN_TIMEOUT_MS = 1_000
 const MAX_TIMEOUT_MS = 6 * 60 * 60_000
-const DEFAULT_IGNORED_WRITE_GLOBS = ['.playwright-mcp/**', '**/.playwright-mcp/**', '**/.auth/**']
+const DEFAULT_IGNORED_WRITE_GLOBS = [
+  '.playwright-mcp/**',
+  '**/.playwright-mcp/**',
+  '**/.auth/**',
+  'test-results/**',
+  '**/test-results/**',
+  'playwright-report/**',
+  '**/playwright-report/**',
+  'trace*/**',
+  '**/trace*/**',
+]
 
 function text(value) {
   return typeof value === 'string' ? value.trim() : ''
