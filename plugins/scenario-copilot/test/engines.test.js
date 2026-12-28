@@ -433,3 +433,52 @@ test('acp.dispatch 不可用时引擎报明确错误（capability 版本 / 缺�
     /capability 不可用: acp\.dispatch/,
   )
 })
+
+test('agent-mcp：批量超时放大、探索实测标题识别、探索观察要求与参考 spec 注入', async () => {
+  const { computeBatchTimeoutMs } = await import('../server/services/engines/agent-mcp.js')
+  assert.equal(computeBatchTimeoutMs(600_000, 1), 600_000)
+  assert.equal(computeBatchTimeoutMs(600_000, 3), 1_260_000)
+  assert.equal(computeBatchTimeoutMs(3 * 60 * 60_000, 6), 4 * 60 * 60_000)
+  assert.equal(computeBatchTimeoutMs(0, 2), Math.round(30 * 60_000 * 1.55))
+  assert.equal(computeBatchTimeoutMs('x', 0), 30 * 60_000)
+
+  const outline = [
+    '# 大纲',
+    '',
+    '## 探索实测与现状说明',
+    '- 根节点 .page-root',
+    '',
+    '## 前置 Seed 依赖',
+    '- 共享数据 A',
+    '',
+    '### CASE-001 [AC1] 列表',
+    '- automatable',
+  ].join('\n')
+  assert.equal(outlineExplorationNotes(outline), '- 根节点 .page-root')
+  assert.equal(
+    outlineExplorationNotes('## 页面结构与已核实选择器\n- .x\n\n## 测试用例\n### CASE-001 a'),
+    '- .x',
+  )
+
+  assert.match(buildPlannerPrompt({ prdText: 'PRD', targetUrl: 'https://app.test' }), /## 探索观察/)
+
+  const single = buildGeneratorPrompt({
+    caseId: 'CASE-001',
+    caseTitle: '列表',
+    specPath: '/e2e/CASE-001.spec.ts',
+    referenceSpec: "const rows = (page) => page.locator('.table-row')",
+  })
+  assert.match(single, /同目录已验证 spec 参考/)
+  assert.match(single, /const rows = /)
+
+  const batch = buildBatchGeneratorPrompt({
+    groupKey: 'AC1',
+    items: [
+      { id: 'CASE-001', title: '列表', specPath: '/e2e/CASE-001.spec.ts' },
+      { id: 'CASE-002', title: '搜索', specPath: '/e2e/CASE-002.spec.ts' },
+    ],
+    referenceSpec: "const rows = (page) => page.locator('.table-row')",
+  })
+  assert.match(batch, /只启动一次 Playwright 验收/)
+  assert.match(batch, /同目录已验证 spec 参考/)
+})

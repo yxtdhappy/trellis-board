@@ -1705,3 +1705,131 @@ test('agent-mcp 覆盖率阈值可配：按 gateGeneratedRatio 判定 passed 与
     await ctxRelaxed.cleanup()
   }
 })
+
+test('agent-mcp 批量会话超时：已写盘 spec 与 fixme blocked 被抓回，仅缺失用例补跑且超时按批量放大', async () => {
+  const fixmeSpec = [
+    "import { test } from '@playwright/test'",
+    "test.fixme('PRODUCT_BUG: 重复提示缺字段级错误', async () => {})",
+    '',
+  ].join('\n')
+  const ctx = await boot({
+    acpConfig: {
+      batchTimeoutAfterCases: 2,
+      batchSpecSourceByCase: { 'CASE-002': fixmeSpec },
+    },
+    overrides: { agentBatchSize: 3, agentMaxGenerateAttempts: 2, agentRunTimeoutMs: 30_000 },
+  })
+  try {
+    const outline = [
+      '# 批量超时大纲',
+      '',
+      '### CASE-001 [AC1] 列表展示',
+      '- automatable',
+      '',
+      '### CASE-002 [AC1] 名称重复提示',
+      '- automatable',
+      '',
+      '### CASE-003 [AC1] 重置按钮',
+      '- automatable',
+      '',
+    ].join('\n')
+    fs.writeFileSync(path.join(ctx.tree.outlinesDir, 'batch-timeout.md'), outline, 'utf8')
+    const res = await fetch(`${ctx.http.baseUrl}/api/plugins/${ID}/runs`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ...authedRun, outline: 'batch-timeout.md', noRun: true }),
+    })
+    assert.equal(res.status, 202, await res.clone().text())
+    const { run } = await res.json()
+    const final = await ctx.waitRun(run.id)
+
+    const states = Object.fromEntries((final.casePlan?.cases || []).map((c) => [c.id, c.state]))
+    assert.deepEqual(states, {
+      'CASE-001': 'generated',
+      'CASE-002': 'blocked',
+      'CASE-003': 'generated',
+    })
+    assert.ok(
+      (final.failures || []).some((item) => item.category === 'PRODUCT_BUG' && item.stepId === 'CASE-002'),
+      '从 fixme spec 抓回的 blocked 要带 PRODUCT_BUG 证据',
+    )
+
+    const history = await ctx.history()
+    assert.equal(history.length, 2, '1 次批量会话 + 仅为缺失的 CASE-003 补跑 1 次')
+    // 批量会话超时 = 基础 30s * (1 + 2 * 0.55) = 63s。
+    assert.equal(history[0].params.timeoutMs, 63_000)
+    assert.doesNotMatch(history[0].prompt, /同目录已验证 spec 参考/)
+    assert.match(history[1].label, /CASE-003/)
+    // 补跑时同目录已有 CASE-001 的 spec：其头部作为参考注入，fixme 的 CASE-002 被跳过。
+    assert.match(history[1].prompt, /同目录已验证 spec 参考/)
+    assert.match(history[1].prompt, /fake batch spec for CASE-001/)
+    assert.doesNotMatch(history[1].prompt, /PRODUCT_BUG: 重复提示缺字段级错误/)
+  } finally {
+    await ctx.cleanup()
+  }
+})
+
+test('agent-mcp specAuditRegenerate=true 同样作用于批量模式：命中的 spec 打回并按剩余尝试次数补跑', async () => {
+  const badSpec = [
+    "import { test } from '@playwright/test'",
+    "test('CASE-001 分类保存', async ({ page }) => {",
+    "  const dialog = page.locator('#weint-dialog-right')",
+    "  const item = dialog.locator('.ant-form-item').filter({ has: dialog.locator('input') })",
+    '})',
+  ].join('\n')
+  const ctx = await boot({
+    acpConfig: { generatorSpecSource: badSpec },
+    overrides: { agentBatchSize: 2, agentMaxGenerateAttempts: 2, specAuditRegenerate: true },
+  })
+  try {
+    const outline = [
+      '# 批量打回大纲',
+      '',
+      '### CASE-001 [AC1] 列表',
+      '- automatable',
+      '',
+      '### CASE-002 [AC1] 搜索',
+      '- automatable',
+      '',
+    ].join('\n')
+    fs.writeFileSync(path.join(ctx.tree.outlinesDir, 'batch-audit.md'), outline, 'utf8')
+    const res = await fetch(`${ctx.http.baseUrl}/api/plugins/${ID}/runs`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ...authedRun, outline: 'batch-audit.md', noRun: true }),
+    }).then((r) => r.json())
+    const final = await ctx.waitRun(res.run.id)
+
+    // 1 次批量会话 + 2 个被打回用例各补跑 1 次（剩余尝试次数 = 2 - 1）。
+    assert.equal((await ctx.history()).length, 3)
+    for (const planCase of final.casePlan.cases) {
+      assert.equal(planCase.state, 'failed', `${planCase.id} 应因静态校验被打回`)
+      assert.match(planCase.error, /filter-scope/)
+    }
+  } finally {
+    await ctx.cleanup()
+  }
+})
+
+test('agent-mcp 验收失败：Playwright 错误信息写进 casePlan 用例的 error', async () => {
+  const ctx = await boot({ overrides: { agentMaxGenerateAttempts: 1 } })
+  try {
+    const outline = ['# 失败透传大纲', '', '### CASE-001 列表展示', '- automatable', ''].join('\n')
+    fs.writeFileSync(path.join(ctx.tree.outlinesDir, 'fail-error.md'), outline, 'utf8')
+    writePlaywrightControl(path.join(ctx.repo, 'tests', 'e2e'), { fail: true })
+    const res = await fetch(`${ctx.http.baseUrl}/api/plugins/${ID}/runs`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ ...authedRun, outline: 'fail-error.md', noRun: false }),
+    }).then((r) => r.json())
+    const final = await ctx.waitRun(res.run.id)
+
+    const failedResult = (final.caseResults || []).find((item) => item.status === 'failed')
+    assert.match(failedResult?.error || '', /expect\(received\)\.toBe\(expected\)/)
+    const planCase = final.casePlan.cases.find((item) => item.id === 'CASE-001')
+    assert.equal(planCase.state, 'failed')
+    assert.match(planCase.error, /expect\(received\)\.toBe\(expected\)/)
+  } finally {
+    await ctx.cleanup()
+  }
+})

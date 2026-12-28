@@ -775,3 +775,36 @@ test('playwrightConfigOf 向上级目录查找配置，curated 运行自动带�
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+test('parsePlaywrightJson：失败用例带出去 ANSI 的单行错误，通过用例没有 error 字段', () => {
+  const report = JSON.stringify({
+    suites: [
+      {
+        title: 'a.spec.ts',
+        file: 'a.spec.ts',
+        specs: [
+          {
+            title: 'bad',
+            ok: false,
+            tests: [
+              {
+                results: [
+                  {
+                    status: 'failed',
+                    duration: 10,
+                    error: { message: '\u001b[31mexpect(received)\u001b[39m\n  .toBe(expected)' },
+                  },
+                ],
+              },
+            ],
+          },
+          { title: 'good', ok: true, tests: [{ results: [{ status: 'passed', duration: 5 }] }] },
+        ],
+      },
+    ],
+    stats: { expected: 1, unexpected: 1 },
+  })
+  const parsed = parsePlaywrightJson(report)
+  assert.equal(parsed.caseResults[0].error, 'expect(received) .toBe(expected)')
+  assert.equal('error' in parsed.caseResults[1], false)
+})

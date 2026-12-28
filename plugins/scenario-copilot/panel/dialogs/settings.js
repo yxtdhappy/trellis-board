@@ -6,6 +6,8 @@ const SETTINGS_INPUTS = {
   agentPollIntervalMs: 'cfg-agent-poll-interval',
   agentRunTimeoutMs: 'cfg-agent-run-timeout',
   agentMaxGenerateAttempts: 'cfg-agent-max-attempts',
+  agentCaseConcurrency: 'cfg-agent-case-concurrency',
+  agentBatchSize: 'cfg-agent-batch-size',
   playwrightConfigPath: 'cfg-playwright-config',
   scenarioRoot: 'cfg-scenario-root',
   workspaceDir: 'cfg-workspace',
@@ -39,6 +41,7 @@ const SETTINGS_INPUTS = {
 const SETTINGS_CHECKBOX = {
   gateRequireSeedHash: 'cfg-gate-require-seed',
   allowFixtureScripts: 'cfg-allow-fixture-scripts',
+  specAuditRegenerate: 'cfg-spec-audit-regenerate',
 }
 
 /** 清单类配置以逗号/换行输入，保存前拆成数组交给服务端 normalizeConfig。 */
@@ -89,6 +92,7 @@ function renderSettingsEffective(result) {
     `curated：${effective.curatedSpecDir || '未配置'}`,
     `Playwright：${effective.playwrightBin ? '已找到' : '未找到'}`,
     `生成并发：${effective.maxConcurrentGenerations ?? 1}`,
+    `agent-mcp 并发/批次：${effective.agentCaseConcurrency ?? 1} × ${effective.agentBatchSize ?? 1}（静态校验打回：${effective.specAuditRegenerate ? '开' : '关'}）`,
     `门禁：覆盖率 ≥ ${gatePercent(effective.gate?.generatedRatio)} 或 ${gateDelta(effective.gate?.generatedDelta)} · curated ≥ ${effective.gate?.curatedGateMinCases ?? 10} 例 · 证据 ${effective.gate?.evidenceTtlHours ?? 72}h`,
     `Canonical Pack：${canonicalPack || '关闭'}`,
     `LLM Key：${secret.llmApiKey ? '已保存' : '未保存'}`,

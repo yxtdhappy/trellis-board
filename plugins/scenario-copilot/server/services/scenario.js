@@ -1121,7 +1121,9 @@ export async function startScenario(ctx) {
       const report = readRunReport(run.runReportPath, {
         allowRoots: [workspaceDir(), outputRoot()],
       })
-      run.qualityBlock = normalizeQualityBlock(report?.qualityBlock ?? result?.qualityBlock)
+      run.qualityBlock = normalizeQualityBlock(
+        report?.qualityBlock ?? result?.qualityBlock ?? run.qualityBlock,
+      )
     }
 
     function recomputeRunQuality(run) {

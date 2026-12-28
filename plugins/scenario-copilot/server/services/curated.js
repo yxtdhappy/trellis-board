@@ -298,6 +298,18 @@ export function curatedPreflight({
   }
 }
 
+// Playwright 报错带 ANSI 颜色码且很长：取第一条非空错误信息，压成单行并截断，供失败归因与重试使用。
+const ANSI_PATTERN = /\u001b\[[0-9;]*m/g
+function specErrorOf(spec) {
+  const results = (spec?.tests || []).flatMap((test) => test?.results || [])
+  for (const result of results) {
+    const raw = result?.error?.message || result?.errors?.[0]?.message || ''
+    const message = String(raw).replace(ANSI_PATTERN, '').replace(/\s+/g, ' ').trim()
+    if (message) return message.slice(0, 300)
+  }
+  return ''
+}
+
 function specStatusOf(spec) {
   const results = (spec?.tests || []).flatMap((test) => test?.results || [])
   const statuses = results.map((result) => result?.status).filter(Boolean)
@@ -344,11 +356,13 @@ export function parsePlaywrightJson(output) {
       const durations = (spec?.tests || [])
         .flatMap((test) => test?.results || [])
         .map((result) => Number(result?.duration) || 0)
+      const error = status === 'failed' ? specErrorOf(spec) : ''
       caseResults.push({
         title,
         status,
         file: suite?.file || '',
         durationMs: durations.length ? Math.max(...durations) : 0,
+        ...(error ? { error } : {}),
       })
       if (status === 'failed') failedTests.push(title)
     }

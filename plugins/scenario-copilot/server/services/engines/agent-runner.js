@@ -21,6 +21,7 @@ import {
   buildHealerPrompt,
   buildPlannerPrompt,
   checkPrdCoverage,
+  computeBatchTimeoutMs,
   createAgentMcpEngine,
   groupCasesByAc,
   outlineExplorationNotes,
@@ -70,6 +71,41 @@ function blockedOutcomeOfSpec(specPath) {
   } catch {
     return null
   }
+}
+
+function readSpecSource(specPath) {
+  try {
+    return fs.readFileSync(specPath, 'utf8')
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * 同目录已落盘的非 fixme spec 里，取第一个 `test(` 之前的部分（import / 定位器 / helper）作参考，
+ * 让后续 Generator 直接复用页面定位与清理写法，不再每个 CASE 从零摸索。
+ */
+function extractSiblingReference(caseDir, excludePaths = []) {
+  try {
+    const excluded = new Set(excludePaths.map((item) => path.resolve(String(item || ''))))
+    const files = fs
+      .readdirSync(caseDir)
+      .filter((name) => /^CASE-\d+\.spec\.ts$/i.test(name))
+      .sort()
+    for (const name of files) {
+      const full = path.join(caseDir, name)
+      if (excluded.has(path.resolve(full))) continue
+      const source = readSpecSource(full)
+      if (!source.trim() || /test\.fixme\(/.test(source)) continue
+      const marker = /^\s*test(?:\.describe)?\s*\(/m.exec(source)
+      if (!marker) continue
+      const head = source.slice(0, marker.index).split('\n').slice(0, 80).join('\n').trim()
+      if (head) return head.slice(0, 2500)
+    }
+  } catch {
+    // 参考只是提示增强，读盘失败不影响生成。
+  }
+  return ''
 }
 
 function caseHashesPath(caseDir) {
@@ -135,7 +171,7 @@ export function createAgentRunner({
       if (entry.status !== 'automatable') continue
       const upperId = String(entry.id || '').toUpperCase()
       const specBase = entry.specPath ? path.basename(entry.specPath).toLowerCase() : ''
-      const matched = failedResults.some((result) => {
+      const matched = failedResults.find((result) => {
         const title = String(result.title || '')
         const file = String(result.file || '').toLowerCase()
         if (upperId && new RegExp(`\\b${upperId}\\b`, 'i').test(title)) return true
@@ -146,7 +182,12 @@ export function createAgentRunner({
               title.toLowerCase().includes(specBase)),
         )
       })
-      if (matched) updateCasePlan(run, entry.id, { state: 'failed' })
+      if (matched) {
+        updateCasePlan(run, entry.id, {
+          state: 'failed',
+          error: text(matched.error) || text(entry.error) || 'Playwright 验收未通过',
+        })
+      }
     }
   }
   function acpDispatchCall(method, params) {
@@ -501,6 +542,7 @@ export function createAgentRunner({
         stdio: ['ignore', 'pipe', 'pipe'],
       })
       children.set(run.id, child)
+      let timedOut = false
       const baseTimeout = Number(config.timeoutMs) || 300_000
       const acceptTimeoutMs = Math.min(
         60 * 60_000,
@@ -508,6 +550,7 @@ export function createAgentRunner({
       )
       const timer = setTimeout(() => {
         appendLog(run, `\n[scenario-copilot] 验收执行超时 ${acceptTimeoutMs}ms，终止进程\n`)
+        timedOut = true
         child.kill('SIGTERM')
       }, acceptTimeoutMs)
       timer.unref?.()
@@ -526,7 +569,7 @@ export function createAgentRunner({
         if (!parsed) {
           appendLog(run, '\n[scenario-copilot] 未能解析 Playwright JSON reporter 输出\n')
         }
-        resolve({ ok: code === 0, skipped: false, parsed })
+        resolve({ ok: code === 0, skipped: false, timedOut, acceptTimeoutMs, parsed })
       }
       child.on('error', (error) => {
         appendLog(run, `\n[scenario-copilot] 验收执行启动失败: ${error.message}\n`)
@@ -589,10 +632,11 @@ export function createAgentRunner({
       }
     }
 
-    async function runOneCase(item) {
+    async function runOneCase(item, { maxAttemptsOverride = 0 } = {}) {
       if (run.cancelRequested) return
       let succeeded = false
-      for (let attempt = 1; attempt <= maxAttempts && !succeeded; attempt += 1) {
+      const attemptLimit = maxAttemptsOverride > 0 ? maxAttemptsOverride : maxAttempts
+      for (let attempt = 1; attempt <= attemptLimit && !succeeded; attempt += 1) {
         if (run.cancelRequested) return
         updateCasePlan(run, item.id, {
           state: 'generating',
@@ -616,6 +660,7 @@ export function createAgentRunner({
               e2eDir: glob || e2eDir,
               seedNotes,
               explorationNotes,
+              referenceSpec: extractSiblingReference(caseDir, [item.specPath]),
               attempt,
             }),
             cwd: repoRoot,
@@ -722,9 +767,17 @@ export function createAgentRunner({
             e2eDir: glob || e2eDir,
             seedNotes,
             explorationNotes,
+            referenceSpec: extractSiblingReference(
+              caseDir,
+              batch.cases.map((item) => item.specPath),
+            ),
           }),
           cwd: repoRoot,
           allowedWriteGlobs,
+          timeoutMs: computeBatchTimeoutMs(
+            Number(config.agentRunTimeoutMs) || 30 * 60_000,
+            batch.cases.length,
+          ),
           env: buildAgentEnv(plan.targetUrl),
           configPath: pwConfigPath,
           onRunStarted: ({ runId: acpRunId, label, cwd }) => {
@@ -768,7 +821,42 @@ export function createAgentRunner({
           continue
         }
         const exists = fs.existsSync(item.specPath) && fs.statSync(item.specPath).size > 0
-        if (record?.status === 'succeeded' && exists) {
+        const sessionStatus = record?.status
+        const salvageable = sessionStatus === 'succeeded' || sessionStatus === 'timeout'
+        const specSource = exists && salvageable ? readSpecSource(item.specPath) : ''
+        // 会话超时/汇总缺失时，已写盘的 test.fixme(PRODUCT_BUG|PRECONDITION_UNMET) spec 仍是合法的取证终态。
+        const blockedInSpec = specSource ? blockedOutcomeOfSpec(item.specPath) : null
+        if (blockedInSpec) {
+          applyBlockedOutcome(item, blockedInSpec.outcome, blockedInSpec.reason)
+          appendLog(
+            run,
+            `\n[scenario-copilot] ${item.id} 批量会话${sessionStatus}，从 spec 识别 blocked（${blockedInSpec.outcome}）\n`,
+          )
+          continue
+        }
+        const usable =
+          exists &&
+          (sessionStatus === 'succeeded' ||
+            (sessionStatus === 'timeout' && /\btest\s*\(/.test(specSource)))
+        if (usable && config.specAuditRegenerate === true) {
+          const singleAudit = auditSpecSource(specSource, { file: path.basename(item.specPath) })
+          if (singleAudit.length) {
+            appendLog(
+              run,
+              `\n[scenario-copilot] ${item.id} 批量静态校验命中 ${singleAudit.length} 条，打回重生成：${summarizeSpecAudit(singleAudit)}\n`,
+            )
+            updateCasePlan(run, item.id, { error: summarizeSpecAudit(singleAudit) })
+            missingForRetry.push(item)
+            continue
+          }
+        }
+        if (usable) {
+          if (sessionStatus === 'timeout') {
+            appendLog(
+              run,
+              `\n[scenario-copilot] ${item.id} 批量会话超时，但 spec 已落盘，按已生成保留\n`,
+            )
+          }
           if (item.hash) {
             caseHashes[item.id] = item.hash
             writeCaseHashes(caseDir, caseHashes)
@@ -785,7 +873,7 @@ export function createAgentRunner({
       for (const item of missingForRetry) {
         if (run.cancelRequested) return
         if (maxAttempts > 1) {
-          await runOneCase(item)
+          await runOneCase(item, { maxAttemptsOverride: Math.max(1, maxAttempts - 1) })
         } else {
           updateCasePlan(run, item.id, { state: 'failed' })
         }
@@ -817,6 +905,8 @@ export function createAgentRunner({
       let exitCode = 0
       let actuallyExecuted = false
       let playwrightSkipped = false
+      let acceptanceTimedOut = false
+      let acceptanceTimeoutMs = 0
       if (run.stage === 'generate') {
         exitCode = generated.length === cases.length ? 0 : 1
         if (exitCode === 0) {
@@ -832,6 +922,15 @@ export function createAgentRunner({
         } else {
           actuallyExecuted = Boolean(accepted.parsed)
           exitCode = accepted.ok ? 0 : 1
+          if (accepted.timedOut && !accepted.parsed) {
+            acceptanceTimedOut = true
+            acceptanceTimeoutMs = accepted.acceptTimeoutMs
+            run.qualityBlock = {
+              code: 'ACCEPTANCE_TIMEOUT',
+              message: 'Playwright 验收执行超时，未产出覆盖率证据',
+              reasons: [`验收执行超过 ${acceptanceTimeoutMs}ms 被终止`],
+            }
+          }
           const parsed = accepted.parsed
           if (parsed) {
             run.acceptedParsed = parsed
@@ -963,7 +1062,9 @@ export function createAgentRunner({
           ? null
           : playwrightSkipped
             ? '未找到 Playwright，无法完成验收执行'
-            : `agent-mcp 固化未完成：${generated.length}/${cases.length} 个 CASE 生成成功${
+            : acceptanceTimedOut
+              ? `Playwright 验收执行超过 ${acceptanceTimeoutMs}ms 被终止，未产出覆盖率证据`
+              : `agent-mcp 固化未完成：${generated.length}/${cases.length} 个 CASE 生成成功${
                 blockedCases.length ? `，${blockedCases.length} 个阻塞` : ''
               }，${caseResults.filter((item) => item.status === 'failed').length} 个用例未通过验收`
       finish(run, exitCode === 0 ? 'succeeded' : 'failed', exitCode, error)

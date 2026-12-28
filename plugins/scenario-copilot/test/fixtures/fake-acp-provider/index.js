@@ -77,13 +77,27 @@ export default createPlugin({
             error = 'generator batch session failed'
           } else {
             const batchResults = []
+            let batchIndex = 0
             const entryRe = /---\s*CASE\s+\d+:\s*(CASE-\d+)[^\n]*\n最终产物文件[:：]\s*(\S+)/gi
             let entryMatch = entryRe.exec(prompt)
             while (entryMatch) {
               const caseId = entryMatch[1].toUpperCase()
               const specFile = entryMatch[2]
               const outcome = config.generatorOutcomeByCase?.[caseId] || 'generated'
-              if (outcome === 'product-bug' || outcome === 'precondition-unmet') {
+              const timeoutAfter = Number(config.batchTimeoutAfterCases) || 0
+              const customSource =
+                typeof config.batchSpecSourceByCase?.[caseId] === 'string'
+                  ? config.batchSpecSourceByCase[caseId]
+                  : typeof config.generatorSpecSource === 'string'
+                    ? config.generatorSpecSource
+                    : null
+              if (timeoutAfter > 0 && batchIndex >= timeoutAfter) {
+                // 模拟会话超时：后面的 CASE 没来得及写盘。
+              } else if (customSource !== null && outcome === 'generated') {
+                fs.mkdirSync(path.dirname(specFile), { recursive: true })
+                fs.writeFileSync(specFile, customSource, 'utf8')
+                batchResults.push({ id: caseId, outcome: 'generated', reason: '' })
+              } else if (outcome === 'product-bug' || outcome === 'precondition-unmet') {
                 batchResults.push({
                   id: caseId,
                   outcome,
@@ -98,9 +112,15 @@ export default createPlugin({
                 )
                 batchResults.push({ id: caseId, outcome: 'generated', reason: '' })
               }
+              batchIndex += 1
               entryMatch = entryRe.exec(prompt)
             }
-            summary = JSON.stringify({ cases: batchResults })
+            if (Number(config.batchTimeoutAfterCases) > 0) {
+              status = 'timeout'
+              error = 'Agent 运行超时'
+            } else {
+              summary = JSON.stringify({ cases: batchResults })
+            }
           }
         } else if (/最终产物文件：|最终产物文件:/.test(prompt)) {
           const match = /最终产物文件[:：]\s*(\S+)/.exec(prompt)

@@ -221,6 +221,18 @@
             <input id="cfg-agent-max-attempts" class="tb-input" type="number" min="1" max="5" step="1" />
           </label>
           <label class="field">
+            <span>agent-mcp 并发组数（1-4，默认 1）</span>
+            <input id="cfg-agent-case-concurrency" class="tb-input" type="number" min="1" max="4" step="1" />
+          </label>
+          <label class="field">
+            <span>agent-mcp 单批 CASE 数（1-6，默认 1；&gt;1 时按 AC 分组共用一次会话）</span>
+            <input id="cfg-agent-batch-size" class="tb-input" type="number" min="1" max="6" step="1" />
+          </label>
+          <label class="check">
+            <input id="cfg-spec-audit-regenerate" type="checkbox" />
+            <span>静态校验命中时打回重生成（specAuditRegenerate，默认关闭只告警）</span>
+          </label>
+          <label class="field">
             <span>playwright.config.ts 路径（注入 MCP 用）</span>
             <input id="cfg-playwright-config" class="tb-input" spellcheck="false" />
           </label>

@@ -74,6 +74,9 @@
 | `agentPollIntervalMs` | 轮询 `acp.dispatch runs.get` 的间隔，默认 300ms（0–10000） |
 | `agentRunTimeoutMs` | 单个 Agent 会话超时，默认 30 分钟（30s–4h） |
 | `agentMaxGenerateAttempts` | 单个 CASE 的 Generator 最大尝试次数，默认 2（1–5） |
+| `agentCaseConcurrency` | agent-mcp 并发生成的组数（会话数），默认 1（1–4）；面板「设置」里可直接配，单次运行也可用 `caseConcurrency` 入参覆盖 |
+| `agentBatchSize` | 同一 AC 组内一次 Agent 会话批量生成的 CASE 数，默认 1（1–6）；大于 1 时整批只登录/探索一次、只启动一次 Playwright 验收；单次运行可用 `batchSize` 入参覆盖 |
+| `specAuditRegenerate` | 静态校验命中时是否打回重生成，默认关闭（只告警）；单 CASE 与批量模式都生效 |
 | `playwrightConfigPath` | 注入 playwright-test MCP 与固化验收的 `playwright.config.ts`；为空时用 `<agentE2eDir>/playwright.config.ts` |
 | `maxConcurrentGenerations` | 生成队列并发，默认 1，可配 1–4（大纲任务与 pipeline 共用） |
 | `generationRetryAttempts` | 插件级 429 重试次数，默认 2（`0` 关闭）；只对执行尚未开始的最终 429 生效 |
@@ -133,9 +136,17 @@ manifest `provides` 发布 `scenario.copilot` v1.5.0：
 - 插件侧另有路径校验：`agentE2eDir` 必须落在 `workspaceDir` 内（越界返回 2018），Healer 的 `specPath` 必须落在工作目录内。
 - 取消：`runs.cancel` 对 agent-mcp 运行落 `cancelled` 并同步 `acp.dispatch runs.cancel` 停掉进行中的会话；插件 `onUnload` 时同样取消所有 Agent 会话，避免 MCP/Agent 进程泄漏。
 
+### 吞吐与容错（批量模式）
+
+- **探索复用**：Planner 被要求在大纲里写 `## 探索观察`（已核实的页面/表格/弹窗选择器与关键接口路径），插件会把该小节（也识别 `探索实测` / `页面结构` / `已核实选择器` 等标题，上限 4500 字符）注入每个 Generator 提示词；同目录已落盘的非 fixme spec 的 import / 定位器 / helper 头部也会作为「已验证 spec 参考」附带，避免每个 CASE 重新摸索通用布局。
+- **批量会话超时**：批量会话的超时按 CASE 数放大（每多一个 CASE 增加 55% 基础时长，封顶 4 小时），不再用单 CASE 超时硬套整批。
+- **部分结果抓回**：批量会话超时或缺少结构化汇总时，已写盘且含 `test(` 的 spec 按已生成保留，已写盘的 `test.fixme(PRODUCT_BUG|PRECONDITION_UNMET)` 按 blocked 保留；只有真正缺失的用例才降级回单用例补跑，且补跑只消耗剩余尝试次数（`agentMaxGenerateAttempts - 1`）。
+- **验收超时**：Playwright 验收超时按 spec 数线性放大（每个 45 秒，下限 `timeoutMs`、上限 60 分钟）；仍超时且没有产出 JSON 报告时，运行写入 `ACCEPTANCE_TIMEOUT` 质量阻断（`quality.reasons` 里是 `acceptance-timeout`），不再静默落成 `coverageBasis=static` 再被误报为「未检测到覆盖率」。
+- **失败错误透传**：验收失败用例的 Playwright 错误信息（去 ANSI、单行、≤300 字符）会写进 `caseResults[].error` 与 `casePlan.cases[].error`，不再只能单跑复现才知道原因。
+
 ### 面板
 
-- 设置弹窗：生成引擎选择（`cfg-engine`）、Agent 载体（`cfg-agent-label`）、e2e 目录（`cfg-agent-e2e-dir`）、seed 路径、轮询间隔、单会话超时、最大尝试次数、playwright config 路径。
+- 设置弹窗：生成引擎选择（`cfg-engine`）、Agent 载体（`cfg-agent-label`）、e2e 目录（`cfg-agent-e2e-dir`）、seed 路径、轮询间隔、单会话超时、最大尝试次数、并发组数（`cfg-agent-case-concurrency`）、单批 CASE 数（`cfg-agent-batch-size`）、静态校验打回开关（`cfg-spec-audit-regenerate`）、playwright config 路径。
 - 运行列表：引擎徽标（`legacy-cli` / `agent-mcp` / `curated`）与固化状态徽标（已固化 / 固化失败 / 固化已阻塞 / 固化待定）。
 - 运行详情：引擎来源行、固化状态行、`CASE 级进度` 区块（标注统计 + 逐 CASE 状态/尝试次数/错误）与「唤起 Healer」按钮（对失败运行可见，调用 `POST /runs/heal`）。
 

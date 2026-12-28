@@ -45,7 +45,19 @@ const suites = specs.map((spec) => {
       {
         title: 'run-001 示例列表',
         ok: !(failed && !skipped),
-        tests: [{ results: [{ status: statusOf(true), duration: durationOf(true) }] }],
+        tests: [
+          {
+            results: [
+              {
+                status: statusOf(true),
+                duration: durationOf(true),
+                ...(statusOf(true) === 'failed'
+                  ? { error: { message: 'expect(received).toBe(expected)' } }
+                  : {}),
+              },
+            ],
+          },
+        ],
       },
       {
         title: 'run-004 示例日志',

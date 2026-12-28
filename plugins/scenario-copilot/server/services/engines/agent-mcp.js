@@ -22,11 +22,25 @@ const DEFAULT_E2E_DIR = 'tests/e2e'
 const SPEC_AUDIT_PROMPT_RULES = [
   '· 不得写 `filter({ has: dialog.locator(...) })`：`has` 的内层 locator 相对外层候选元素查询，会被永远匹配不到；内层必须用 `page.locator(...)`。',
   '· 唯一性字段（分类名称/编码等）必须带 `Date.now()` 等唯一后缀，禁止用固定字面量（如 `\'a\'.repeat(101)`）或跨 spec 复用的 `E2E_`/`AUTO_` 字面量。',
-  '· 只会产出数据的用例必须在 finally 里清理自己创建的数据（自建分类要 delete），否则会污染共享环境。',
-  '· 欢迎比对表格时只比对数据列（`td[col-key=...]`），禁止拿整行 `tr.textContent` 做快照断言 —— 操作列是异步渲染的。',
+  '· 凡会新增或修改数据的用例（含修改已有 fixture 的状态/策略等），必须在 finally / afterEach 里删除自建数据或把变更的 fixture 恢复至基线，否则会污染共享环境。',
+  '· 比对表格时只比对数据列（`td[col-key=...]`），禁止拿整行 `tr.textContent` 做快照断言 —— 操作列是异步渲染的。',
 ]
+const REFERENCE_SPEC_HINT =
+  '同目录已验证 spec 参考（直接复用其页面定位器、导航与清理 helper，无需重新摸索通用布局）：'
 const POLL_INTERVAL_MS = 300
 const CAPABILITY_TIMEOUT_MS = 30_000
+const DEFAULT_AGENT_RUN_TIMEOUT_MS = 30 * 60_000
+const MAX_BATCH_TIMEOUT_MS = 4 * 60 * 60_000
+
+/** 批量会话超时：每多一个 CASE 增加 55% 基础时长，封顶 4 小时。 */
+export function computeBatchTimeoutMs(baseTimeoutMs, batchLength) {
+  const base =
+    Number.isFinite(Number(baseTimeoutMs)) && Number(baseTimeoutMs) > 0
+      ? Number(baseTimeoutMs)
+      : DEFAULT_AGENT_RUN_TIMEOUT_MS
+  const count = Math.max(1, Math.round(Number(batchLength) || 1))
+  return Math.min(MAX_BATCH_TIMEOUT_MS, Math.round(base * (1 + (count - 1) * 0.55)))
+}
 
 function text(value, fallback = '') {
   return typeof value === 'string' ? value.trim() : fallback
@@ -177,11 +191,11 @@ export function outlineSeedNotes(markdown) {
 export function outlineExplorationNotes(markdown) {
   const content = String(markdown ?? '').replace(/\r\n/g, '\n')
   const match =
-    /(?:^|\n)(#{2,3})\s*(?:探索观察|页面结构|实际页面结构)[^\n]*\n([\s\S]*?)(?=\n#{1,3}\s+(?:CASE-\d+|测试用例|覆盖映射)|\s*$)/i.exec(
+    /(?:^|\n)(#{2,3})\s*(?:探索观察|探索实测|探索结论|页面结构|实际页面结构|页面探索|已核实选择器)[^\n]*\n([\s\S]*?)(?=\n#{1,3}\s+(?:CASE-\d+|前置|seed|测试用例|覆盖映射)|\s*$)/i.exec(
       content,
     )
   if (!match) return ''
-  return match[2].trim().slice(0, 3000)
+  return match[2].trim().slice(0, 4500)
 }
 
 const MAX_PRD_CHARS = 40_000
@@ -276,7 +290,8 @@ export function buildPlannerPrompt({
     '   （并发竞态、双会话审批等不可构造场景标 unsupported；需要人工判断的标 manual）。每个编号验收点必须独立对应至少一个用例，不得遗漏或把两个验收点合并进同一用例。',
     '3. 写清前置 seed 依赖；禁止修改共享 seed 数据；禁止写任何业务代码。',
     '4. 大纲末尾必须有 `## 覆盖映射` 小节（curated 回归预检硬门槛）：用表格把每个 PRD 验收点/需求点映射到覆盖它的 CASE 编号（如 `| AC1 | 左树右表结构 | CASE-001 |`）；确实无法自动化的点写 `未覆盖` 并说明原因。',
-    `5. 把 Markdown 计划写入 \`${outlineName || '<outlinesDir>/plan.md'}\`，不要写到其它目录。`,
+    '5. 大纲必须包含 `## 探索观察` 小节：记录你探索时核实过的页面根选择器、表格/表单/弹窗选择器与关键接口路径，供后续 Generator 直接复用，避免每个 CASE 重新摸索页面。',
+    `6. 把 Markdown 计划写入 \`${outlineName || '<outlinesDir>/plan.md'}\`，不要写到其它目录。`,
     '',
     `目标地址：${targetUrl || '（未提供）'}`,
     route ? `目标路由：${route}` : '',
@@ -302,6 +317,7 @@ export function buildGeneratorPrompt({
   e2eDir = DEFAULT_E2E_DIR,
   seedNotes = '',
   explorationNotes = '',
+  referenceSpec = '',
   attempt = 1,
 } = {}) {
   return [
@@ -324,6 +340,7 @@ export function buildGeneratorPrompt({
     seedPath ? `seed spec（进入起始状态）：${seedPath}` : '',
     seedNotes ? `前置 seed 依赖：\n${seedNotes}` : '',
     explorationNotes ? `页面探索观察（直接复用其中已验证的选择器）：\n${explorationNotes}` : '',
+    referenceSpec ? `${REFERENCE_SPEC_HINT}\n${String(referenceSpec).slice(0, 2500)}` : '',
     attempt > 1 ? `这是第 ${attempt} 次生成尝试，上一次未通过，请先诊断再动手。` : '',
     caseBody ? `CASE 步骤：\n${caseBody.slice(0, 8000)}` : '',
     '',
@@ -394,6 +411,7 @@ export function buildBatchGeneratorPrompt({
   e2eDir = DEFAULT_E2E_DIR,
   seedNotes = '',
   explorationNotes = '',
+  referenceSpec = '',
 } = {}) {
   const caseSections = (Array.isArray(items) ? items : [])
     .map((item, idx) =>
@@ -408,7 +426,7 @@ export function buildBatchGeneratorPrompt({
     .join('\n\n')
   return [
     `你是 Playwright Test Generator。本次同一会话需批量固化 [${groupKey || 'BATCH'}] 组的 ${items.length} 个关联 CASE（共用一次 generator_setup_page 登录与页面探索）。`,
-    '流程：generator_setup_page → 依次在实时页面执行每个 CASE 并写盘各自独立 spec → 最后回复结构化汇总。',
+    '流程：generator_setup_page（整批只登录/探索一次，复用同一页面上下文）→ 依次在实时页面执行每个 CASE 并写盘各自独立 spec → 全部写完后只启动一次 Playwright 验收（`npx playwright test <spec1> <spec2> ...` 一次跑完本批所有文件，不要每个 spec 单独启动）→ 最后回复结构化汇总。',
     '',
     '硬约束：',
     '1. 只能写入本批各 CASE 指定的 `最终产物文件` 路径；禁止修改业务源码、seed、playwright.config。',
@@ -424,6 +442,7 @@ export function buildBatchGeneratorPrompt({
     seedPath ? `seed spec（进入起始状态）：${seedPath}` : '',
     seedNotes ? `前置 seed 依赖：\n${seedNotes}` : '',
     explorationNotes ? `页面探索观察（直接复用其中已验证的选择器）：\n${explorationNotes}` : '',
+    referenceSpec ? `${REFERENCE_SPEC_HINT}\n${String(referenceSpec).slice(0, 2500)}` : '',
     '',
     caseSections,
   ]
