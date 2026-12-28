@@ -2,8 +2,10 @@
 mode: independent
 agent: trellis-check
 session: 8d138e15-a168-469c-879c-77cca2b62fdf
+base: 19c66eaf57a794de928977da29fe0d1b3abc4ea4
+scope: .trellis/scripts/common/active_task.py,.trellis/scripts/common/cli_adapter.py,.trellis/spec/backend/desktop-agent-runtime.md,.trellis/spec/backend/plugin-runtime.md,packages/server/templates/workspace/README.md,packages/server/templates/workspace/manifest.json,packages/server/templates/workspace/workspace-template.zip,packages/server/test/team-workspace-template.test.js,plugins/acp-dispatch/server/services/dispatch.js,plugins/acp-dispatch/server/services/generic-dispatch.js,plugins/acp-dispatch/test/index.test.js,scripts/test/trellis-kit.test.js,trellis-kit/manifest.json,trellis-kit/overlay/.opencode,trellis-kit/overlay/.trellis,trellis-kit/platforms/registry.json
+diff: sha256:64a48530efa054d3c208a1028b19f69d128ac6bbe3be098ec760f98dd169a922
 ---
-
 The main session runs `task.py stamp-check <task> --scope <paths>` after accepting this report. Do not invent a `commit` value.
 
 ## Verdict: `PASS WITH NOTES`
