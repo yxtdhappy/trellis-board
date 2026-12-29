@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
   createHarness,
   startHttpServer,
@@ -1087,7 +1087,9 @@ test('probeAcpDispatch 失败后启用 30s 负缓存，连续调用 defaults/set
   fs.writeFileSync(
     failingAcpPath,
     `import { createPlugin } from ${JSON.stringify(
-      fileURLToPath(new URL('../../../packages/server/plugins/sdk.js', import.meta.url)),
+      pathToFileURL(
+        fileURLToPath(new URL('../../../packages/server/plugins/sdk.js', import.meta.url)),
+      ).href,
     )}
 export default createPlugin({
   name: 'failing-acp',

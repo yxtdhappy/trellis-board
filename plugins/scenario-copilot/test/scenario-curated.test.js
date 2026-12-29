@@ -162,19 +162,20 @@ test('curated 初始化脚本解析：相对 curatedSpecDir、绝对路径原样
   )
   assert.equal(
     resolveSeedScript(specDir, '/opt/seed/curated-seed.mjs'),
-    '/opt/seed/curated-seed.mjs',
+    path.resolve('/opt/seed/curated-seed.mjs'),
   )
   assert.equal(resolveSeedScript(specDir, '   '), '')
 
-  const nodeCommand = buildSeedScriptCommand('/opt/seed/curated-seed.mjs')
+  const seedScript = path.resolve('/opt/seed/curated-seed.mjs')
+  const nodeCommand = buildSeedScriptCommand(seedScript)
   assert.equal(nodeCommand.file, process.execPath)
-  assert.deepEqual(nodeCommand.args, ['/opt/seed/curated-seed.mjs'])
-  assert.equal(nodeCommand.cwd, '/opt/seed')
+  assert.deepEqual(nodeCommand.args, [seedScript])
+  assert.equal(nodeCommand.cwd, path.dirname(seedScript))
 
-  const binCommand = buildSeedScriptCommand('/opt/seed/seed.sh')
-  assert.equal(binCommand.file, '/opt/seed/seed.sh')
+  const binCommand = buildSeedScriptCommand(path.resolve('/opt/seed/seed.sh'))
+  assert.equal(binCommand.file, path.resolve('/opt/seed/seed.sh'))
   assert.deepEqual(binCommand.args, [])
-  assert.equal(binCommand.cwd, '/opt/seed')
+  assert.equal(binCommand.cwd, path.dirname(path.resolve('/opt/seed/seed.sh')))
 })
 
 test('specEnvWarning：写死地址/凭据时提示，参数化后不再提示', async () => {

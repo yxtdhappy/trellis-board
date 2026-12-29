@@ -22,6 +22,40 @@ export class AcpError extends Error {
   }
 }
 
+const WINDOWS_SHELL_SCRIPT = /\.(?:cmd|bat)$/i
+
+/** cmd.exe 里带空格或元字符的参数必须包一层引号。 */
+function quoteForCmd(arg) {
+  if (arg === '') return '""'
+  if (!/[\s"&|<>^()]/.test(arg)) return arg
+  return `"${arg.replace(/"/g, '\\"')}"`
+}
+
+/**
+ * 解析真正交给 spawn 的命令。
+ *
+ * Windows 下 `.cmd` / `.bat` 不能以 `shell: false` 直接启动（Node 抛 EINVAL），
+ * 必须经 `cmd.exe /d /s /c` 转一层；其余命令保持直启，避免多一层 shell 的引号损耗。
+ */
+export function resolveSpawnTarget(
+  command,
+  args = [],
+  { platform = process.platform, env = process.env } = {},
+) {
+  const commandText = String(command ?? '')
+  const list = Array.isArray(args) ? args.map((arg) => String(arg)) : []
+  if (platform !== 'win32' || !WINDOWS_SHELL_SCRIPT.test(commandText)) {
+    return { command: commandText, args: list, windowsVerbatimArguments: false }
+  }
+  const shell = env.ComSpec || env.COMSPEC || 'cmd.exe'
+  const line = [commandText, ...list].map(quoteForCmd).join(' ')
+  return {
+    command: shell,
+    args: ['/d', '/s', '/c', `"${line}"`],
+    windowsVerbatimArguments: true,
+  }
+}
+
 function toLines(onLine) {
   let buffer = ''
   return (chunk) => {
@@ -93,11 +127,14 @@ export class AcpClient {
 
   start() {
     if (this.child) return this
-    this.child = this.spawnImpl(this.command, this.args, {
+    const env = { ...process.env, ...this.env }
+    const target = resolveSpawnTarget(this.command, this.args, { env })
+    this.child = this.spawnImpl(target.command, target.args, {
       cwd: this.cwd,
-      env: { ...process.env, ...this.env },
+      env,
       stdio: ['pipe', 'pipe', 'pipe'],
       shell: false,
+      windowsVerbatimArguments: target.windowsVerbatimArguments,
     })
     this.child.stdout.setEncoding('utf8')
     this.child.stderr.setEncoding('utf8')
