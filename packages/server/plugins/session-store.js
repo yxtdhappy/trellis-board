@@ -18,8 +18,6 @@ import { ERROR_CODES, appError } from './protocol.js'
 export const DEFAULT_SESSION_TTL_MS = 12 * 60 * 60 * 1000
 export const DEFAULT_MAX_SESSIONS = 2_000
 const SWEEP_INTERVAL_MS = 60_000
-/** 共享目录用 mtime 判断是否需要重扫：跨进程写入立即可见。 */
-
 
 export function maskAccount(account) {
   const text = String(account ?? '').trim()
@@ -101,7 +99,6 @@ export function createSessionStore({
   const byAccount = new Map()
   /** recordKey -> entry（共享模式下的完整索引） */
   const byRecord = new Map()
-  let lastScanMtimeMs = null
 
   const fileOf = (entry) =>
     path.join(shared, `${crypto.createHash('sha256').update(recordKeyOf(entry.userId, entry.system, entry.account)).digest('hex')}.json`)
@@ -183,22 +180,26 @@ export function createSessionStore({
     persistLegacy()
   }
 
-  function scanShared(force = false) {
+  /**
+   * 共享目录是跨进程真值，按目录重建索引。
+   *
+   * 不能用目录 mtime 判断是否需要重扫：写入走「临时文件 + rename」，同一 mtime tick 内
+   * 完成的写入/重命名（Windows 与部分 tmpfs 的时间粒度足够粗）会让 mtime 原地不动，
+   * 另一个实例就会一直读到自己索引里的旧记录（典型的：失效标记看不到，`online` 仍为 true）。
+   * 而且 index() 只增不删，即便重扫也清不掉别的实例已经删掉的记录，所以这里整表重建。
+   */
+  function scanShared() {
     if (!shared) return
-    let mtimeMs = null
-    try {
-      mtimeMs = fs.statSync(shared).mtimeMs
-    } catch {
-      return
-    }
-    if (!force && mtimeMs === lastScanMtimeMs) return
-    lastScanMtimeMs = mtimeMs
     let names = []
     try {
       names = fs.readdirSync(shared).filter((name) => name.endsWith('.json'))
     } catch {
       return
     }
+    byHandle.clear()
+    byUser.clear()
+    byAccount.clear()
+    byRecord.clear()
     for (const name of names) {
       const file = path.join(shared, name)
       const entry = normalizeEntry(readJsonFile(file))
@@ -217,7 +218,7 @@ export function createSessionStore({
 
   function load() {
     if (shared) {
-      scanShared(true)
+      scanShared()
       return
     }
     if (!persistFile || !fs.existsSync(persistFile)) return
@@ -453,7 +454,7 @@ export function createSessionStore({
    */
   function importLegacy(legacyFile, { systemOf = (pluginId) => pluginId } = {}) {
     if (!shared || !legacyFile || !fs.existsSync(legacyFile)) return 0
-    scanShared(true)
+    scanShared()
     const document = readJsonFile(legacyFile)
     const rows = Array.isArray(document?.sessions) ? document.sessions : []
     let imported = 0

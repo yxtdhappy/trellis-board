@@ -59,6 +59,27 @@ test('共享目录：一个实例标记失效，另一个立即读到且不再�
   b.stop()
 })
 
+test('共享目录：目录 mtime 未变时仍能看到其他实例的失效标记', () => {
+  // 写入走 temp + rename，同一 mtime tick 内完成的写会让目录 mtime 原地不动。
+  // 旧实现用 mtime 做重扫门禁，此场景下另一个实例会一直看着旧索引。
+  const dir = tempDir()
+  const a = store(dir)
+  const b = store(dir)
+  a.create({ userId: USER, system: SYSTEM, pluginId: 'witops-core', account: 'Z0328', token: 'token-a' })
+  assert.equal(b.statusOf(USER, SYSTEM).online, true)
+  const frozen = new Date(Date.now() - 5_000)
+  fs.utimesSync(dir, frozen, frozen)
+
+  a.invalidate(USER, SYSTEM, 'connection-lost')
+  fs.utimesSync(dir, frozen, frozen)
+
+  const seen = b.statusOf(USER, SYSTEM)
+  assert.equal(seen.online, false)
+  assert.equal(seen.invalidReason, 'connection-lost')
+  a.stop()
+  b.stop()
+})
+
 test('共享目录：显式退出后 status 标记 logged-out', () => {
   const dir = tempDir()
   const a = store(dir)
