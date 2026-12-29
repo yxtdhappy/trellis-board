@@ -201,6 +201,16 @@ test('插件宿主：鉴权、面板重写、生命周期与仓库注入', async
   const anonymousApi = await request(base, '/api/panels', { authorized: false })
   assert.equal(anonymousApi.status, 401)
 
+  // 桌面端 Tauri 走 /api/plugins/<id>/session，必须由宿主会话层应答，
+  // 不能落到插件路由（插件没有 /session 路由）。
+  const apiSession = await request(base, '/api/plugins/accounts-core/session')
+  assert.equal(apiSession.status, 200)
+  assert.equal(typeof apiSession.data?.online, 'boolean')
+  const apiSessionAuto = await request(base, '/api/plugins/accounts-core/session/auto', {
+    method: 'POST',
+  })
+  assert.equal(apiSessionAuto.status, 404)
+
   const empty = await request(base, '/internal/repositories')
   assert.equal(empty.status, 200)
   assert.deepEqual(empty.data.repositories, [])

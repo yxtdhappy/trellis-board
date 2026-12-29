@@ -356,7 +356,8 @@ const { getDefaultDatabase } = await import('@trellis-board/server/database.js')
 const { createPluginStore } = await import('@trellis-board/server/plugins/store.js')
 const { createPluginRuntime } = await import('@trellis-board/server/plugins/runtime.js')
 const { createActorContext } = await import('@trellis-board/server/plugins/actor-context.js')
-const { createSessionStore, maskAccount } = await import('@trellis-board/server/plugins/session-store.js')
+const { createSessionStore, maskAccount } =
+  await import('@trellis-board/server/plugins/session-store.js')
 
 const logger = {
   info: (...args) => process.stderr.write(`[info] ${args.map(formatLog).join(' ')}\n`),
@@ -1278,6 +1279,24 @@ async function handle(request, response) {
     const body =
       request.method === 'GET' || request.method === 'HEAD' ? {} : await readJsonBody(request)
     await handleInternal(request, response, url, body)
+    return
+  }
+
+  // 桌面端桌面插件请求走 /api/plugins/<id>/session（Tauri desktop_plugin_request 拼的路径），
+  // 必须在 runtime.handleHttp 之前拦下：插件本身没有 /session 路由，登录态由宿主会话层管理。
+  const apiSessionMatch = /^\/api\/plugins\/([^/]+)\/(session(?:\/auto)?)$/.exec(url.pathname)
+  if (apiSessionMatch) {
+    const pluginId = decodeURIComponent(apiSessionMatch[1])
+    if (apiSessionMatch[2] === 'session/auto') {
+      sendJson(response, 404, { error: 'not found' })
+      return
+    }
+    const base = `http://${request.headers.host || '127.0.0.1'}/s/${options.secret}/${pluginId}`
+    const method = String(request.method || 'GET').toUpperCase()
+    const body = method === 'GET' || method === 'HEAD' ? '' : await readTextBody(request)
+    const result = await localSession.handle({ pluginId, method, body, base })
+    noteSessionRenewed(pluginId, method, body, result)
+    writePluginResult(response, result, options.secret, options.panelPrefix)
     return
   }
 
